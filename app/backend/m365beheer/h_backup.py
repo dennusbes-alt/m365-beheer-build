@@ -102,11 +102,18 @@ def _root_site(g: Graph) -> str:
         return _ROOT['id']
 
 
+class Botsing(ApiFout):
+    """v2.160: een collega (andere app) wijzigde dit gedeelde gegeven net na ons lezen: opnieuw lezen en opnieuw proberen."""
+
+
 class Gedeeld:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.site = self.lijst_id = ''
         self.cache: dict[str, tuple[float, Any]] = {}
+        self.ids: dict[str, str] = {}    # v2.160: item-id per titel, van de laatste lezing (voor schrijf_als)
+        self.versie: dict[str, tuple] = {}   # v2.160: (waarde, eTag) per titel uit dezelfde lezing: altijd een passend paar
+        self.zonder_versie = False   # v2.160: SharePoint weigerde If-Match (niet de verwachte vorm): deze sessie schrijven zoals vroeger
         self.lees_lock = threading.Lock()
         self.geladen = 0.0
         self.ververst_bezig = False
@@ -164,11 +171,17 @@ class Gedeeld:
             gezien = set()
             for it in items:
                 f = it.get('fields') or {}
+                if f.get('Title'):
+                    self.ids[f['Title']] = str(it.get('id') or '')
+                    self.versie[f['Title']] = (f.get('Waarde') or None, str(it.get('eTag') or it.get('@odata.etag') or ''))
                 if f.get('Title') and f.get('Waarde'):
                     self.cache['raw:' + f['Title']] = (nu, f['Waarde'])
                     gezien.add('raw:' + f['Title'])
             for k in [k for k in self.cache if k.startswith('raw:') and k not in gezien]:
                 self.cache[k] = (nu, None)
+            titels = {(it.get('fields') or {}).get('Title') for it in items}
+            for k in [k for k in self.versie if k not in titels]:
+                self.versie.pop(k, None)
             for k in [k for k in self.cache if not k.startswith('raw:')]:
                 self.cache.pop(k, None)   # afgeleide waarden opnieuw bepalen
             self.geladen = nu
@@ -227,6 +240,42 @@ class Gedeeld:
         self.cache['raw:' + titel] = (time.time(), waarde)
         if titel.startswith('backup-'):
             self.cache.pop(titel[7:], None)
+
+    def lees_vers_tag(self, titel: str) -> tuple[str | None, str]:
+        """v2.160: vers lezen, met de versie (eTag) van het item uit dezelfde lezing: geef die aan schrijf_als mee."""
+        if not self.alles_lezen(True):
+            raise ApiFout('De gedeelde gegevens zijn nu niet vers te lezen; er is niets gewijzigd. Probeer het opnieuw.')
+        w, tag = self.versie.get(titel) or (None, '')
+        return w, tag
+
+    def schrijf_als(self, titel: str, waarde: str | None, tag: str) -> None:
+        """v2.160: alleen schrijven als niemand het item sinds ons lezen heeft gewijzigd (If-Match op de eTag); anders Botsing (opnieuw
+        lezen en opnieuw proberen). Zo overschrijven twee apps (collega's) elkaars wijziging niet. Zonder bekende versie (nieuw item,
+        testmodus) gewoon schrijven."""
+        iid = self.ids.get(titel)
+        if not tag or not iid or waarde is None or self.zonder_versie:
+            self.schrijf_raw(titel, waarde)
+            return
+        if not isinstance(waarde, str):
+            waarde = json.dumps(waarde, ensure_ascii=False, separators=(',', ':'))
+        g, site, lid = self._lijst()
+        try:
+            g.req('PATCH', f"/sites/{site}/lists/{lid}/items/{iid}/fields", {'Waarde': waarde}, headers={'If-Match': tag})
+        except ApiFout as e:
+            if e.status in (409, 412):
+                raise Botsing('Een collega wijzigde dit net; opnieuw lezen.', 412) from None
+            if e.status == 404:   # item weg (bijv. opgeruimd): gewoon opnieuw aanmaken
+                self.ids.pop(titel, None)
+                self.schrijf_raw(titel, waarde)
+                return
+            if e.status in (400, 405, 428, 501):   # versiecontrole in deze vorm niet ondersteund: niet blokkeren, schrijven zoals vroeger
+                log.warning('Gedeeld: schrijven met versiecontrole (If-Match) geweigerd (%s): %s; deze sessie zonder versiecontrole', e.status, str(e)[:200])
+                self.zonder_versie = True
+                self.schrijf_raw(titel, waarde)
+                return
+            raise
+        self.cache['raw:' + titel] = (time.time(), waarde)
+        self.versie[titel] = (waarde, '')   # nieuwe versie onbekend: wie hierna wil schrijven, leest eerst vers
 
     def lees(self, bron: str) -> tuple[str, str] | None:
         item = self.cache.get(bron)

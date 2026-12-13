@@ -167,6 +167,24 @@ def _prijzen(c: Ctx) -> list[dict]:
              'at': (x.get('at') or '')[11:16], 'go': 'voorraad'} for pid, x in (_stand().get('priceOpen') or {}).items()]
 
 
+def _inkoopmails(c: Ctx) -> list[dict]:
+    """v2.160: inkoopmails (pakbonnen, facturen, verzendberichten) waar de app twijfelt of die niet gelezen konden worden: voor wie
+    verwerkt op de bestellijst (sales en directie)."""
+    from .h_pakbon import te_controleren
+    from .rechten import is_voorraadbeheer
+    if not is_voorraadbeheer(c.staat):
+        return []
+    n, fout = te_controleren()
+    uit = []
+    if n:
+        uit.append({'id': f'pb-controle-{n}', 'kind': 'voorraad', 'title': f"{n} inkoopmail{'s' if n != 1 else ''} te controleren",
+                    'text': 'Pakbonnen, facturen of verzendberichten waar de app niet zeker is: bevestig het voorstel of loop ze na.', 'at': '', 'go': 'voorraad'})
+    if fout:
+        uit.append({'id': f'pb-fout-{fout}', 'kind': 'voorraad', 'title': f"{fout} inkoopmail{'s' if fout != 1 else ''} niet gelezen", 'urgent': True,
+                    'text': 'De app kon deze mail niet uitlezen. Probeer het opnieuw in Voorraad > Pakbonnen.', 'at': '', 'go': 'voorraad'})
+    return uit
+
+
 def _offertes(c: Ctx) -> list[dict]:
     from .h_offerteaanvraag import meldingen
     return meldingen(c)
@@ -289,7 +307,7 @@ def _meld_lijst(c: Ctx, b: dict) -> dict:
     from .h_mailantwoord import start as _mailantwoord
     _mailantwoord()  # antwoorden via e-mail (antwoordpostvak) -> Autotask, eens per minuut
     from .h_pakbon import start as _pakbon
-    _pakbon()        # pakbonnen, facturen en verzendberichten uit het pakbonnenpostvak (eens per 3 minuten)
+    _pakbon(c.staat)   # pakbonnen, facturen en verzendberichten uit het pakbonnenpostvak (eens per 3 minuten)
     from .h_wachten import periodiek as _autowacht
     _autowacht()     # ticketstatus volgt bestellingen/offertes/licenties (ook wijzigingen door pakbonnen of Signify), eens per 2 minuten
     item = _CACHE.get('lijst')
@@ -348,6 +366,7 @@ def _bereken(c: Ctx) -> dict:
     items += veilig(_signify, c.staat)
     items += veilig(_offertes, c)
     items += veilig(_prijzen, c)
+    items += veilig(_inkoopmails, c)
     from .h_telproc import melding as _vrije_extensies
     items += veilig(_vrije_extensies, c)
     from .h_draytek import melding as _draytek

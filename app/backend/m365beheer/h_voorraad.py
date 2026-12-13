@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from . import h_inventaris as INV
 from .clients import ApiFout
 from .context import Ctx, api
-from .h_backup import GEDEELD, _zet_auth
+from .h_backup import GEDEELD, Botsing, _zet_auth
 from .rechten import is_sales, is_voorraadbeheer  # noqa: F401
 
 log = logging.getLogger('m365beheer')
@@ -42,23 +42,121 @@ def _codeveld(at) -> str:
     return 'chargeBillingCodeID' if 'chargeBillingCodeID' in v else 'productBillingCodeID'
 
 
-def _stand(vers: bool = False) -> dict:
-    w = GEDEELD.lees_raw('voorraad', 0 if vers else 30)
+class _Stand(dict):
+    """De bestellijst zoals gelezen; bij een verse lezing met `versie` = (eTag, ruwe tekst), zodat _bewaar kan samenvoegen."""
+    versie = None
+
+
+def _vorm_stand(w) -> _Stand:
     try:
         d = json.loads(w) if w else {}
     except ValueError:
         d = {}
     # priceOpen (v2.124.3): binnen gemeld zonder prijs {productId: {name, by, at, tickets: [ticketId]}}; sales/administratie vult hem later in
-    return {'orders': d.get('orders') or [], 'hidden': d.get('hidden') or [], 'priceOpen': d.get('priceOpen') or {},
-            'customPrice': d.get('customPrice') or {}, 'min': d.get('min') or {}}   # v2.126.3: ticketregels met een bewust afwijkende prijs {chargeId: prijs}   # aantallen: Autotask Inventory (INV.stand)
+    return _Stand({'orders': d.get('orders') or [], 'hidden': d.get('hidden') or [], 'priceOpen': d.get('priceOpen') or {},
+                   'customPrice': d.get('customPrice') or {}, 'min': d.get('min') or {}})   # v2.126.3: ticketregels met een bewust afwijkende prijs {chargeId: prijs}   # aantallen: Autotask Inventory (INV.stand)
+
+
+def _stand(vers: bool = False) -> dict:
+    if not vers:
+        return _vorm_stand(GEDEELD.lees_raw('voorraad', 30))
+    if not hasattr(GEDEELD, 'lees_vers_tag'):   # eenvoudige opslag zonder versies (tests)
+        return _vorm_stand(GEDEELD.lees_raw('voorraad', 0))
+    w, tag = GEDEELD.lees_vers_tag('voorraad')
+    d = _vorm_stand(w)
+    d.versie = (tag, w)
+    return d
+
+
+def _snoei(d: dict) -> dict:
+    grens = datetime.now().timestamp() - 120 * 86400   # binnengekomen bestellingen 4 maanden bewaren
+    d['orders'] = [o for o in d['orders'] if o.get('status') != 'binnen' or _ts(o.get('receivedAt')) >= grens]
+    return {k: v for k, v in d.items() if k != 'stock'}   # oude app-aantallen niet meer bewaren
 
 
 def _bewaar(d: dict) -> None:
-    grens = datetime.now().timestamp() - 120 * 86400   # binnengekomen bestellingen 4 maanden bewaren
-    d['orders'] = [o for o in d['orders'] if o.get('status') != 'binnen' or _ts(o.get('receivedAt')) >= grens]
-    d = {k: v for k, v in d.items() if k != 'stock'}   # oude app-aantallen niet meer bewaren
-    GEDEELD.schrijf_raw('voorraad', json.dumps(d, separators=(',', ':')))
+    """Bewaren. Gelezen met _stand(True)? Dan met versiecontrole: wijzigde een collega (andere app) de bestellijst intussen, dan
+    worden beide wijzigingen samengevoegd (per bestelling: wat deze app wijzigde gaat voor, de rest van de collega blijft) en
+    opnieuw geschreven. Zo gaat er nooit een bestelling of wijziging van een collega verloren (v2.160)."""
+    versie = getattr(d, 'versie', None)
+    if not versie or not versie[0]:
+        GEDEELD.schrijf_raw('voorraad', json.dumps(_snoei(d), separators=(',', ':')))
+        _CACHE.clear()
+        return
+    tag, ruw = versie
+    basis = dict(_vorm_stand(ruw))
+    mijn = dict(d)
+    for poging in range(6):
+        try:
+            GEDEELD.schrijf_als('voorraad', json.dumps(_snoei(mijn), separators=(',', ':')), tag)
+            break
+        except Botsing:
+            log.info('Bestellijst: tegelijk gewijzigd door een collega; samenvoegen (%s)', poging + 1)
+            hun_w, tag = GEDEELD.lees_vers_tag('voorraad')
+            hun = dict(_vorm_stand(hun_w))
+            mijn = _samenvoegen(basis, mijn, hun)
+            basis = hun
+            time.sleep(0.2 * (poging + 1))
+    else:
+        raise ApiFout('De bestellijst werd steeds tegelijk door een collega gewijzigd. Ververs en probeer het opnieuw.')
+    if mijn is not d:
+        d.clear()
+        d.update(mijn)
+    d.versie = None   # nieuwe versie onbekend: wie nog eens wil schrijven, leest eerst vers
     _CACHE.clear()
+
+
+_GEEN = object()
+
+
+def _samenvoegen(basis: dict, mijn: dict, hun: dict) -> dict:
+    """Drieweg samenvoegen: basis = wat deze app las, mijn = met de wijzigingen van deze app, hun = wat er nu staat (collega)."""
+    uit = dict(hun)
+    for k in set(basis) | set(mijn):
+        b, m = basis.get(k, _GEEN), mijn.get(k, _GEEN)
+        if k == 'orders':
+            uit[k] = _orders_samen(basis.get(k) or [], mijn.get(k) or [], hun.get(k) or [])
+        elif m == b:
+            continue   # niet door deze app gewijzigd: die van de collega houden
+        elif isinstance(m, dict):
+            bb, h = (b if isinstance(b, dict) else {}), dict(hun.get(k) or {})
+            for kk in set(bb) | set(m):
+                if m.get(kk, _GEEN) != bb.get(kk, _GEEN):
+                    if kk in m:
+                        h[kk] = m[kk]
+                    else:
+                        h.pop(kk, None)
+            uit[k] = h
+        elif isinstance(m, list):
+            bb = b if isinstance(b, list) else []
+            weg = [x for x in bb if x not in m]
+            h = [x for x in (hun.get(k) or []) if x not in weg]
+            uit[k] = h + [x for x in m if x not in bb and x not in h]
+        elif m is _GEEN:
+            uit.pop(k, None)
+        else:
+            uit[k] = m
+    return uit
+
+
+def _orders_samen(basis: list, mijn: list, hun: list) -> list:
+    bi, mi = {o['id']: o for o in basis}, {o['id']: o for o in mijn}
+    hi = {o['id'] for o in hun}
+    uit = []
+    for o in hun:
+        i = o['id']
+        if i in bi and i not in mi:
+            continue   # door deze app weggehaald
+        uit.append(mi[i] if i in mi and mi[i] != bi.get(i) else o)   # door deze app gewijzigd = die van deze app
+    uit += [o for o in mijn if o['id'] not in bi and o['id'] not in hi]   # door deze app toegevoegd
+    return uit
+
+
+def hist(o: dict, wat: str, tekst: str = '', wie: str = '', doc: str = '') -> None:
+    """v2.160: historie per bestelling (wat er gebeurde, wanneer, door wie of door welk document); laatste 30 regels.
+    wat: aangevraagd, besteld, terug, verwerkt, levering, binnen, deellevering, gekoppeld, ongedaan, notitie."""
+    x = {'at': datetime.now().isoformat(timespec='minutes'), 'what': wat, 'text': str(tekst or '')[:200], 'by': str(wie or '')[:80], 'doc': str(doc or '')[:20]}
+    o['history'] = ((o.get('history') or []) + [{k: v for k, v in x.items() if v}])[-30:]
 
 
 def _ts(s) -> float:
@@ -126,7 +224,7 @@ def _vorm_order(o: dict) -> dict:
                                   'status', 'orderedAt', 'orderedBy', 'supplier', 'supplierId', 'receivedAt', 'receivedBy', 'charged', 'contactId',
                                   'poId', 'poNumber', 'poItemId', 'poError', 'cost', 'supplierRef', 'delivery', 'docs', 'stage', 'stageAt', 'codes',
                                   'kenmerk', 'expected', 'shipRef', 'partOf', 'orderRefs', 'projectId', 'projectName', 'taskId', 'taskTitle', 'companyId',
-                                  'quoteNumber', 'opportunityId', 'source', 'price', 'offerId', 'quoteLine', 'chargeError')}
+                                  'quoteNumber', 'opportunityId', 'source', 'price', 'offerId', 'quoteLine', 'chargeError', 'history')}
 
 
 STAP_LABEL = {'bevestigd': 'bevestigd door de leverancier', 'verzonden': 'verzonden, onderweg', 'afhaalpunt': 'ligt klaar bij het afhaalpunt',
@@ -697,6 +795,8 @@ def vr_bestellen(c: Ctx, b: dict) -> dict:
     al = b.get('status') == 'besteld'   # al besteld (bijv. vanuit het vaste prijs-ticket): meteen onderweg, geen bestelaanvraag aan sales
     if al:
         o.update(status='besteld', orderedAt=o['at'], orderedBy=o['by'], supplier=str(b.get('supplier') or '')[:100] or None)
+    hist(o, 'besteld' if al else 'aangevraagd', ('al besteld' + (f" bij {o['supplier']}" if o.get('supplier') else '')) if al else
+         (f"voor ticket {o['ticketNumber']}" if o.get('ticketNumber') else f"voor project {o['projectName']}" if o.get('projectName') else ''), o['by'])
     with _lock:
         st = _stand(True)
         st['orders'].append(o)
@@ -781,6 +881,7 @@ def vr_besteld(c: Ctx, b: dict) -> dict:
             for o in st['orders']:
                 if o['id'] in ids and o.get('status') == 'besteld':
                     o.update(status='open', orderedAt=None, orderedBy=None)
+                    hist(o, 'terug', 'terug naar te bestellen', wie)
                     n += 1
             _bewaar(st)
         c.L(f"{n} bestelling(en) terug naar te bestellen (een inkooporder in Autotask blijft staan: annuleer die daar zo nodig).")
@@ -840,6 +941,7 @@ def vr_besteld(c: Ctx, b: dict) -> dict:
                     o.update(poId=po['id'], poNumber=po['number'], poItemId=item, poError=None)
                 else:
                     o['poError'] = prod_fout.get(o['id']) or po_fout or ('nieuw product zonder gegevens: geen inkoopregel' if not pid else 'geen inkoopregel')
+                hist(o, 'besteld', ' '.join(x for x in [f"bij {o['supplier']}" if o.get('supplier') else '', f"inkooporder {o['poNumber']}" if o.get('poNumber') else ''] if x), wie)
                 n += 1
         _bewaar(st)
     c.L(f"{n} bestelling(en) op besteld gezet" + (f", inkooporder {po['number']} in Autotask bij {lev['name']}" if po else '') + '.')
@@ -944,11 +1046,13 @@ def vr_binnen(c: Ctx, b: dict) -> dict:
                     rest = {k: v for k, v in x.items() if k not in ('delivery', 'codes', 'shipRef', 'stage', 'stageAt', 'receivedAt', 'receivedBy')}
                     rest.update(id=uuid.uuid4().hex[:10], qty=totaal - aantal, partOf=x.get('partOf') or x['id'], productId=int(pid),
                                 note=f"Rest van een deellevering ({aantal} van {totaal} binnen)")
+                    hist(rest, 'deellevering', f"{aantal} van {totaal} binnen; deze {totaal - aantal} komen nog", _wie()['name'])
                     if x.get('stage') in ('bevestigd',):
                         rest['stage'], rest['stageAt'] = x['stage'], x.get('stageAt')
                     st['orders'].append(rest)
                     rest_id = rest['id']
                 x.update(status='binnen', receivedAt=datetime.now().isoformat(timespec='minutes'), receivedBy=_wie()['name'], productId=int(pid), qty=aantal)
+                hist(x, 'binnen', 'uit voorraad' if uit_voorraad else f"{aantal} stuks binnen", _wie()['name'])
                 if uit_voorraad:
                     x['fromStock'] = True
         _bewaar(st)
@@ -1015,6 +1119,10 @@ def vr_binnen(c: Ctx, b: dict) -> dict:
                                  A.ik_namens(at), A._instellingen())
         except ApiFout as e:
             log.info('Ticket hervatten na binnenkomst: %s', e)
+    if (o.get('ticketId') or o.get('projectId')) and not hervat and not uit_voorraad:   # v2.160: 'Binnen' als notitie (hervatten zet er zelf een)
+        from .h_pakbon import notitie_binnen
+        notitie_binnen(o, aantal, (str(p.get('brand') or '') + ' ' + str(p.get('name') or '')).strip(), _wie()['name'],
+                       'op het ticket gezet' if op_ticket else 'stond al op het ticket' if al_op_ticket else 'op het project gezet' if op_project else 'op voorraad')
     return {'productId': pid, 'ticket': bool(op_ticket) or al_op_ticket, 'project': bool(op_project), 'resumed': hervat, 'chargeError': niet_op}
 
 
@@ -1427,6 +1535,7 @@ def vr_bestelling_koppel(c: Ctx, b: dict) -> dict:
         p = next((x for x in producten(at) if o.get('productId') and x['id'] == int(o['productId'])), None)
         charge = bool(b.get('charge')) and p is not None
         o.update(ticketId=tid, ticketNumber=t['number'], ticketTitle=t['title'], charged=charge or (bool(o.get('charged')) and not vorige))
+        hist(o, 'gekoppeld', f"aan ticket {t['number']}" + (f" (was {vorige})" if vorige else ''), _wie()['name'])
         _bewaar(st)
     r, al = None, False
     if charge:

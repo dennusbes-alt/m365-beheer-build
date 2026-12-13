@@ -1847,6 +1847,29 @@ _RAW: dict = {'servicedesk-inrichting': _json.dumps({'l1Queue': 29682833, 'l2Que
                                                      'approvers': [30], 'tariefL1': 75, 'tariefL2': 115, 'doelL1': 85, 'triageMin': 15, 'escalatieMax': 15})}
 _HBK.GEDEELD.lees_raw = lambda titel, ttl=600: (lambda w: w if w is None or isinstance(w, str) else __import__('json').dumps(w, ensure_ascii=False))(_RAW.get(titel))
 _HBK.GEDEELD.schrijf_raw = lambda titel, waarde: (_RAW.pop(titel, None) if waarde is None else _RAW.__setitem__(titel, waarde if isinstance(waarde, str) else __import__('json').dumps(waarde, ensure_ascii=False)))   # net als echt: altijd tekst
+# v2.160: schrijven met versiecontrole (eTag) nagebootst: elke schrijfactie verhoogt de versie; schrijf_als met een oude versie = Botsing
+_VER: dict = {}
+_schrijf_zonder_versie = _HBK.GEDEELD.schrijf_raw
+
+
+def _schrijf_raw_versie(titel, waarde):
+    _VER[titel] = _VER.get(titel, 0) + 1
+    _schrijf_zonder_versie(titel, waarde)
+
+
+def _lees_vers_tag(titel):
+    return _HBK.GEDEELD.lees_raw(titel, 0), f"v{_VER.get(titel, 0)}"
+
+
+def _schrijf_als(titel, waarde, tag):
+    if tag and tag != f"v{_VER.get(titel, 0)}":
+        raise _HBK.Botsing('Een collega wijzigde dit net; opnieuw lezen.', 412)
+    _schrijf_raw_versie(titel, waarde)
+
+
+_HBK.GEDEELD.schrijf_raw = _schrijf_raw_versie
+_HBK.GEDEELD.lees_vers_tag = _lees_vers_tag
+_HBK.GEDEELD.schrijf_als = _schrijf_als
 _SD_MENSEN = {30: 'Beheerder Test', 31: 'Tweede Lijn A', 32: 'Tweede Lijn B', 33: 'Servicedesk C', 34: 'Servicedesk D', 35: 'Stagiair E'}
 
 
@@ -2607,13 +2630,15 @@ _HBK.GEDEELD.schrijf_raw('pakbonnen', __import__('json').dumps({'seen': [], 'doc
      'attachmentId': None, 'file': 'factuur-2026-10233.pdf', 'kind': 'factuur', 'supplier': 'Voorbeeld Distributie B.V.', 'number': '2026-10233', 'orderRef': 'SO-449120',
      'date': '2026-12-05', 'note': '', 'status': 'controle', 'supplierId': None, 'supplierMatch': '',
      'supplierReason': "leverancier 'Voorbeeld Distributie B.V.' niet gevonden in Autotask: kies of maak hem aan",
+     'confidence': {'level': 'laag', 'anchor': ['order'], 'why': 'Twijfel: aantal slecht leesbaar op regel 2 en de leverancier staat niet in Autotask.'},
      'lines': [{'i': 0, 'brand': '', 'name': 'USB-C naar HDMI-adapter 4K', 'model': '', 'sku': 'ADP-UCHD4K', 'qty': 2, 'cost': 14.5, 'sure': True, 'doubt': '',
                 'productId': None, 'productName': '', 'orderId': 'o2', 'orderText': '2x USB-C naar HDMI-adapter (open)', 'action': 'order', 'reasons': []},
                {'i': 1, 'brand': 'Logitech', 'name': 'MX Master 3S muis', 'model': '910-006559', 'sku': '', 'qty': 4, 'cost': 72.0, 'sure': False, 'doubt': 'aantal slecht leesbaar (4 of 1?)',
                 'productId': None, 'productName': '', 'orderId': None, 'orderText': '', 'action': 'nieuw', 'price': 90.0,
                 'reasons': ['aantal slecht leesbaar (4 of 1?)', 'nieuw product: controleer de gegevens en vul de verkoopprijs in']}]},
     {'id': 'pb2', 'source': 'mail', 'from': 'noreply@dhlparcel.nl', 'fromName': 'DHL eCommerce', 'subject': 'Je pakket komt eraan', 'received': '2026-12-05T14:40:00',
-     'kind': 'zending', 'status': 'controle', 'lines': [], 'supplier': 'Voorbeeld Webshop', 'orderRef': '', 'orderIds': ['o3'],
+     'kind': 'zending', 'status': 'controle', 'lines': [], 'supplier': 'Voorbeeld Webshop', 'orderRef': '', 'orderIds': ['o3'], 'confirmable': True,
+     'confidence': {'level': 'midden', 'anchor': ['ticket'], 'why': 'Voorstel: het ticketnummer in de mail hoort bij deze bestelling. Klopt het, bevestig dan.'},
      'delivery': {'carrier': 'DHL', 'code': 'JVGL0123456789', 'url': 'https://my.dhlparcel.nl/home/tracktrace/JVGL0123456789', 'status': 'afhaalpunt',
                   'date': (_dt.now() + _td(days=2)).strftime('%Y-%m-%d'), 'window': '', 'important': 'Ophalen bij het DHL-punt vóór vrijdag; legitimatie meenemen.',
                   'products': ['Docking station'], 'at': '2026-12-05T14:40'}},
@@ -2646,7 +2671,17 @@ def _mock_pakbon_meer():
          'kind': 'pakbon', 'supplier': 'Voorbeeld Distributie', 'supplierMatch': 'Voorbeeld Distributie', 'number': 'L-2201', 'orderRef': 'SO-450100', 'status': 'verwerkt',
          'processedAt': '2026-12-05T16:00', 'processedBy': 'Automatisch (pakbonnenpostvak)', 'created': [], 'linked': [], 'orderIds': ['o21', 'o22'],
          'lines': [{'i': 0, 'brand': 'HP', 'name': 'USB-C Dock G5', 'qty': 2, 'sku': 'HP-DOCK-G5', 'orderId': 'o21', 'action': 'order', 'reasons': []},
-                   {'i': 1, 'brand': 'Logitech', 'name': 'MX Keys toetsenbord', 'qty': 3, 'orderId': 'o22', 'action': 'order', 'reasons': []}]},
+                   {'i': 1, 'brand': 'Logitech', 'name': 'MX Keys toetsenbord', 'qty': 3, 'orderId': 'o22', 'action': 'order', 'reasons': []}],
+         'confidence': {'level': 'hoog', 'anchor': ['order'], 'why': 'Zeker: ordernummer van de leverancier en de producten kloppen.'}},
+        {'id': 'pb6', 'source': 'mail', 'from': 'noreply@voorbeeld-groothandel.nl', 'fromName': 'Andere Groothandel', 'subject': 'Uw bestelling is verzonden', 'received': '2026-12-06T11:10:00',
+         'kind': 'zending', 'status': 'verwerkt', 'lines': [], 'supplier': 'Andere Groothandel', 'orderRef': '', 'orderIds': ['o23'], 'statusUpdate': True, 'statusOnly': True,
+         'processedAt': '2026-12-06T11:10', 'processedBy': 'Automatisch', 'created': [], 'linked': [],
+         'confidence': {'level': 'midden', 'anchor': ['po1'], 'why': 'Geen nummer in de mail; dit is de enige open inkooporder bij deze leverancier. Alleen de leverstatus is bijgewerkt.'},
+         'delivery': {'carrier': 'PostNL', 'code': '3SABCD1234567', 'url': '', 'status': 'onderweg', 'date': (_dt.now() + _td(days=1)).strftime('%Y-%m-%d'), 'window': '',
+                      'important': '', 'products': [], 'at': '2026-12-06T11:10'}},
+        {'id': 'pb7', 'source': 'mail', 'box': 'pakbonnen@voorbeeld.nl', 'messageId': 'mock-fout-1', 'from': 'orders@voorbeeld-webshop.nl', 'fromName': 'Voorbeeld Webshop',
+         'subject': 'Orderbevestiging 88120', 'received': '2026-12-06T12:00:00', 'kind': 'anders', 'status': 'fout', 'lines': [],
+         'error': 'het uitlezen gaf geen antwoord binnen de tijd (de mail blijft staan en kan opnieuw)'},
         {'id': 'pb5', 'source': 'mail', 'from': 'pakbon@voorbeeld-distributie.nl', 'fromName': 'Voorbeeld Distributie', 'subject': 'Pakbon L-2290', 'received': '2026-12-06T09:30:00',
          'kind': 'pakbon', 'supplier': 'Voorbeeld Distributie', 'number': 'L-2290', 'orderRef': 'SO-450200', 'shipRef': 'L-2290', 'refs': ['SO-450200', 'L-2290'],
          'status': 'controle', 'expectedLines': 3, 'expectedQty': 0, 'droppedLines': 0,
@@ -4628,6 +4663,8 @@ _HDW._m365 = lambda c, e: ({'checked': True, 'exists': False} if 'oud.' in e['em
                             'pwChangedText': '29-11-2026' if e['email'].startswith('jan') else '01-05-2026', 'pwAfterLeak': e['email'].startswith('jan')})
 _meld_oud2 = API['meld.lijst']
 API['meld.lijst'] = lambda c, b: {**_meld_oud2(c, b), 'items': _HME._darkweb() + _meld_oud2(c, b)['items']}
+_meld_oud3 = API['meld.lijst']   # v2.160: inkoopmails te controleren / niet gelezen (echte berekening op de testpakbonnen)
+API['meld.lijst'] = lambda c, b: {**_meld_oud3(c, b), 'items': _HME._inkoopmails(c) + _meld_oud3(c, b)['items']}
 
 _HAI._rollen = lambda: ['Mail.Send', 'Calendars.ReadWrite', 'Mail.Read']
 _HBP._instellingen = lambda vers=False: {'mailbox': 'bullphish@justdata.test', 'days': 180,
