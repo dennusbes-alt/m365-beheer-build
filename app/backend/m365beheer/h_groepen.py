@@ -301,7 +301,7 @@ def group_deletemany(c: Ctx, b: dict) -> dict:
 
     def een(sub: Ctx, g: dict) -> dict:
         group_delete(sub, g)
-        return {}
+        return {'gid': g.get('id') or g.get('mail') or ''}   # M12: de interface verbergt alleen wat echt weg is
     k = klussen.start(c, f'{len(items)} groepen/postvakken verwijderen', items, een, lambda g: g.get('name', ''), tegelijk=4)
     c.t.weg('groepen', 'gedeeld', 'gedeeldrechten')
     return k

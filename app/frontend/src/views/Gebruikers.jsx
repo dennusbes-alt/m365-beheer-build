@@ -11,7 +11,7 @@ import { Kpi, KopTegels } from '../Rijk.jsx';
 import { AllesVink, Avatar, Btn, Card, Check, Chip, Field, Loading, Picker, SearchBox, Tabs, useFilter, MAX_RIJEN, Meer, Leeg, Vernieuw } from '../ui.jsx';
 
 export const freeTxt = (s) => (s.kind === 'gratis' && s.total >= 1000 ? <Chip>geen limiet</Chip>
-  : s.free < 0 ? <><b style={{ color: 'var(--rd)' }}>{s.free}</b> <Chip k="r">tekort</Chip></>
+  : s.free < 0 ? <><b style={{ color: 'var(--rd)' }}>{s.free}</b> {s.warning > 0 || s.suspended > 0 ? <Chip k="o" title="Eenheden van een aflopend of geschorst abonnement: verlengen in plaats van bijbestellen">abonnement loopt af</Chip> : <Chip k="r">tekort</Chip>}</>
     : s.free === 0 ? <><b style={{ color: 'var(--or)' }}>0</b> <Chip k="o">op</Chip></>
       : <b style={{ color: 'var(--gr)' }}>{s.free}</b>);
 
@@ -38,7 +38,8 @@ export default function Gebruikers() {
   const lijst = gefilterd.filter((u) => toon === 'alle' || (toon === 'gast' ? u.guest : toon === 'blok' ? !u.on : !u.lic.length && !u.guest));
   const zichtbaar = lijst.slice(0, MAX_RIJEN);
   const alles = zichtbaar.length > 0 && zichtbaar.every((u) => vink.includes(u.id));
-  const naBulk = () => { setVink([]); clearCache('users', 'skus'); laad(true); };
+  const naBulk = () => setVink([]);
+  const naKlus = () => { clearCache('users', 'skus'); laad(true); };   // M12: pas als de klus klaar is, niet bij het sluiten van het venster
 
   return (
     <>
@@ -51,7 +52,7 @@ export default function Gebruikers() {
         <Kpi icon={KeyRound} n={users.filter((u) => !u.lic.length && !u.guest).length} l="Zonder licentie" s="geen gasten" k="p" on={toon === 'zonder'} onClick={() => setToon(toon === 'zonder' ? 'alle' : 'zonder')} />
         <Kpi icon={Globe2} n={users.filter((u) => u.guest).length} l="Gasten" s="externe accounts" k="b" on={toon === 'gast'} onClick={() => setToon(toon === 'gast' ? 'alle' : 'gast')} />
       </KopTegels>}
-      {vink.length > 0 && <BulkBalk ids={vink} users={users || []} onKlaar={naBulk} onLeeg={() => setVink([])} />}
+      {vink.length > 0 && <BulkBalk ids={vink} users={users || []} inBeeld={lijst} onKlaar={naBulk} naKlus={naKlus} onLeeg={() => setVink([])} onAlleenBeeld={setVink} />}
       <div className="cols">
         <div className="sticky">
           <SearchBox value={q} onChange={setQ} placeholder="Zoek op naam, e-mailadres, functie..." autoFocus />
@@ -401,7 +402,7 @@ function Mfa({ u }) {
 }
 
 // ---------------- Acties op meerdere gebruikers ----------------
-function LicentieKeuze({ close, n }) {
+function LicentieKeuze({ close, n, wie, buiten }) {
   const [skus, setSkus] = useState(null);
   const [add, setAdd] = useState([]);
   const [rem, setRem] = useState([]);
@@ -410,6 +411,8 @@ function LicentieKeuze({ close, n }) {
   return (
     <>
       <h3>Licenties voor {n} gebruiker(s)</h3>
+      {wie && <div className="hint" style={{ marginTop: 0 }}>Voor: {wie}</div>}
+      {buiten > 0 && <Msg kind="warn">{buiten} van deze gebruikers staan niet in de huidige lijst (ander filter of zoekopdracht).</Msg>}
       {!skus ? <Loading /> : (
         <table>
           <thead><tr><th>Licentie</th><th>Nog vrij</th><th className="r">Toevoegen</th><th className="r">Verwijderen</th></tr></thead>
@@ -421,7 +424,7 @@ function LicentieKeuze({ close, n }) {
             </tr>))}</tbody>
         </table>
       )}
-      <div className="hint">Gebruikers zonder gebruikslocatie krijgen automatisch NL. Licenties via een groep worden niet aangepast.</div>
+      <div className="hint">Gebruikers zonder gebruikslocatie krijgen automatisch NL. Licenties die via een groep komen worden niet weggehaald (dat gaat via de groep); de klus meldt per gebruiker als dat zo is. Elke licentie wordt apart toegewezen: is er van een licentie geen plek vrij, dan krijgen ze de andere wel.</div>
       <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn><Btn v="p" disabled={!add.length && !rem.length} onClick={() => close({ add, remove: rem })}>Toepassen</Btn></div>
     </>
   );
@@ -473,7 +476,7 @@ function WachtwoordEen({ u, close }) {
     </>);
 }
 
-function WachtwoordKeuze({ close, n }) {
+function WachtwoordKeuze({ close, n, wie, buiten }) {
   const [vast, setVast] = useState('');
   const [eigen, setEigen] = useState(false);
   const [force, setForce] = useState(true);
@@ -481,42 +484,49 @@ function WachtwoordKeuze({ close, n }) {
   return (
     <>
       <h3>Nieuw wachtwoord voor {n} gebruiker(s)</h3>
+      {wie && <div className="hint" style={{ marginTop: 0 }}>Voor: {wie}</div>}
+      {buiten > 0 && <Msg kind="warn">{buiten} van deze gebruikers staan niet in de huidige lijst (ander filter of zoekopdracht).</Msg>}
       <Check checked={!eigen} onChange={(v) => setEigen(!v)}>Voor iedereen een eigen willekeurig wachtwoord (aanbevolen)</Check>
       <Check checked={eigen} onChange={setEigen}>Hetzelfde wachtwoord voor iedereen</Check>
       {eigen && <input type="text" value={vast} onChange={(e) => setVast(e.target.value)} placeholder="Minimaal 8 tekens" style={{ marginLeft: 26, width: 'calc(100% - 26px)' }} />}
+      {eigen && vast && !sterk(vast) && <div className="hint" style={{ marginLeft: 26, color: 'var(--rd)' }}>Microsoft eist minimaal 8 tekens en 3 van de 4: kleine letter, hoofdletter, cijfer, leesteken.</div>}
       <Check checked={force} onChange={setForce}>Wachtwoord moet bij de volgende aanmelding gewijzigd worden</Check>
       <Check checked={revoke} onChange={setRevoke}>Alle sessies afmelden</Check>
       <div className="hint">Na afloop kun je de nieuwe wachtwoorden als CSV exporteren.</div>
       <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn>
-        <Btn v="p" disabled={eigen && vast.length < 8} onClick={() => close({ password: eigen ? vast : '', force, revoke })}>Wachtwoorden instellen</Btn></div>
+        <Btn v="p" disabled={eigen && !sterk(vast)} onClick={() => close({ password: eigen ? vast : '', force, revoke })}>Wachtwoorden instellen</Btn></div>
     </>
   );
 }
 
-function BulkBalk({ ids, users, onKlaar, onLeeg }) {
+function BulkBalk({ ids, users, inBeeld, onKlaar, onLeeg, onAlleenBeeld, naKlus }) {
   const n = ids.length;
   const namen = users.filter((u) => ids.includes(u.id)).map((u) => u.name);
+  const beeld = new Set((inBeeld || []).map((u) => u.id));
+  const buiten = ids.filter((i) => !beeld.has(i)).length;   // M3: gekozen, maar niet (meer) in de lijst op het scherm
+  const wie = `${namen.slice(0, 10).join(', ')}${n > 10 ? ` en ${n - 10} meer` : ''}`;
+  const let_op = buiten ? `\n\nLet op: ${buiten} hiervan staan niet in de huidige lijst (ander filter of zoekopdracht).` : '';
   const klaar = (k) => { if (k) onKlaar(); };
   const verwijder = async () => {
-    if (!await askType(`${n} gebruiker(s) verwijderen:\n\n${namen.slice(0, 15).join('\n')}${n > 15 ? `\n... en ${n - 15} meer` : ''}\n\nZe staan daarna 30 dagen in de prullenbak van Entra (Verwijderde gebruikers) en zijn daar terug te zetten.`, 'VERWIJDEREN')) return;
-    klaar(await toonKlus(await act('users.bulkdelete', { ids }, { msg: 'Starten...' })));
+    if (!await askType(`${n} gebruiker(s) verwijderen:\n\n${namen.slice(0, 15).join('\n')}${n > 15 ? `\n... en ${n - 15} meer` : ''}${let_op}\n\nZe staan daarna 30 dagen in de prullenbak van Entra (Verwijderde gebruikers) en zijn daar terug te zetten.`, 'VERWIJDEREN')) return;
+    klaar(await toonKlus(await act('users.bulkdelete', { ids }, { msg: 'Starten...' }), { naKlaar: naKlus }));
   };
   const licenties = async () => {
-    const k = await openModal((close) => <LicentieKeuze close={close} n={n} />, { wide: true });
-    if (k) klaar(await toonKlus(await act('users.bulklicense', { ids, ...k }, { msg: 'Starten...' }), { kolommen: [['added', 'Toegevoegd'], ['removed', 'Verwijderd']] }));
+    const k = await openModal((close) => <LicentieKeuze close={close} n={n} wie={wie} buiten={buiten} />, { wide: true });
+    if (k) klaar(await toonKlus(await act('users.bulklicense', { ids, ...k }, { msg: 'Starten...' }), { naKlaar: naKlus, kolommen: [['added', 'Toegevoegd'], ['removed', 'Verwijderd'], ['viaGroep', 'Via een groep (niet weggehaald)']] }));
   };
   const wachtwoorden = async () => {
-    const k = await openModal((close) => <WachtwoordKeuze close={close} n={n} />);
+    const k = await openModal((close) => <WachtwoordKeuze close={close} n={n} wie={wie} buiten={buiten} />);
     if (k) klaar(await toonKlus(await act('users.bulkpassword', { ids, ...k }, { msg: 'Starten...' }), { kolommen: [['upn', 'Account'], ['password', 'Wachtwoord']], csv: 'nieuwe-wachtwoorden.csv' }));
   };
   const onedrive = async () => {
-    if (!await ask(`OneDrive aanmaken voor ${n} gebruiker(s)? Bij gebruikers die al een OneDrive hebben gebeurt er niets.`, 'OneDrive aanmaken')) return;
+    if (!await ask(`OneDrive aanmaken voor ${n} gebruiker(s)? Bij gebruikers die al een OneDrive hebben gebeurt er niets.\n\n${namen.slice(0, 10).join('\n')}${n > 10 ? `\n... en ${n - 10} meer` : ''}${let_op}`, 'OneDrive aanmaken')) return;
     await toonKlus(await act('users.bulkonedrive', { ids }, { msg: 'Starten...' }), { kolommen: [['status', 'Status'], ['url', 'OneDrive'], ['gebruikt', 'Gebruikt']], csv: 'onedrive.csv' });
   };
   return (
     <div className="updbalk bulkbalk">
       <Users size={18} style={{ flex: 'none' }} />
-      <div style={{ flex: 1 }}><b>{n} geselecteerd</b></div>
+      <div style={{ flex: 1 }}><b>{n} geselecteerd</b>{buiten > 0 && <span className="hint" style={{ margin: '0 0 0 8px' }}>waarvan {buiten} niet in de huidige lijst · <button className="linkknop" onClick={() => onAlleenBeeld(ids.filter((i) => beeld.has(i)))}>alleen wat in beeld is</button></span>}</div>
       <Btn s icon={KeyRound} onClick={licenties}>Licenties</Btn>
       <Btn s icon={Fingerprint} onClick={wachtwoorden}>Wachtwoorden</Btn>
       <Btn s icon={Cloud} onClick={onedrive}>OneDrive aanmaken</Btn>

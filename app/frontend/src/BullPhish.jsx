@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowUpDown, Building2, CalendarClock, CalendarPlus, CheckCircle2, ChevronDown, ChevronRight, FileDown, FileText, FileUp, GraduationCap, Link2, Mail, Pencil, RefreshCw, Search, ShieldAlert, ShieldCheck, Trash2, Users } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { Btn, Check, Chip, Loading, SubNav, csv, Tijd } from './ui.jsx';
+import { Btn, Check, Chip, Loading, SubNav, csv, Tijd, MeerMenu } from './ui.jsx';
 import { Hero, Kpi } from './Rijk.jsx';
 import { openBedrijf } from './store.jsx';
 import { naarM365 } from './koppelingen.js';
@@ -84,10 +84,12 @@ export default function BullPhish() {
         {st.mailbox ? ` Uitkomsten uit de rapporten die BullPhish naar ${st.mailbox} mailt${st.imports ? ' en ingelezen exports' : ''}.` : st.imports ? ' Uitkomsten uit ingelezen exports.' : ''} {d.at ? `Bijgewerkt ${d.at}.` : ''}</>}
         acties={<>
           <Btn v="p" icon={CalendarPlus} onClick={nieuw}>Campagne plannen</Btn>
-          {st.canImport && <Btn icon={FileUp} onClick={inlezen} title="Training- en Phishing-gebruikersrapporten (CSV) van BullPhish ID inlezen">Exports inlezen</Btn>}
-          <Btn icon={FileDown} onClick={() => csv('bullphish-klanten.csv', [['Klant', 'Domein', 'Medewerkers', 'Doet mee %', 'Afgerond %', 'Alles afgerond', 'Nooit begonnen', 'Phishing verstuurd', 'Klik %', 'Ingevuld %', 'Extra aandacht', 'Laatste rapport', 'Geplande campagnes', 'Eerstvolgende'],
-            ...alle.map((k) => [k.name, k.domain, k.users ?? '', k.participation ?? '', k.completionRate ?? '', k.fullyTrained ?? '', k.neverStarted ?? '', k.phishSent ?? '', k.clickRate ?? '', k.submitRate ?? '', k.riskUsers ?? '', k.received || '', k.plans || 0, k.nextPlan ? `${datum(k.nextPlan[0])} ${k.nextPlan[1]}` : ''])])}>CSV</Btn>
-          <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></>}>
+          <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
+          <MeerMenu s={false} items={[
+            { icon: FileUp, label: 'Exports inlezen', hidden: !st.canImport, title: 'Training- en Phishing-gebruikersrapporten (CSV) van BullPhish ID inlezen', onClick: inlezen },
+            { icon: FileDown, label: 'Overzicht als CSV', onClick: () => csv('bullphish-klanten.csv', [['Klant', 'Domein', 'Medewerkers', 'Doet mee %', 'Afgerond %', 'Alles afgerond', 'Nooit begonnen', 'Phishing verstuurd', 'Klik %', 'Ingevuld %', 'Extra aandacht', 'Laatste rapport', 'Geplande campagnes', 'Eerstvolgende'],
+            ...alle.map((k) => [k.name, k.domain, k.users ?? '', k.participation ?? '', k.completionRate ?? '', k.fullyTrained ?? '', k.neverStarted ?? '', k.phishSent ?? '', k.clickRate ?? '', k.submitRate ?? '', k.riskUsers ?? '', k.received || '', k.plans || 0, k.nextPlan ? `${datum(k.nextPlan[0])} ${k.nextPlan[1]}` : ''])]) },
+          ]} /></>}>
         <Kpi icon={Building2} n={alle.length} l="Klanten" k="b" onClick={() => setF('alle')} />
         <Kpi icon={Users} n={t.users ?? 0} l="Medewerkers met BullPhish" k="c" onClick={() => setSorteer('users')} />
         <Kpi icon={GraduationCap} n={t.trainingUsers ? `${Math.round((t.anyCompleted * 100) / t.trainingUsers)}%` : '-'} l="Doet mee aan training" k="g" onClick={() => setSorteer('deelname')} />

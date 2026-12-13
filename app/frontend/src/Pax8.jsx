@@ -1,10 +1,10 @@
 // Pax8: actuele licentieprijzen (maand en jaar) gekoppeld aan de Autotask-diensten en per klant de Pax8-abonnementen naast het
 // contract. De app bestelt niets in Pax8. Instellingen > Pax8 (koppeling en diensten) en het bedrijfsvenster (per klant).
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRightLeft, CheckCircle2, Link2, RefreshCw, Search } from 'lucide-react';
+import { Archive, ArrowRightLeft, CheckCircle2, Link2, Plus, RefreshCw, Search } from 'lucide-react';
 import { act, api } from './api.js';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
-import { Btn, Card, Check, Chip, Loading } from './ui.jsx';
+import { Btn, Card, Check, Chip, Loading, MeerMenu } from './ui.jsx';
 
 const eur = (n) => (n == null || n === '' ? '-' : `€ ${Number(n).toFixed(2).replace('.', ',')}`);
 
@@ -59,12 +59,14 @@ export function Pax8Diensten() {
   return (
     <Card title="Licenties en prijzen (Pax8)" icon={ArrowRightLeft} right={<div className="btns">
       <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
-      {d.canEdit && <Btn s onClick={toevoegen}>Pax8-product toevoegen</Btn>}
-      {d.canEdit && <Btn s v="p" onClick={async () => { const r = await act('px.alles.aanmaken', {}, { msg: 'Diensten aanmaken en koppelen in Autotask...' }); if (r) { toast(`${r.done} dienst(en) aangemaakt of gekoppeld.${r.errors.length ? ` Niet gelukt: ${r.errors.slice(0, 3).join('; ')}` : ''}`, r.errors.length ? 'e' : 'g'); laad(true); } }}
-        title="Voor elk product en elke termijn de ontbrekende Autotask-dienst aanmaken met de Pax8-prijzen">Alles aanmaken in Autotask</Btn>}
-      {d.canEdit && <Btn s onClick={async () => { if (await opruimen()) laad(true); }} title="Oude testdiensten van Pax8 en losse licentiediensten die nergens bij horen op inactief zetten">Opruimen</Btn>}
       {d.canEdit && <Btn s v="p" onClick={() => bijwerken(false)}>Prijzen nu overnemen</Btn>}
-      {d.canEdit && <Btn s onClick={() => bijwerken(true)}>+ ook op lopende contracten</Btn>}</div>}>
+      {/* v2.159: de minder gebruikte acties onder Meer */}
+      {d.canEdit && <MeerMenu items={[
+        { icon: Plus, label: 'Pax8-product toevoegen', onClick: toevoegen },
+        { icon: RefreshCw, label: 'Prijzen ook op lopende contracten', onClick: () => bijwerken(true) },
+        { icon: CheckCircle2, label: 'Alles aanmaken in Autotask', title: 'Voor elk product en elke termijn de ontbrekende Autotask-dienst aanmaken met de Pax8-prijzen', onClick: async () => { const r = await act('px.alles.aanmaken', {}, { msg: 'Diensten aanmaken en koppelen in Autotask...' }); if (r) { toast(`${r.done} dienst(en) aangemaakt of gekoppeld.${r.errors.length ? ` Niet gelukt: ${r.errors.slice(0, 3).join('; ')}` : ''}`, r.errors.length ? 'e' : 'g'); laad(true); } } },
+        { icon: Archive, label: 'Opruimen', title: 'Oude testdiensten van Pax8 en losse licentiediensten die nergens bij horen op inactief zetten', onClick: async () => { if (await opruimen()) laad(true); } },
+      ]} />}</div>}>
       <div className="hint" style={{ marginTop: 0 }}>De Pax8-producten die jullie afnemen (uit de abonnementen van alle klanten), elk met de drie termijnen: <b>maand-maand</b> (maandelijks opzegbaar), <b>maand-jaar</b> (jaarcontract, maandelijks gefactureerd) en <b>jaar-jaar</b> (jaarcontract, jaarlijks vooraf; de goedkoopste). Koppel elke termijn aan een eigen Autotask-dienst of laat de app die aanmaken; daarna blijven inkoop en verkoop gelijk aan Pax8{d.lastSync ? ` (laatst ${d.lastSync})` : ''}.</div>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       {d.canEdit && inst && <div className="row" style={{ gap: 18, flexWrap: 'wrap', alignItems: 'center', margin: '6px 0 10px' }}>

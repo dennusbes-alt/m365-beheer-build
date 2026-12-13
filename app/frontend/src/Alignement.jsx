@@ -110,7 +110,7 @@ function Klant({ cid, jaar: beginJaar, terug }) {
         <Btn s v={d.frameworks.some((k) => d.perFramework[k].measurement) ? '' : 'p'} icon={Gauge} disabled={!!bezig} onClick={meten}>{bezig ? 'Bezig met meten...' : 'Meting uitvoeren'}</Btn>
         <Btn s icon={FileText} onClick={() => pdf('totaal')}>PDF</Btn>
         {d.status !== 'klaar' && d.status !== 'verstuurd' && <Btn s icon={CheckCircle2} onClick={() => status('klaar')}>Klaar</Btn>}
-        <Btn s v="p" icon={Send} onClick={versturen}>Naar de klant sturen</Btn></div></div>
+        <Btn s v={d.frameworks.some((k) => d.perFramework[k].measurement) ? 'p' : ''} icon={Send} onClick={versturen}>Naar de klant sturen</Btn></div></div>
     <div className="al-kaders">{d.frameworks.map((k) => { const f = d.perFramework[k]; return (
       <button key={k} type="button" className={`al-kaart ${tab === k ? 'aan' : ''}`} onClick={() => setTab(k)}>
         <b>{f.name}</b><Pct p={f.scores.total} vorig={f.prev?.total} />

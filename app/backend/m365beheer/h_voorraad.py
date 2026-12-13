@@ -126,7 +126,7 @@ def _vorm_order(o: dict) -> dict:
                                   'status', 'orderedAt', 'orderedBy', 'supplier', 'supplierId', 'receivedAt', 'receivedBy', 'charged', 'contactId',
                                   'poId', 'poNumber', 'poItemId', 'poError', 'cost', 'supplierRef', 'delivery', 'docs', 'stage', 'stageAt', 'codes',
                                   'kenmerk', 'expected', 'shipRef', 'partOf', 'orderRefs', 'projectId', 'projectName', 'taskId', 'taskTitle', 'companyId',
-                                  'quoteNumber', 'opportunityId', 'source', 'price', 'offerId', 'quoteLine')}
+                                  'quoteNumber', 'opportunityId', 'source', 'price', 'offerId', 'quoteLine', 'chargeError')}
 
 
 STAP_LABEL = {'bevestigd': 'bevestigd door de leverancier', 'verzonden': 'verzonden, onderweg', 'afhaalpunt': 'ligt klaar bij het afhaalpunt',
@@ -142,6 +142,8 @@ def order_status(o: dict) -> tuple[str, str]:
         return 'Besteld, ' + STAP_LABEL.get(o.get('stage') or '', 'onderweg'), 'b'
     if s == 'binnen':
         waar = 'het ticket' if o.get('ticketId') else 'het project' if o.get('projectId') else ''
+        if o.get('chargeError') and not o.get('charged'):   # audit C2
+            return f'Binnen, maar nog niet op {waar} gezet', 'o'
         return 'Binnen' + (f', op {waar} gezet' if waar and o.get('charged') else ', op voorraad' if not waar else ''), 'g'
     return str(s or ''), 'mu'
 
@@ -953,6 +955,7 @@ def vr_binnen(c: Ctx, b: dict) -> dict:
     if rest_id:
         c.L(f"Deels binnen: {aantal} op voorraad, de rest blijft op de bestellijst staan.")
     op_ticket = None
+    niet_op = ''   # audit C2: op voorraad gezet, maar niet op het ticket/project: zeggen en laten staan tot het lukt
     if o.get('ticketId') and b.get('toTicket', True) and not al_op_ticket:
         try:
             op_ticket = ticket_product(at, int(o['ticketId']), p, aantal, o.get('price'))   # v2.118: offerteprijs (offerteaanvraag) gaat voor
@@ -964,7 +967,8 @@ def vr_binnen(c: Ctx, b: dict) -> dict:
                 _bewaar(st)
         except ApiFout as e:
             log.info('Binnengekomen product op ticket zetten: %s', e)
-            c.L(f"Let op: op voorraad gezet, maar niet op ticket {o.get('ticketNumber')} ({e}).")
+            c.L(f"Let op: op voorraad gezet, maar NIET op ticket {o.get('ticketNumber')} gezet ({e}).")
+            niet_op = f"NIET op ticket {o.get('ticketNumber') or o['ticketId']} gezet ({str(e)[:200]})"
     op_project = None
     if o.get('projectId') and not o.get('ticketId') and b.get('toTicket', True) and not al_op_ticket:   # v2.116.20: bestelling voor een project(taak)
         from .h_bestelproces import project_product
@@ -978,7 +982,15 @@ def vr_binnen(c: Ctx, b: dict) -> dict:
                 _bewaar(st)
         except ApiFout as e:
             log.info('Binnengekomen product op project zetten: %s', e)
-            c.L(f"Let op: op voorraad gezet, maar niet op project {o.get('projectName') or o['projectId']} ({e}).")
+            c.L(f"Let op: op voorraad gezet, maar NIET op project {o.get('projectName') or o['projectId']} gezet ({e}).")
+            niet_op = f"NIET op project {o.get('projectName') or o['projectId']} gezet ({str(e)[:200]})"
+    if niet_op:   # bestelling houdt de fout vast: staat bij 'Jij bent aan zet' met 'Alsnog op ticket zetten' (vr.opticket)
+        with _lock:
+            st = _stand(True)
+            for x in st['orders']:
+                if x['id'] == o['id']:
+                    x['chargeError'] = niet_op
+            _bewaar(st)
     if not float(p.get('price') or 0) and not (o.get('price') and (op_ticket or op_project)):
         # v2.124.3: binnen gemeld zonder verkoopprijs (wie het binnen meldt weet die vaak niet): markeren voor sales/administratie.
         # Zodra de prijs is ingevuld (vr.prijs) krijgen de tickets waar het al zonder prijs op staat de prijs ook.
@@ -1003,7 +1015,47 @@ def vr_binnen(c: Ctx, b: dict) -> dict:
                                  A.ik_namens(at), A._instellingen())
         except ApiFout as e:
             log.info('Ticket hervatten na binnenkomst: %s', e)
-    return {'productId': pid, 'ticket': bool(op_ticket) or al_op_ticket, 'project': bool(op_project), 'resumed': hervat}
+    return {'productId': pid, 'ticket': bool(op_ticket) or al_op_ticket, 'project': bool(op_project), 'resumed': hervat, 'chargeError': niet_op}
+
+
+@api('vr.opticket')
+def vr_opticket(c: Ctx, b: dict) -> dict:
+    """audit C2: een binnengemelde bestelling die niet op het ticket of project kwam, alsnog daarop zetten (zelfde als bij binnen melden;
+    de voorraad gaat er dan weer af). Iedereen die binnen mag melden."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    at = A._at()
+    o = next((x for x in _stand(True)['orders'] if x['id'] == b.get('id')), None)
+    if not o or o.get('status') != 'binnen':
+        raise ApiFout('Deze bestelling is niet (meer) binnengemeld. Vernieuw de lijst.')
+    if o.get('charged'):
+        raise ApiFout('Deze bestelling staat al op het ticket of project.')
+    if not o.get('productId') or not (o.get('ticketId') or o.get('projectId')):
+        raise ApiFout('Deze bestelling hoort niet bij een ticket of project.')
+    p = next((x for x in producten(at, True) if x['id'] == int(o['productId'])), None) or {
+        'id': int(o['productId']), 'brand': o.get('brand'), 'name': o.get('name'), 'cost': float(o.get('cost') or 0), 'price': float(o.get('price') or 0)}
+    aantal = max(1, int(o.get('qty') or 1))
+    if o.get('ticketId'):
+        ticket_product(at, int(o['ticketId']), p, aantal, o.get('price'))
+        waar = f"ticket {o.get('ticketNumber') or o['ticketId']}"
+    else:
+        from .h_bestelproces import project_product
+        project_product(at, int(o['projectId']), p, aantal, o.get('price'), taak=o.get('taskTitle') or '')
+        waar = f"project {o.get('projectName') or o['projectId']}"
+    with _lock:
+        st = _stand(True)
+        for x in st['orders']:
+            if x['id'] == o['id']:
+                x['charged'] = True
+                x.pop('chargeError', None)
+        _bewaar(st)
+    if o.get('contactId') and o.get('ticketId'):   # zoals bij binnen melden: uitgeleverd = aan de gebruiker toewijzen
+        try:
+            toewijzen(at, int(o['ticketId']), p, int(o['contactId']), aantal)
+        except ApiFout as e:
+            c.L(f"Let op: {e}")
+    c.L(f"Alsnog op {waar} gezet: {aantal}x {(str(p.get('brand') or '') + ' ' + str(p.get('name') or '')).strip()}.")
+    return {'where': waar}
 
 
 @api('vr.bestelling.weg')

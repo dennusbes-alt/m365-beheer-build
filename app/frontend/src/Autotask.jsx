@@ -489,7 +489,7 @@ export default function AutotaskInstellingen({ klanten }) {
           <div><label className="f">Secret</label><input type="password" autoComplete="off" value={k.secret} onChange={(e) => setK({ ...k, secret: e.target.value })} /></div>
           <div><label className="f">Integratiecode (Tracking Identifier)</label><input type="password" autoComplete="off" value={k.code} onChange={(e) => setK({ ...k, code: e.target.value })} /></div>
         </div>
-        <div className="btns" style={{ marginTop: 10 }}><Btn v="p" onClick={koppel}>{st.configured ? 'Vervangen' : 'Testen en koppelen'}</Btn>
+        <div className="btns" style={{ marginTop: 10 }}><Btn v={st.configured ? '' : 'p'} onClick={koppel}>{st.configured ? 'Vervangen' : 'Testen en koppelen'}</Btn>
           {st.configured && <Btn v="dl" onClick={async () => { if (await ask('Autotask-koppeling verwijderen voor iedereen?', 'Verwijderen', true)) { await act('at.keys.delete', {}); laad(); } }}>Verwijderen</Btn>}</div>
       </Card>
 

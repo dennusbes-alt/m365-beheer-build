@@ -75,7 +75,8 @@ export default function Inky() {
   const laadGemeld = () => api('ik.gemeld', { ...periode }, { quiet: true }).then((g) => { setGemeldLijst(g.records); setGemeldKlant({}); }).catch(() => setGemeldLijst([]));
   useEffect(() => { if (st?.configured) { setGemeldLijst(null); laadGemeld(); } }, [st?.configured, periode.since, periode.until]); // eslint-disable-line react-hooks/exhaustive-deps
   const openLijst = (gemeld || []).filter((r) => r.status !== 'closed');
-  const gemeldN = gemeld == null ? null : klant ? gemeldKlant[klant] ?? openLijst.filter((r) => r.teamId === klant).length : openLijst.length;
+  // D12: zoals de lijst het toont (ook na afhandelen in de lijst); anders de telling van alle open gemelde e-mails in de periode
+  const gemeldN = gemeld == null ? null : gemeldKlant[klant || '*'] ?? (klant ? openLijst.filter((r) => r.teamId === klant).length : openLijst.length);
   if (!st) return <Loading text="INKY openen..." />;
   if (!st.configured) return <Msg kind="info">INKY is nog niet gekoppeld. De app-beheerder koppelt dit bij Instellingen &gt; E-mailbeveiliging (INKY API-sleutel).</Msg>;
   const rapport = () => act('ik.rapport', { teamId: klant || null, ...periode }, { msg: `INKY-rapport ${klant ? teams.find((t) => t.id === klant)?.name : 'alle klanten'} opstellen...` });
@@ -98,7 +99,7 @@ export default function Inky() {
         ['berichten', 'Observaties', Inbox], ['lijsten', 'Allow / block', ListChecks], ['dmarc', 'DMARC & DNS', Globe]]} />
       <div style={{ marginTop: 10 }}>
         {tab === 'overzicht' && <Overzicht periode={periode} klant={klant} setKlant={setKlant} naar={naar} gemeld={gemeld} />}
-        {tab === 'gemeld' && <Gemeld periode={periode} klant={klant} setAantal={(n) => (klant ? setGemeldKlant((o) => ({ ...o, [klant]: n })) : null)} naWijziging={laadGemeld} />}
+        {tab === 'gemeld' && <Gemeld periode={periode} klant={klant} setAantal={(n) => setGemeldKlant((o) => ({ ...o, [klant || '*']: n }))} naWijziging={laadGemeld} />}
         {tab === 'berichten' && <Berichten key={JSON.stringify(beginF)} periode={periode} klant={klant} teams={teams} begin={beginF} />}
         {tab === 'lijsten' && <Lijsten klant={klant} teams={teams} />}
         {tab === 'dmarc' && <DnsTab klant={klant} console={st.console} />}
@@ -234,10 +235,10 @@ function Gemeld({ periode, klant, setAantal, naWijziging }) {
     try {
       const x = await api('ik.gemeld', { ...periode, teamId: klant || null, severity: ernst || null, closed: toon !== 'open', fresh: !!fresh }, { quiet: true });
       setD(x);
-      if (toon === 'open' && !ernst) setAantal(x.records.filter((r) => r.status !== 'closed').length);
     } catch (e) { toast(e.message, 'e'); setD((o) => o || { records: [] }); }
   };
   useEffect(() => { setD(null); laad(false); }, [periode.since, periode.until, klant, ernst, toon]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (d && toon === 'open' && !ernst) setAantal(d.records.filter((r) => r.status !== 'closed').length); }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
   const rijen = useMemo(() => (d?.records || []).filter((r) => (toon === 'open' ? r.status !== 'closed' : toon === 'closed' ? r.status === 'closed' : true))
     .filter((r) => !q || `${r.title} ${r.team} ${r.reporters.join(' ')} ${r.items.map((i) => i.sender).join(' ')}`.toLowerCase().includes(q.toLowerCase()))
     .map((r) => ({ ...r, sender: r.items[0]?.sender || '', lab: r.labels.join(',') })), [d, toon, q]);
@@ -622,7 +623,7 @@ export function InkyKoppeling() {
         <div><label className="f">API-sleutel</label><input type="password" autoComplete="off" value={sleutel} onChange={(e) => setSleutel(e.target.value)} placeholder={d.configured ? '(ongewijzigd)' : 'inky_ext_...'} /></div>
       </div>
       {d.configured && <DmarcLinkInstellen huidig={d.dmarcUrl} onKlaar={laad} />}
-      <div className="btns" style={{ marginTop: 10 }}><Btn v="p" disabled={!sleutel.trim()} onClick={opslaan}>{d.configured ? 'Vervangen' : 'Testen en koppelen'}</Btn>
+      <div className="btns" style={{ marginTop: 10 }}><Btn v={d.configured ? '' : 'p'} disabled={!sleutel.trim()} onClick={opslaan}>{d.configured ? 'Vervangen' : 'Testen en koppelen'}</Btn>
         {d.configured && <Btn v="dl" onClick={async () => { if (await ask('INKY-koppeling verwijderen voor iedereen?', 'Verwijderen', true)) { await act('ik.keys.delete', {}); laad(); } }}>Verwijderen</Btn>}</div>
     </Card>);
 }

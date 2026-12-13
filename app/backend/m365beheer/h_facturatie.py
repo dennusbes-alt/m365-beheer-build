@@ -102,6 +102,72 @@ def _maand_label(datum: str) -> str:
         return ''
 
 
+def _dragers(at, mijl: list, vaste: dict, vast_ticket: dict, vast_project: dict, tickets: dict, projecten: dict, tvelden: list, pvelden: list) -> None:
+    """audit C1: bij welk ticket of project hoort een vaste prijs, als dat ticket/project niet zelf op het vaste prijs-contract staat
+    (werkofferte met arbeid op nacalculatie of zonder arbeid). Eerst de markering in de mijlpaal ([ticket:id] / [project:id]), anders de
+    werkofferte waaruit het contract kwam. Vult vast_ticket/vast_project aan en haalt ontbrekende tickets/projecten op."""
+    from .h_contracten import drager_uit
+    from .h_management import _in
+    zonder = {m.get('contractID') for m in mijl if m.get('contractID') not in vast_ticket and m.get('contractID') not in vast_project}
+    if not zonder:
+        return
+    gevonden: dict = {}
+    for m in mijl:
+        d = drager_uit(m.get('description'))
+        if d and m.get('contractID') in zonder:
+            gevonden.setdefault(m.get('contractID'), d)
+    rest = zonder - set(gevonden)
+    if rest:
+        try:
+            from .h_offerteaanvraag import _stand as offertes
+            per_naam: dict = {}
+            for o in offertes():
+                if not isinstance(o, dict):
+                    continue
+                d = ('ticket', int(o['ticketId'])) if o.get('ticketId') else ('project', int(o['projectId'])) if o.get('projectId') else None
+                if not d:
+                    continue
+                fc = (o.get('execution') or {}).get('fixedContractId')
+                if fc in rest:
+                    gevonden.setdefault(fc, d)
+                if o.get('nr'):
+                    per_naam[f"Vaste prijs - {o['nr']} "] = d   # zo heet het contract van een werkofferte (ook van vóór v2.159)
+            for cid in rest - set(gevonden):
+                naam = str((vaste.get(cid) or {}).get('contractName') or '')
+                d = next((v for k, v in per_naam.items() if naam.startswith(k)), None)
+                if d:
+                    gevonden[cid] = d
+        except Exception as e:  # noqa: BLE001 - dan blijft het zoals het was (factureerbaar, met waarschuwing)
+            log.info('Facturatie: werkoffertes bij vaste prijs niet gelezen (%s)', e)
+    t_nodig = {d[1] for d in gevonden.values() if d[0] == 'ticket'} - set(tickets)
+    p_nodig = {d[1] for d in gevonden.values() if d[0] == 'project'} - set(projecten)
+    if t_nodig:
+        tickets.update({x['id']: x for x in _in(at, 'Tickets', t_nodig, tvelden)})
+    if p_nodig:
+        projecten.update({x['id']: x for x in _in(at, 'Projects', p_nodig, pvelden)})
+    for cid, (soort, did) in gevonden.items():
+        if soort == 'ticket' and did in tickets:
+            vast_ticket.setdefault(cid, did)
+        elif soort == 'project' and did in projecten:
+            vast_project.setdefault(cid, did)
+
+
+def tickets_met_open_facturatie() -> set | None:
+    """audit C7: tickets waarvan in Facturatie nog iets openstaat (te factureren regels, wachtend op tijdgoedkeuring of afgekeurd).
+    Zo'n ticket gaat niet vanuit de abonnementswijzigingen van Ready to Invoice naar Complete; dat doet 'Verwerkt in Exact'.
+    None = Facturatie kon niet worden gelezen (dan liever niets afsluiten)."""
+    try:
+        d = overzicht(None, False)
+    except Exception as e:  # noqa: BLE001
+        log.info('Facturatie lezen voor het afsluiten van tickets: %s', e)
+        return None
+    if not isinstance(d.get('customers'), list):
+        return None
+    uit = {int(l['ticketId']) for k in d['customers'] for l in k.get('lines') or [] if str(l.get('ticketId') or '').isdigit()}
+    uit |= {int(x['ticketId']) for x in (d.get('waiting') or []) + (d.get('rejected') or []) if str(x.get('ticketId') or '').isdigit()}
+    return uit
+
+
 def ophalen(van: str, tot: str) -> dict:
     """Ruwe gegevens uit Autotask voor [van, tot) (van = begin van de open posten; los te vervangen in de testmodus)."""
     from . import h_autotask as A
@@ -218,6 +284,11 @@ def ophalen(van: str, tot: str) -> dict:
                 vast_project.setdefault(p.get('contractID'), p['id'])
         except ApiFout as e:
             log.info('Facturatie: projecten van vaste prijs-contracten niet opgehaald (%s)', e)
+    if vaste:
+        try:   # audit C1; mislukt het, dan zoals vroeger (factureerbaar met de waarschuwing 'geen ticket of project')
+            _dragers(at, mijl, vaste, vast_ticket, vast_project, tickets, projecten, tvelden, pvelden)
+        except ApiFout as e:
+            log.info('Facturatie: ticket/project bij vaste prijs niet gevonden (%s)', e)
     # contract van het ticket (tijdregels zonder eigen contractID): ook die moeten bekend zijn, anders zou tijd op een
     # Full Service-ticket alsnog gefactureerd worden
     extra = {t.get('contractID') for t in tickets.values() if t.get('contractID')} - set(contracten)
@@ -274,8 +345,20 @@ def _facturen(k: dict, indeling: dict, st: dict, code: str) -> list[dict]:
                     'projects': sorted({l['projectId'] for l in lines if l.get('projectId')}),
                     'hours': round(sum(l['hours'] for l in lines), 2), 'subtotal': sub, 'vat': round(sub * BTW, 2), 'total': round(sub * (1 + BTW), 2),
                     'openLines': sum(1 for l in lines if l.get('open')), 'noRate': sum(1 for l in lines if not l['rate']),
-                    'approved': ({'by': g.get('by'), 'at': g.get('at'), 'changed': sorted(g.get('ids') or [], key=str) != ids} if g else None)})
+                    'approved': _goedkeuring(g, ids, round(sub * (1 + BTW), 2))})
     return uit
+
+
+def _goedkeuring(g: dict | None, ids: list, totaal: float) -> dict | None:
+    """Stand van een goedkeuring. Vervalt als er regels bij of af zijn, of als het bedrag veranderde (uren, tarief of prijs; audit C3).
+    atErrors = tijdregels die Autotask bij het goedkeuren weigerde (audit C6)."""
+    if not g:
+        return None
+    regels = sorted(g.get('ids') or [], key=str) != ids
+    was = g.get('total')
+    bedrag = was is not None and abs(float(was) - totaal) >= 0.01
+    return {'by': g.get('by'), 'at': g.get('at'), 'changed': regels or bedrag, 'linesChanged': regels, 'amountChanged': bedrag,
+            'was': was, 'now': totaal, 'atErrors': len(g.get('atErrors') or []), 'atErrorText': (g.get('atErrors') or [])[:5]}
 
 
 def overzicht(code: str | None, vers: bool = False) -> dict:
@@ -477,6 +560,8 @@ def _overzicht(p: dict, vers: bool) -> dict:
            'totals': {'customers': len(uit), 'subtotal': round(sum(k['subtotal'] for k in uit), 2), 'total': round(sum(k['total'] for k in uit), 2),
                       'hours': round(sum(k['hours'] for k in uit), 1), 'invoices': sum(len(k['invoices']) for k in uit),
                       'approved': sum(1 for k in uit for f in k['invoices'] if f['approved'] and not f['approved']['changed']),
+                      'approvedCustomers': sum(1 for k in uit if all(f['approved'] and not f['approved']['changed'] for f in k['invoices'])),
+                      'atErrors': sum(1 for k in uit for f in k['invoices'] if (f['approved'] or {}).get('atErrors')),
                       'products': round(sum(l['amount'] for k in uit for l in k['lines'] if l['kind'] == 'product'), 2),
                       'hoursAmount': round(sum(l['amount'] for k in uit for l in k['lines'] if l['kind'] == 'hours'), 2),
                       'fixed': round(sum(l['amount'] for k in uit for l in k['lines'] if l['kind'] == 'fixed'), 2),
@@ -498,7 +583,7 @@ def _tijd_ok(l: dict) -> bool:
     from .h_tijdgoedkeuring import goedgekeurd
     if l.get('kind') in ('product', 'fixed') or not str(l.get('id')).isdigit():
         return True
-    return goedgekeurd(l.get('resourceId'), l.get('date'))
+    return goedgekeurd(l.get('resourceId'), l.get('date'), l.get('id'))   # alleen regels uit de goedgekeurde set (audit B2)
 
 
 @api('fa.overzicht')
@@ -601,8 +686,10 @@ def fa_goedkeuren(c: Ctx, b: dict) -> dict:
             st['goedgekeurd'].pop(f"{k['id']}@{code}", None)   # oude sleutel (vóór v2.124)
             if b.get('undo'):
                 st['goedgekeurd'].pop(f"{k['id']}@{code}#{f['n']}", None)
-            else:
-                st['goedgekeurd'][f"{k['id']}@{code}#{f['n']}"] = {'ids': f['ids'], 'by': wie, 'at': nu, 'total': f['total']}
+            else:   # audit C6: wat Autotask weigerde blijft bij de goedkeuring staan (oranje in de lijst, 'Opnieuw naar Autotask')
+                mijn = {str(l['id']) for l in f['lines'] if l.get('kind') == 'hours'}
+                fl = [e for e in at_res.get('errors') or [] if str(e).split(':', 1)[0] in mijn]
+                st['goedgekeurd'][f"{k['id']}@{code}#{f['n']}"] = {'ids': f['ids'], 'by': wie, 'at': nu, 'total': f['total'], **({'atErrors': fl[:50]} if fl else {})}
         _bewaar(st)
     bedrag = sum(f['total'] for _, f in paren)
     namen = sorted({k['name'] for k, _ in paren})
@@ -619,6 +706,8 @@ def _verwerk(c: Ctx, at, d: dict, k: dict, f: dict, ref: str, sluiten: bool) -> 
     from . import h_autotask as A
     from .h_wijzigingen import tickets_met_open_wijziging
     gesloten, fout = 0, []
+    gesloten_nrs: list = []   # audit C8: voor de waarschuwing bij terugzetten
+    vast_billed = 0
     compleet = A.eindstatussen(at)['complete']
     nog_wijz = tickets_met_open_wijziging()
     wie = _wie(c)
@@ -635,6 +724,7 @@ def _verwerk(c: Ctx, at, d: dict, k: dict, f: dict, ref: str, sluiten: bool) -> 
             try:
                 at.req('PATCH', 'Tickets', {'id': t['id'], 'status': compleet})
                 gesloten += 1
+                gesloten_nrs.append(str(t.get('number') or t['id']))
             except ApiFout as e:
                 fout.append(f"{t.get('number') or t['id']}: {str(e)[:120]}")
     for pid in f.get('projects') or []:
@@ -671,6 +761,7 @@ def _verwerk(c: Ctx, at, d: dict, k: dict, f: dict, ref: str, sluiten: bool) -> 
                     at.req('PATCH', f"Contracts/{int(l['contractId'])}/Milestones", {'id': mid, 'status': billed})
                 except ApiFout:
                     at.req('PATCH', 'ContractMilestones', {'id': mid, 'status': billed})
+                vast_billed += 1
             except (ApiFout, TypeError, ValueError) as e:
                 fout.append(f"vaste prijs {l.get('ref')}: {str(e)[:120]}")
     with _lock:
@@ -678,7 +769,8 @@ def _verwerk(c: Ctx, at, d: dict, k: dict, f: dict, ref: str, sluiten: bool) -> 
         st['verwerkt'].append({'id': uuid.uuid4().hex[:10], 'company': k['id'], 'name': k['name'], 'invoice': f['n'], 'label': f['label'], 'groups': f['groups'],
                                'ids': f['ids'], 'tickets': [t['id'] for t in f['tickets']], 'projects': f.get('projects') or [],
                                'hours': f['hours'], 'total': f['total'], 'subtotal': f['subtotal'], 'ref': ref[:60], 'period': _bereik(f['lines']),
-                               'periodCode': d['period']['code'], 'by': wie, 'at': datetime.now().isoformat(timespec='minutes')})
+                               'periodCode': d['period']['code'], 'by': wie, 'at': datetime.now().isoformat(timespec='minutes'),
+                               'fixed': vast_billed, 'closedTickets': gesloten_nrs})
         st['goedgekeurd'].pop(f"{k['id']}@{d['period']['code']}#{f['n']}", None)
         st['goedgekeurd'].pop(f"{k['id']}@{d['period']['code']}", None)
         _bewaar(st)
@@ -726,7 +818,7 @@ def fa_terug(c: Ctx, b: dict) -> dict:
         st['verwerkt'] = [v for v in st['verwerkt'] if v.get('id') != b.get('id')]
         _bewaar(st)
     c.L(f"Facturatie {weg[0].get('name')}: teruggezet in de lijst.")
-    return {'fixed': sum(1 for i in weg[0].get('ids') or [] if str(i).startswith('m'))}
+    return {'fixed': weg[0].get('fixed', sum(1 for i in weg[0].get('ids') or [] if str(i).startswith('m'))), 'closedTickets': weg[0].get('closedTickets') or []}
 
 
 @api('fa.pdf')

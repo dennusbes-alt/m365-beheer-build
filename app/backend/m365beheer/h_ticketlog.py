@@ -446,11 +446,18 @@ def los(k: str, alles: bool = False) -> None:
 def na_actie(naam: str, b: dict, d: dict, regels: list[str]) -> bool:
     """Aangeroepen door de server na elke geslaagde actie (ook leesacties uit ACTIES, zoals advies opvragen).
     Geeft True als de actie bij een ticket hoorde (anders kan de server hem bij het gekozen ticket/de taak bovenin zetten)."""
+    dicht = set()   # D3: tickets die deze actie zelf al afrondde (tijd geboekt): daar geen nieuwe timer of registratie op
+    for x in (d or {}).get('closedTickets') or []:
+        try:
+            dicht.add(int(x))
+        except (TypeError, ValueError):
+            pass
     if naam in ACT_TIMER:
         tk = b.get('ticketId') or (d or {}).get('ticketId') or ((d or {}).get('session') or {}).get('ticketId')
         if tk and not b.get('noTicket'):
             try:
-                activiteit_start(int(tk), ACT_TIMER[naam], str(b.get('ticketNumber') or ''))
+                if int(tk) not in dicht:
+                    activiteit_start(int(tk), ACT_TIMER[naam], str(b.get('ticketNumber') or ''))
             except (TypeError, ValueError):
                 pass
     reg = ACTIES.get(naam)
@@ -472,7 +479,7 @@ def na_actie(naam: str, b: dict, d: dict, regels: list[str]) -> bool:
         return True
     for i in ids:
         try:
-            if alleen_lopend and not stand(int(i)):
+            if int(i) in dicht or (alleen_lopend and not stand(int(i))):
                 continue
             # licenties aanschaffen/opzeggen is geen specialistisch werk: altijd het Level 1-tarief
             voeg(int(i), tekst, nummer=str(b.get('ticketNumber') or ''), niveau='l1' if naam.startswith(('lic.', 'px.')) else None)
@@ -520,7 +527,7 @@ def tl_stand(c: Ctx, b: dict) -> dict:
 _ACTIEF: dict = {'ticket': None}
 # Voorvoegsels van acties die gekoppeld mogen worden (geen lees- en instelacties; die komen via LEES/NIET niet hier)
 KOPPEL = ('prt.', 'bd.', 'abo.', 'oa.', 'vr.', 'rmm.', 'omg.', 'doc.', 'pr.', 'sa.', 'bk.', 'dm.', 'lic.', 'sc.', 'sd.', 'mail.', 'ig.', 'kd.', 'edr.', 'un.', 'pf.', 'dt.', 'ob.', 'siem.', 'dw.', 'ak.', 'wm.')
-NIET_KOPPELEN = ('oa.lijst', 'oa.afname', 'oa.pdf', 'oa.verzend.opties', 'oa.verzending', 'omg.adusers', 'rmm.agent', 'sd.merge', 'sd.problem', 'sd.tijd', 'sd.afsluiten', 'ts.', 'sd.ticket', 'sd.snel', 'rmm.sessie', 'edr.keys', 'edr.status', 'sd.todo.melding', 'sd.melding', 'tl.', 'dash.', 'meld.', 'bk.keys', 'at.keys', 'mail.instellingen', 'mail.test',
+NIET_KOPPELEN = ('oa.lijst', 'oa.afname', 'oa.pdf', 'oa.verzend.opties', 'oa.verzending', 'omg.adusers', 'rmm.agent', 'sd.merge', 'sd.problem', 'sd.tijd', 'sd.afsluiten', 'ts.', 'sd.ticket', 'sd.snel', 'rmm.sessie', 'edr.keys', 'edr.status', 'sd.melding', 'tl.', 'dash.', 'meld.', 'bk.keys', 'at.keys', 'mail.instellingen', 'mail.test',
                  'sd.inrichting', 'kd.opslaan', 'omg.opslaan', 'omg.componenten', 'rmm.keys', 'ig.keys', 'adv.keys', 'pf.lijst', 'pf.overzicht', 'pf.ververs', 'pf.status', 'pf.job', 'pf.update.kijk', 'pf.vpn.klant', 'pf.backups', 'pf.vpn.opslaan', 'pf.vpn.tonen', 'dt.lijst', 'dt.status', 'dt.backups', 'dt.firmware.vooraf', 'dt.web', 'ob.lijst', 'ob.status', 'ob.script', 'pf.script', 'ob.lezen', 'ob.meten')
 
 
@@ -650,6 +657,22 @@ def klok_reset(soort: str, i) -> None:
         _K.pop(_klok_sleutel(soort, i), None)
     _klok_bewaar()
     los(_klok_sleutel(soort, i))
+
+
+def werk_einde(c: Ctx, ticket_id, sec: float, vooraf: bool) -> str:
+    """Einde van meekijken of de console (D7: voor beide hetzelfde). Korter dan een minuut, vooraf liep er geen timer en er staat verder
+    niets in de registratie van dit ticket: timer en concept weg (er is niets te boeken). Anders de timer op pauze: de medewerker boekt
+    hem in de timerstrook. Geeft 'weg', 'pauze' of '' (er liep geen timer meer, bijv. al geboekt)."""
+    try:
+        k = _klok_sleutel('ticket', ticket_id)
+    except (TypeError, ValueError):
+        return ''
+    if klok_sec(k) is None:
+        return ''
+    s = stand(k)
+    weg = sec < 60 and not vooraf and (not s or s['count'] <= 1)
+    tl_klok(c, {'soort': 'ticket', 'id': ticket_id, 'actie': 'reset' if weg else 'pauze'})
+    return 'weg' if weg else 'pauze'
 
 
 @api('tl.klok')

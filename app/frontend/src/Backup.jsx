@@ -303,11 +303,11 @@ export default function Backup() {
   const tel = { err: klanten.filter((k) => k.status === 'err').length, warn: klanten.filter((k) => k.status === 'warn').length,
     ok: klanten.filter((k) => k.status === 'ok').length, open: klanten.filter((k) => !vandaagGedaan(k)).length };
   const lijst = klanten.filter((k) => (filter === 'probleem' ? k.status === 'err' || k.status === 'warn' : filter === 'open' ? !vandaagGedaan(k)
-    : filter === 'err' ? k.status === 'err' : filter === 'ok' ? k.status === 'ok' : true))
+    : filter === 'err' ? k.status === 'err' : filter === 'warn' ? k.status === 'warn' : filter === 'ok' ? k.status === 'ok' : true))
     .filter((k) => !q || `${k.name} ${k.items.map((i) => i.name).join(' ')}`.toLowerCase().includes(q.toLowerCase()));
 
   // Eén klik = OK. Alleen bij een afwijking (actie nodig, opgelost, opmerking) een venster.
-  // De Autotask-registratie (intern ticket per medewerker per dag) gebeurt automatisch op de achtergrond.
+  // De Autotask-registratie (intern ticket per medewerker per dag) gebeurt alleen als er een controle is gestart (zie de controlebalk).
   const afvinken = async (namen, afwijking = false) => {
     const r = afwijking ? await openModal((close) => <Afvinken namen={namen} close={close} />) : { result: 'OK', note: '' };
     if (!r) return;
@@ -355,7 +355,7 @@ export default function Backup() {
           <Btn icon={RefreshCw} disabled={d.busy} onClick={() => { laad(true); laadChecks(); }}>{d.busy ? 'Bezig...' : 'Vernieuwen'}</Btn></>}>
         <Tegel icon={ShieldCheck} label="Klanten" n={klanten.length} sub={`${klanten.reduce((s, k) => s + k.items.length, 0)} onderdelen`} on={filter === 'alle'} onClick={() => setFilter('alle')} />
         <Tegel icon={XCircle} label="Met fouten" n={tel.err} kleur={tel.err ? 'rd' : 'gr'} sub="mislukt of te oud" on={filter === 'err'} onClick={() => setFilter(filter === 'err' ? 'alle' : 'err')} />
-        <Tegel icon={AlertTriangle} label="Met waarschuwing" n={tel.warn} kleur={tel.warn ? 'or' : 'gr'} sub="1-3 dagen oud of gedeeltelijk" on={filter === 'probleem'} onClick={() => setFilter(filter === 'probleem' ? 'alle' : 'probleem')} />
+        <Tegel icon={AlertTriangle} label="Met waarschuwing" n={tel.warn} kleur={tel.warn ? 'or' : 'gr'} sub="1-3 dagen oud of gedeeltelijk" on={filter === 'warn'} onClick={() => setFilter(filter === 'warn' ? 'alle' : 'warn')} />
         <Tegel icon={CheckCircle2} label="Alles goed" n={tel.ok} kleur="gr" on={filter === 'ok'} onClick={() => setFilter(filter === 'ok' ? 'alle' : 'ok')} />
         <Tegel icon={ClipboardCheck} label="Nog niet gecontroleerd" n={tel.open} kleur={tel.open ? 'or' : 'gr'} sub={`vandaag · ${klanten.length - tel.open} van ${klanten.length} afgevinkt`} on={filter === 'open'} onClick={() => setFilter(filter === 'open' ? 'alle' : 'open')} />
       </Hero>
@@ -496,7 +496,7 @@ function Instellen({ keys, onKlaar, onTerug }) {
             <div key={f.key}><label className="f">{f.label}</label>
               <input type="password" autoComplete="off" value={(waarden[k.key] || {})[f.key] || ''} onChange={(e) => zet(k.key, f.key, e.target.value)} placeholder={k.set ? '(ongewijzigd)' : ''} /></div>))}
           </div>
-          <div className="btns" style={{ marginTop: 10 }}><Btn v="p" onClick={() => opslaan(k.key)}>{k.set ? 'Vervangen' : 'Testen en opslaan'}</Btn>
+          <div className="btns" style={{ marginTop: 10 }}><Btn v={k.set ? '' : 'p'} onClick={() => opslaan(k.key)}>{k.set ? 'Vervangen' : 'Testen en opslaan'}</Btn>
             {k.set && <Btn v="dl" onClick={() => weg(k.key)}>Verwijderen</Btn>}</div>
         </Card>
       ))}

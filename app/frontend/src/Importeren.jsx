@@ -108,6 +108,6 @@ export function IngelezenExports() {
         <div key={o.kind + o.key} className="imp-rij"><div className="imp-kop"><Chip k={o.kind === 'darkweb' ? 'r' : 'b'}>{SOORT[o.kind][0]}</Chip><b>{o.org}</b>
           <span className="hint" style={{ margin: 0 }}>{o.kind === 'darkweb' ? `${o.count} lekken` : `${o.count} periode(s)`} · {o.company || 'geen Autotask-bedrijf'} · {o.importedAt}{o.by ? ` door ${o.by}` : ''}</span>
           {d.canImport && <Btn s v="dl" icon={Trash2} style={{ marginLeft: 'auto' }} onClick={async () => { if (await ask(`De ingelezen ${SOORT[o.kind][0]}-gegevens van ${o.org} verwijderen?`, 'Verwijderen', true) && await act('dw.import.weg', { kind: o.kind, key: o.key }, { msg: 'Verwijderen...' })) laad(); }}>Verwijderen</Btn>}</div></div>))}</div>
-      {d.canImport && <div className="btns" style={{ marginTop: 10 }}><Btn v="p" icon={Upload} onClick={async () => { if (await exportsInlezen()) laad(); }}>Exports inlezen</Btn></div>}
+      {d.canImport && <div className="btns" style={{ marginTop: 10 }}><Btn icon={Upload} onClick={async () => { if (await exportsInlezen()) laad(); }}>Exports inlezen</Btn></div>}
     </div>);
 }

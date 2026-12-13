@@ -161,6 +161,7 @@ export default function SalesWerk({ d, aanvragen, los, bestel, beheerder, doe, d
   const zoek = q.trim().toLowerCase();
   const past = (r) => (filter === 'alles' || (filter === 'aanvraag' ? r.soort === 'aanvraag' : r.soort !== 'aanvraag')) && (!zoek || `${r.titel} ${r.klant} ${r.nr} ${r.zoek}`.toLowerCase().includes(zoek));
   const lijst = regels.filter(past);
+  const openRegels = regels.filter((r) => r.v.groep !== 'klaar');   // wat nog openstaat (telt in de filterknoppen)
   const tel = (g) => regels.filter((r) => r.v.groep === g).length;
   // Bovenaan wat het verst is (akkoord eerst verwerken), daarna nieuwe aanvragen; bij de klant: wie het langst wacht
   const volgorde = (a, b) => (a.v.groep === 'klant' ? (b.dagen ?? -1) - (a.dagen ?? -1) : a.v.groep === 'jij' ? b.v.stap - a.v.stap || (b.soort === 'aanvraag') - (a.soort === 'aanvraag') : 0);
@@ -207,10 +208,17 @@ export default function SalesWerk({ d, aanvragen, los, bestel, beheerder, doe, d
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       {bestel > 0 && <div className="sw-bestel"><ShoppingCart size={17} /><span><b>{bestel} {bestel === 1 ? 'product' : 'producten'} te bestellen</b> voor klanten of de voorraad.</span>{onVoorraad && <Btn s onClick={onVoorraad}>Naar de bestellijst</Btn>}</div>}
       <div className="sw-balk">
-        <div className="sw-filter" role="tablist">{[['alles', 'Alles', regels.length], ['kans', 'Mijn kansen en offertes', regels.filter((r) => r.soort !== 'aanvraag').length], ['aanvraag', 'Aanvragen van collega’s', regels.filter((r) => r.soort === 'aanvraag').length]].map(([k, l, n]) => (
-          <button key={k} type="button" role="tab" aria-selected={filter === k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{l}<em>{n}</em></button>))}</div>
+        {/* v2.159: de getallen tellen alleen wat nog openstaat ('Lopend en afgerond' staat onderaan met een eigen getal); telde eerst alles mee */}
+        <div className="sw-filter" role="tablist">{[['alles', 'Alles', openRegels.length], ['kans', 'Mijn kansen en offertes', openRegels.filter((r) => r.soort !== 'aanvraag').length], ['aanvraag', 'Aanvragen van collega’s', openRegels.filter((r) => r.soort === 'aanvraag').length]].map(([k, l, n]) => (
+          <button key={k} type="button" role="tab" aria-selected={filter === k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)} title="Aantal dat nog openstaat; lopend en afgerond staat onderaan">{l}<em>{n}</em></button>))}</div>
         <div className="ts-zoek sw-zoek"><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek op klant, titel of offertenummer..." /></div>
       </div>
+      {filter !== 'alles' && (() => {   // v2.159: een filter zegt wat je ziet en waar het staat (de lijst kan er hetzelfde uitzien als alles al aanvragen zijn)
+        const n = (g) => lijst.filter((r) => r.v.groep === g).length;
+        const delen = [['jij', 'aan jou'], ['klant', 'bij de klant'], ['gewonnen', 'gewonnen, nog geen project'], ['klaar', 'lopend of afgerond (onderaan)']].filter(([g]) => n(g)).map(([g, w]) => `${n(g)} ${w}`);
+        return <div className="hint sw-filteruitleg">Je ziet alleen {filter === 'aanvraag' ? 'aanvragen van collega’s' : 'je eigen kansen en offertes'}{delen.length ? `: ${delen.join(', ')}` : ''}.{' '}
+          <button type="button" className="linkknop" onClick={() => setFilter('alles')}>Alles tonen</button></div>;
+      })()}
       {kies && <div className="sdq-bulk">
         <AllesVink ids={kansIds} value={sel} onChange={setSel} label={`Alle kansen selecteren (${kansIds.length})`} />
         {sel.length > 0 && <><b>{sel.length} gekozen</b>

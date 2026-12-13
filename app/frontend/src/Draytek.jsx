@@ -5,7 +5,7 @@ import { AlertTriangle, CalendarClock, CheckCircle2, Download, ExternalLink, Fil
 import { act, api } from './api.js';
 import { openTicket } from './store.jsx';
 import { ask, askType, Msg, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Card, Check, Chip, Loading, SearchBox, SubNav, Tijd } from './ui.jsx';
+import { AllesVink, Btn, Card, Check, Chip, Loading, SearchBox, SubNav, Tijd, MeerMenu } from './ui.jsx';
 import { Hero, Kpi } from './Rijk.jsx';
 
 const duur = (s) => { if (s == null) return '-'; const d = Math.floor(s / 86400); const u = Math.floor((s % 86400) / 3600); return d ? `${d} d ${u} u` : `${u} u ${Math.floor((s % 3600) / 60)} m`; };
@@ -33,7 +33,7 @@ export default function Draytek({ wissel }) {
   if (!d) return <div className="klanten breed"><Loading text="Routers ophalen..." /></div>;
   if (d.error) return <div className="klanten breed"><Msg kind="warn">{d.error}</Msg></div>;
   const rs = d.routers;
-  const groep = { achter, fout: (r) => !!r.error, taak: (r) => !!r.task, oud: (r) => r.vervang?.nodig || !!r.offerte };
+  const groep = { achter, fout: (r) => !!r.error || !!r.taskFailed, taak: (r) => !!r.task, oud: (r) => r.vervang?.nodig || !!r.offerte };
   const lijst = rs.filter((r) => (!q || `${r.companyName} ${r.name} ${r.host} ${r.sum.model}`.toLowerCase().includes(q.toLowerCase())) && (!filter || groep[filter](r)));
   const gek = rs.find((r) => r.id === kies);
   const n = (k) => rs.filter(groep[k]).length;
@@ -48,7 +48,7 @@ export default function Draytek({ wissel }) {
         <Kpi icon={Upload} n={n('achter')} l="firmware loopt achter" s="vergeleken met draytek.nl" k={n('achter') ? 'o' : 'g'} on={filter === 'achter'} onClick={() => zet('achter')} />
         <Kpi icon={FileText} n={n('oud')} l="aan vervanging toe" s="offerte via sales" k={n('oud') ? 'o' : 'g'} on={filter === 'oud'} onClick={() => zet('oud')} />
         <Kpi icon={CalendarClock} n={n('taak')} l="gepland of bezig" s="firmware en herstarts" k="c" on={filter === 'taak'} onClick={() => zet('taak')} />
-        <Kpi icon={AlertTriangle} n={n('fout')} l="niet uit te lezen" s="geen verbinding of fout" k={n('fout') ? 'r' : 'g'} on={filter === 'fout'} onClick={() => zet('fout')} />
+        <Kpi icon={AlertTriangle} n={n('fout')} l="fout of mislukt" s="niet uit te lezen of taak mislukt" k={n('fout') ? 'r' : 'g'} on={filter === 'fout'} onClick={() => zet('fout')} />
       </Hero>
       {!d.fwList && <Msg kind="info">De firmwarelijst van draytek.nl is nu niet op te halen. Of routers achterlopen is daardoor even niet te zien.</Msg>}
       {bij.length > 0 && <Msg kind="warn"><div className="dty-balk"><span><b>{bij.length} router{bij.length > 1 ? 's' : ''}</b> met verouderde firmware en nog geen update gepland.</span>
@@ -59,9 +59,9 @@ export default function Draytek({ wissel }) {
           <div className="list dc-klantlijst" style={{ marginTop: 8 }}>
             {lijst.map((r) => (
               <div key={r.id} className={`li dc-org${kies === r.id ? ' on' : ''}`} onClick={() => setKies(r.id)}>
-                <span className={`un-stip ${r.error ? 'err' : r.points.some((p) => p.level !== 'info') ? 'warn' : 'ok'}`} />
+                <span className={`un-stip ${r.error || r.taskFailed ? 'err' : r.points.some((p) => p.level !== 'info') ? 'warn' : 'ok'}`} />
                 <span className="m"><b>{r.companyName}</b><div className="hint" style={{ margin: 0 }}>{r.name} · {r.sum.model || r.host}{r.sum.version ? ` · ${r.sum.version}` : ''}</div></span>
-                {r.busy ? <Chip k="b">bezig</Chip> : r.task ? <Chip k="b">gepland</Chip> : r.error ? <Chip k="r">fout</Chip> : achter(r) ? <Chip k={r.fw.state === 'ver' ? 'r' : 'o'}>update</Chip> : r.vervang?.nodig ? <Chip k="r">vervangen</Chip> : null}
+                {r.busy ? <Chip k="b">bezig</Chip> : r.task ? <Chip k="b">gepland</Chip> : r.error ? <Chip k="r">fout</Chip> : r.taskFailed ? <Chip k="r">mislukt</Chip> : achter(r) ? <Chip k={r.fw.state === 'ver' ? 'r' : 'o'}>update</Chip> : r.vervang?.nodig ? <Chip k="r">vervangen</Chip> : null}
               </div>))}
             {!lijst.length && <div className="hint">{rs.length ? 'Geen routers gevonden.' : 'Nog geen DrayTek toegevoegd.'}</div>}
           </div>
@@ -112,13 +112,21 @@ function Detail({ r, d, herlaad, weg }) {
       <div className="dty-knoppen">
         <Btn s icon={RefreshCw} disabled={vast} onClick={() => haal(true)}>Uitlezen</Btn>
         <Btn s icon={Download} disabled={vast} onClick={backup}>Back-up</Btn>
-        <Btn s icon={Power} disabled={vast} onClick={herstart}>Herstarten</Btn>
         <Btn s icon={ExternalLink} onClick={() => act('dt.web', { id: r.id }, { nobusy: true })}>Beheerpagina</Btn>
-        {d.directie && <><Btn s icon={Pencil} disabled={vast} onClick={wijzig}>Gegevens</Btn><Btn s v="d" icon={Trash2} disabled={vast} onClick={verwijder} title="Uit de app halen">Weghalen</Btn></>}
+        {/* v2.159: herstarten, gegevens en weghalen onder Meer */}
+        <MeerMenu items={[
+          { icon: Power, label: 'Herstarten', disabled: vast, onClick: herstart },
+          { icon: Pencil, label: 'Gegevens', hidden: !d.directie, disabled: vast, onClick: wijzig },
+          { icon: Trash2, label: 'Weghalen', v: 'd', hidden: !d.directie, disabled: vast, title: 'Uit de app halen', onClick: verwijder },
+        ]} />
       </div>
     </div>
     {r.busy && <div className="pf-opdrachten"><div className="pf-opdracht"><RefreshCw size={13} className="spin-ic" /><b>{r.busy.tekst}</b></div></div>}
     {r.error && !r.busy && <Msg kind="warn"><div className="dty-balk"><span>{r.error}</span>{/opnieuw vertrouwen/i.test(r.error) && d.directie && <Btn s icon={ShieldCheck} onClick={vertrouw}>Opnieuw vertrouwen</Btn>}</div></Msg>}
+    {r.taskFailed && !vast && <Msg kind="err"><div className="dty-balk"><span><b>{SOORT[r.taskFailed.soort] || 'Taak'}</b> van {r.taskFailed.when} is niet gelukt{r.taskFailed.text ? `: ${r.taskFailed.text}` : '.'}</span>
+      {r.taskFailed.soort === 'firmware' && achter(r) && r.fw.app && <Btn s v="p" icon={Upload} onClick={() => firmware([r.id], false).then((x) => x && herlaad())}>Opnieuw</Btn>}
+      {r.taskFailed.soort === 'herstart' && <Btn s v="p" icon={Power} onClick={herstart}>Opnieuw</Btn>}
+      <Btn s onClick={async () => { if (await act('dt.taak.weg', { id: r.taskFailed.id, gezien: true })) herlaad(); }} title="Melding weg; de taak blijft bij Uitgevoerd staan">Gezien</Btn></div></Msg>}
     {r.task?.state === 'gepland' && <Msg kind="info"><div className="dty-balk"><span><b>{SOORT[r.task.soort]}</b> gepland op {r.task.when}{r.task.by ? ` door ${r.task.by}` : ''}. Laat dan op een pc op kantoor of met VPN de app open en ingelogd staan.{r.task.text && <><br />{r.task.text}</>}</span>
       <Btn s onClick={async () => { if (await act('dt.taak.weg', { id: r.task.id })) herlaad(); }}>Annuleren</Btn></div></Msg>}
     <SubNav value={tab} onChange={setTab} items={[['overzicht', 'Overzicht', Globe], ['apparaten', 'Apparaten', Users, st?.clients?.length], ['poorten', 'Poorten', Link2, st?.ports?.length], ['taken', 'Uitgevoerd', CalendarClock, taken.length], ['backups', 'Back-ups', FolderOpen]]} />
@@ -183,7 +191,7 @@ function Overzicht({ r, st, herlaad, vast }) {
       {(s.wans || []).filter((w) => w.enabled).map((w) => (
         <div key={w.n} className="dty-rij"><span className={`un-stip ${w.up ? 'ok' : 'err'}`} /><b>WAN{w.n}</b><span>{w.ip || 'geen adres'}</span><span className="hint" style={{ margin: 0 }}>{[w.line, w.mode, w.up ? `verbonden ${w.uptime}` : 'geen verbinding'].filter(Boolean).join(' · ')}</span></div>))}
       {(st?.lans || []).filter((l) => l.on).map((l) => (
-        <div key={l.name} className="dty-rij"><span className="un-stip" style={{ background: '#1b7ea9' }} /><b>{l.name}</b><span>{l.ip} / {l.mask}</span><span className="hint" style={{ margin: 0 }}>{l.dhcp ? `DHCP vanaf ${l.start}` : 'geen DHCP'}</span></div>))}
+        <div key={l.name} className="dty-rij"><span className="un-stip" style={{ background: '#0ea5e9' }} /><b>{l.name}</b><span>{l.ip} / {l.mask}</span><span className="hint" style={{ margin: 0 }}>{l.dhcp ? `DHCP vanaf ${l.start}` : 'geen DHCP'}</span></div>))}
       {st?.access?.length > 0 && <div className="dty-rij"><ShieldCheck size={14} /><b>Beheer toegestaan vanaf</b><span>{st.access.map((a) => (a.mask === '255.255.255.255' ? a.ip : `${a.ip} / ${a.mask}`)).join(', ')}</span></div>}
     </Card>
     {r.points.length > 0 && <Card title="Aandachtspunten" icon={AlertTriangle}>{r.points.map((p) => (

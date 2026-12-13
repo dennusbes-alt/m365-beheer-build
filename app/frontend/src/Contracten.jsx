@@ -274,7 +274,7 @@ export function ContractOpMaat({ o, close }) {
   const [uit, setUit] = useState(null);
   useEffect(() => { api('bd.contract.opties', {}, { quiet: true }).then(setOpt).catch((e) => setOpt({ error: e.message || String(e) })); }, []);
   if (!opt) return <Loading text="Diensten en pakketten ophalen uit Autotask..." />;
-  if (opt.error) return <><Msg kind="err">{opt.error}</Msg><div className="btns"><Btn onClick={() => close(false)}>Sluiten</Btn></div></>;
+  if (opt.error) return <><Msg kind="err">{opt.error}</Msg><div className="foot"><Btn onClick={() => close(false)}>Sluiten</Btn></div></>;
   const z = (k) => (e) => setV({ ...v, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const zet = (i, x) => setRegels(regels.map((r, j) => (j === i ? { ...r, ...x } : r)));
   const lijst = (k) => (k === 'bundle' ? opt.bundles : opt.services);

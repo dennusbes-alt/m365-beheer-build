@@ -119,12 +119,12 @@ def pr_overzicht(c: Ctx, b: dict) -> dict:
         pr = at.query('Projects', filters, ['id', 'projectName', 'projectNumber', 'companyID', 'status', 'startDateTime', 'endDateTime', 'projectLeadResourceID',
                                             'projectType', 'opportunityID', 'description'], 500)
         ids = [p['id'] for p in pr]
-        tv = ['id', 'projectID', 'status', 'assignedResourceID', 'estimatedHours', 'endDateTime']
+        tv = ['id', 'projectID', 'status', 'assignedResourceID', 'estimatedHours', 'endDateTime', 'title']
         with ThreadPoolExecutor(max_workers=4) as ex:
             f_t = [ex.submit(at.query, 'Tasks', [{'op': 'in', 'field': 'projectID', 'value': ids[i:i + 60]}], tv, 5000, 5000) for i in range(0, len(ids), 60)]
             f_b = ex.submit(_in, at, 'Companies', {p.get('companyID') for p in pr}, ['id', 'companyName'])
             f_m = ex.submit(_mensen, at)
-            taken = [x for f in f_t for x in f.result()]
+            taken = [x for f in f_t for x in f.result() if not str(x.get('title') or '').startswith(WEG)]   # audit B10: zoals het projectdetail
             bedr = {x['id']: x.get('companyName') or '' for x in f_b.result()}
             namen = {m['id']: m['name'] for m in f_m.result()}
         st, tp = _lab(at, 'Projects', 'status'), _lab(at, 'Projects', 'projectType')

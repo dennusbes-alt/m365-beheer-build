@@ -49,8 +49,10 @@ if (typeof document !== 'undefined') {
 }
 
 let TENANT = '';
-export const setTenant = (t) => { TENANT = t || ''; };
+let WISSEL = 0;   // M4: volgnummer van klantwissels: wat liep tijdens een wissel komt nooit meer terug (stil), store.jsx haalt het dan opnieuw op
+export const setTenant = (t) => { if ((t || '') !== TENANT) WISSEL += 1; TENANT = t || ''; };
 export const getTenant = () => TENANT;
+export const tenantWissel = () => WISSEL;
 
 function toonLog(l) {
   if (!l || !l.length) return;

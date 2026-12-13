@@ -12,9 +12,9 @@ import { printerToevoegen } from './PrintersApparaat.jsx';
 import { ApparaatKiezer } from './Apparaatkiezer.jsx';
 import { openConsole, useConsole } from './consoleKnop.js';
 import { doorgeven, naast, openBedrijf } from './store.jsx';
-import { Msg, openModal, toast } from './overlays.jsx';
+import { ask, Msg, openModal, toast } from './overlays.jsx';
 import { openAgent } from './Agent.jsx';
-import { Btn, Chip, Loading, SearchBox, Leeg, Vernieuw } from './ui.jsx';
+import { Btn, Chip, Loading, SearchBox, Leeg, Vernieuw, MeerMenu } from './ui.jsx';
 
 // ---------------------------------------------------------------- lopende sessies (balk onderin, ook als je verder werkt)
 // Alleen LOPENDE sessies; de backend is de bron (rmm.sessies). Klaar (knop of venster dicht) = sessie weg en de tijd staat op de timer
@@ -27,6 +27,7 @@ function klaarMelding(k) {
   if (!k) return;
   if (k.noTicket) toast(`Meekijken op ${k.device} beëindigd (zonder ticket, geen tijd).`, 'g');
   else if (k.timer === 'weg') toast(`Meekijken op ${k.device} beëindigd na minder dan een minuut: er is geen tijd te boeken.`, 'g');
+  else if (!k.timer) toast(`Meekijken op ${k.device} klaar.`, 'g');
   else toast(`Meekijken op ${k.device} klaar. De tijd staat op de timer van ticket ${k.ticketNumber} (op pauze): boek hem bovenin of werk verder.`, 'g');
 }
 
@@ -58,7 +59,9 @@ export function MeekijkBalk() {
     <div className="mk-balk">
       {lijst.map((s) => (
         <div key={s.id} className="mk-sessie">
-          <MonitorPlay size={16} /><span><b>Meekijken</b> {s.device} · {s.noTicket ? 'zonder ticket' : `ticket ${s.ticketNumber} (tijd loopt op de timer)`} · {Math.floor(s.minutes || 0)} min</span>
+          <MonitorPlay size={16} /><span><b>Meekijken</b> {s.device} · {s.noTicket ? `zonder ticket · ${Math.floor(s.minutes || 0)} min`
+            : s.timerMin == null ? `ticket ${s.ticketNumber} · ${Math.floor(s.minutes || 0)} min`
+              : `ticket ${s.ticketNumber} · timer ${Math.floor(s.timerMin)} min${s.timerLoopt ? '' : ' (gepauzeerd: je werkt nu aan een ander ticket)'}`}</span>
           {s.window && <Btn s icon={ExternalLink} onClick={async () => { const r = await act('rmm.sessie.browser', { id: s.id }, { nobusy: true, quiet: true }); if (r) { meld(lijstNu.map((x) => (x.id === s.id ? { ...x, window: false } : x))); toast('Verder in je browser. Klik hier op Klaar als je klaar bent.', 'g'); } }}
             title="Web remote in Edge/Chrome openen: veel vloeiender; de tijd loopt door">In browser openen</Btn>}
           <Btn s icon={RotateCcw} onClick={() => act('rmm.sessie.opnieuw', { id: s.id }, { nobusy: true, quiet: true })} title="Web remote van deze pc opnieuw openen (bijv. na inloggen bij Datto)">Web remote opnieuw</Btn>
@@ -98,6 +101,8 @@ export function ConsoleKnoppen({ x }) {
 }
 
 async function start(device, ticket) {
+  // D15: offline = web remote werkt (nog) niet; wel waarschuwen voordat de timer gaat lopen
+  if (device.online === false && !await ask(`${device.name} is offline. Web remote werkt pas als de computer weer online is; de timer van het ticket gaat wel lopen.\n\nToch openen?`, 'Toch openen')) return;
   const x = await act('rmm.sessie.start', ticket.geen
     ? { uid: device.uid, name: device.name, noTicket: true, company: ticket.company || '', browser: false }
     : { uid: device.uid, name: device.name, ticketId: ticket.id, ticketNumber: ticket.number, title: ticket.title, company: ticket.company || '', browser: false },
@@ -259,6 +264,8 @@ export function Apparaten() {
   const [det, setDet] = useState(null);
   const [vink, setVink] = useState(() => new Set());
   const [f, setF] = useState('alle');   // tegelfilter: alle, online, offline, server, herstart
+  const [magWeg, setMagWeg] = useState(false);   // D15: definitief verwijderen mag de directie of sales (zoals de backend controleert)
+  useEffect(() => { api('app.rol', {}, { quiet: true }).then((x) => setMagWeg(!!(x?.admin || x?.sales))).catch(() => {}); }, []);
   // onVink(ids): wisselen; onVink(ids, true/false): alles aan/uit (per klant)
   const onVink = (ids, aan) => setVink((v) => { const n = new Set(v); ids.forEach((i) => { const zet = aan === undefined ? !n.has(i) : aan; if (zet) n.add(i); else n.delete(i); }); return n; });
   const gekozenApp = () => (d?.devices || []).filter((x) => vink.has(x.uid));
@@ -320,7 +327,7 @@ export function Apparaten() {
           <Btn s icon={Play} onClick={() => componentUitvoeren(null, gekozenApp())}>Datto-component uitvoeren</Btn>
           <Btn s icon={KeyRound} onClick={() => justdataAccount(gekozenApp())}>Wachtwoord justdata resetten</Btn>
           <Btn s icon={Building2} onClick={async () => { if (await verplaatsen(gekozenApp())) { setVink(new Set()); laad(true); } }}>Naar andere klant</Btn>
-          <Btn s v="d" icon={Trash2} onClick={async () => { if (await uitRmm(gekozenApp())) { setVink(new Set()); laad(true); } }}>Definitief verwijderen</Btn>
+          {magWeg && <Btn s v="d" icon={Trash2} onClick={async () => { if (await uitRmm(gekozenApp())) { setVink(new Set()); laad(true); } }}>Definitief verwijderen</Btn>}
           <button className="linkknop" onClick={() => setVink(new Set())}>selectie wissen</button></div>}
         {!d ? <Loading text="Apparaten ophalen uit Datto RMM..." /> : <>
           {d.error && <Msg kind="warn">{d.error}</Msg>}
@@ -355,12 +362,16 @@ export function Apparaten() {
             </div>
             <div className="ap-groep-l">Beheer</div>
             <div className="btns">
-              <Btn icon={Pencil} onClick={() => hernoemen([x])}>Hernoemen</Btn>
-              <Btn icon={KeyRound} disabled={!!x.os && !/windows/i.test(x.os)} onClick={() => justdataAccount([x])}
-                title={x.os && !/windows/i.test(x.os) ? 'Alleen voor Windows-computers' : 'Wachtwoord van het lokale beheeraccount justdata opnieuw instellen (of het account aanmaken als het ontbreekt)'}>Wachtwoord justdata resetten</Btn>
               <Btn icon={Play} onClick={() => componentUitvoeren(null, [x])}>Datto-component uitvoeren</Btn>
-              <Btn icon={Printer} disabled={!!x.os && !/windows/i.test(x.os)} onClick={() => printerToevoegen(x)} title={x.os && !/windows/i.test(x.os) ? 'Alleen voor Windows-computers' : 'Een printer van dit bedrijf op deze computer zetten (zelfde printers als bij de collega\'s)'}>Printer toevoegen</Btn>
-              {x.siteUid && <Btn icon={Download} onClick={() => openAgent(x.siteUid, x.site)} title="Agent van deze klant: voor een nieuwe computer bij dezelfde klant">Agent van deze klant</Btn>}
+              <Btn icon={Pencil} onClick={() => hernoemen([x])}>Hernoemen</Btn>
+              {/* v2.159: de minder gebruikte acties onder Meer (alleen Windows: grijs bij andere computers) */}
+              <MeerMenu s={false} items={[
+                { icon: KeyRound, label: 'Wachtwoord justdata resetten', disabled: !!x.os && !/windows/i.test(x.os), onClick: () => justdataAccount([x]),
+                  title: x.os && !/windows/i.test(x.os) ? 'Alleen voor Windows-computers' : 'Wachtwoord van het lokale beheeraccount justdata opnieuw instellen (of het account aanmaken als het ontbreekt)' },
+                { icon: Printer, label: 'Printer toevoegen', disabled: !!x.os && !/windows/i.test(x.os), onClick: () => printerToevoegen(x),
+                  title: x.os && !/windows/i.test(x.os) ? 'Alleen voor Windows-computers' : 'Een printer van dit bedrijf op deze computer zetten (zelfde printers als bij de collega\'s)' },
+                { icon: Download, label: 'Agent van deze klant', hidden: !x.siteUid, onClick: () => openAgent(x.siteUid, x.site), title: 'Agent van deze klant: voor een nieuwe computer bij dezelfde klant' },
+              ]} />
             </div>
             {det && !det.window && <div className="hint">Web remote opent in de browser; klik onderin op Klaar als je klaar bent.</div>}
             <EdrBlok hostname={x.name} />

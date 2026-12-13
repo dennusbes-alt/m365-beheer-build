@@ -613,7 +613,7 @@ def wm_medewerker(c: Ctx, b: dict) -> dict:
         try:
             from .h_afvinklijst import vink_sleutel
             if soort == 'nieuw' or not bestaat:
-                vink_sleutel(c, b['ticketId'], 'myglue')
+                vink_sleutel(c, b['ticketId'], 'myglue', mail)   # M7: de lijst van deze medewerker
         except Exception as e:  # noqa: BLE001
             log.info('MyGlue: afvinklijst niet bijgewerkt: %s', e)
     return {'ok': True, 'exists': bool(bestaat), 'step': stap, 'afdelingen': afd, 'lines': leden['lines'], 'errors': leden['errors']}
@@ -623,7 +623,7 @@ def wm_medewerker(c: Ctx, b: dict) -> dict:
 def wm_medewerker_klaar(c: Ctx, b: dict) -> dict:
     """{ticketId}: de handmatige stap in IT Glue is gedaan (uitgenodigd / verwijderd): afvinken op het ticket."""
     from .h_afvinklijst import vink_sleutel
-    vink_sleutel(c, b['ticketId'], 'myglue')
+    vink_sleutel(c, b['ticketId'], 'myglue', str(b.get('email') or ''))
     return {}
 
 

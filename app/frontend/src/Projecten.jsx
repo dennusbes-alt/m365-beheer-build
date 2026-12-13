@@ -325,7 +325,7 @@ function Project({ id, terug, template = false }) {
 }
 
 // Tijd boeken op een projecttaak (Projecten en het taakvenster): tot nu, of op een andere datum/tijd
-export async function boekTaakTijd(projectId, t, statusKlaar, minuten = null) {
+export async function boekTaakTijd(projectId, t, statusKlaar, minuten = null, vanTimer = false) {
   const r = await openModal((close) => <TijdTaak t={t} close={close} minuten={minuten} />);
   if (!r) return false;
   let start; let eind;
@@ -334,9 +334,14 @@ export async function boekTaakTijd(projectId, t, statusKlaar, minuten = null) {
     eind.setMinutes(Math.ceil(eind.getMinutes() / 15) * 15, 0, 0);
     start = new Date(eind.getTime() - r.minutes * 60000);
   }
-  if (!await act('ts.nieuw', { kind: 'taak', refId: t.id, start: start.toISOString(), end: eind.toISOString(), notes: r.text, klok: !r.begin, outside: r.outside || false }, { msg: 'Tijd boeken...' })) return false;
-  if (!r.begin) { const { klokGeboekt } = await import('./Klok.jsx'); klokGeboekt('taak', t.id); }
-  if (r.klaar) await act('pr.taak', { projectId, id: t.id, status: statusKlaar }, { quiet: true });
+  const timer = vanTimer || !r.begin;   // vanuit de timer altijd terugzetten, ook bij een andere datum (audit B4)
+  if (!await act('ts.nieuw', { kind: 'taak', refId: t.id, start: start.toISOString(), end: eind.toISOString(), notes: r.text, klok: timer, outside: r.outside || false }, { msg: 'Tijd boeken...' })) return false;
+  if (timer) { const { klokGeboekt } = await import('./Klok.jsx'); klokGeboekt('taak', t.id); }
+  const af = r.klaar ? await act('pr.taak', { projectId, id: t.id, status: statusKlaar }, { quiet: true }) : null;
+  if (r.klaar && !af) {   // audit B8: niet 'afgerond' melden als afronden mislukte
+    toast(`${r.minutes} min geboekt op ${t.title}. Afronden van de taak lukte niet; rond de taak opnieuw af.`, 'w');
+    return true;
+  }
   toast(`${r.minutes} min geboekt op ${t.title}${r.begin ? ` (${start.toLocaleString('nl-NL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })})` : ''}${r.klaar ? ' en afgerond' : ''}.`, 'g');
   return true;
 }

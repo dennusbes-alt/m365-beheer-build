@@ -72,7 +72,7 @@ export default function Instellingen({ klanten }) {
       <div style={{ display: 'grid', gridTemplateColumns: '230px 1fr', gap: 16, alignItems: 'start' }}>
         <div className="card" style={{ padding: 6, position: 'sticky', top: 8 }}>
           <div style={{ position: 'relative', margin: '2px 2px 6px' }}>
-            <Search size={14} style={{ position: 'absolute', left: 8, top: 9, color: '#8a94a0' }} />
+            <Search size={14} style={{ position: 'absolute', left: 8, top: 9, color: 'var(--mu2)' }} />
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoeken in instellingen" style={{ width: '100%', paddingLeft: 28 }}
               onKeyDown={(e) => { if (e.key === 'Enter' && zichtbaar[0]) kies(zichtbaar[0][0]); if (e.key === 'Escape') setQ(''); }} />
           </div>
@@ -200,7 +200,7 @@ function Omgevingen() {
 // Console (PowerShell / CMD op computers): staat het component er, en wie mag het gebruiken
 function ConsoleInstellen() {
   const [s, setS] = useState(null);
-  const laad = (fresh) => api('con.status', { fresh: !!fresh }, { quiet: true }).then(setS).catch(() => setS({ ready: false, reason: 'Niet te controleren.', who: 'directie' }));
+  const laad = (fresh) => api('con.status', { fresh: !!fresh }, { quiet: true }).then(setS).catch(() => setS({ ready: false, reason: 'Niet te controleren.' }));
   useEffect(() => { laad(true); }, []);
   if (!s) return <Loading text="Console controleren..." />;
   return (

@@ -266,7 +266,7 @@ def todo_lijst(c: Ctx, b: dict) -> dict:
             'me': ik['name']}
 
 
-@api('sd.todo.melding')
+# Geen eigen actie meer (audit X2): het meldingencentrum (meld.lijst) roept dit elke minuut aan.
 def todo_melding(c: Ctx, b: dict) -> dict:
     """Licht (elke minuut): aantal open to-do's voor mij + afhandelingen uit e-mail verwerken."""
     from . import h_autotask as A
@@ -401,6 +401,8 @@ def _intern_boeken(at, ik: dict, inst: dict, gestart: float, kop: str, voor: str
         minuten = 15
     titel = f"To-do aangemaakt voor {voor}: {kop}"[:250]
     oms = f"Interne tijd voor het aannemen en vastleggen van een to-do voor {voor}.\n\n{kop}" + (f"\n{tekst}" if tekst else '')
+    from .h_tijdgoedkeuring import eis_open_voor
+    eis_open_voor(ik, datetime.now(timezone.utc))   # audit B2: eerst de week, dan pas het interne ticket
     ticket = A._nieuw_ticket(at, int(inst.get('internCompanyID') or 0), titel, oms[:7900], ik, inst)
     A._tijdregel(at, ticket, ik, minuten, oms, inst, start=datetime.fromtimestamp(time.time() - minuten * 60, timezone.utc).replace(microsecond=0))
     try:

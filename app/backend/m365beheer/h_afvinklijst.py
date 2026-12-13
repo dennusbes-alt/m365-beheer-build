@@ -69,28 +69,32 @@ def _bewaar(d: dict) -> None:
 
 
 def _gedaan_nieuw(b: dict, res: dict) -> set:
+    if isinstance(res.get('gedaan'), list):   # M6: user.create zegt zelf wat helemaal gelukt is
+        return set(res['gedaan'])
+    if res.get('problems'):   # oude vorm met problemen: alleen het account
+        return {'account'}
     g = {'account'}
     if b.get('skus') or b.get('licenses'):
         g.add('licentie')
     if b.get('groups'):
         g.add('groepen')
-    if b.get('sharedRights') or b.get('shared'):
+    if b.get('shared'):
         g.add('postvakken')
     return g
 
 
-def _gedaan_uit(b: dict) -> set:
+def _gedaan_uit(b: dict, res: dict | None = None) -> set:
+    """M6: alleen wat echt gelukt is. Samengestelde stappen ('sessies afgemeld en wachtwoord gewijzigd', 'licenties verwijderd en opgezegd')
+    vinkt de app niet zelf af: het tweede deel doet de app niet bij uit dienst."""
+    if isinstance((res or {}).get('gedaan'), list):
+        return set(res['gedaan'])
     g = set()
     if b.get('block'):
         g.add('blokkeren')
-    if b.get('block') or b.get('revoke'):
-        g.add('sessies')
     if b.get('groups'):
         g.add('groepen')
     if b.get('shared'):
         g.add('postvak')
-    if b.get('licenses'):
-        g.add('licentie')
     return g
 
 
@@ -101,11 +105,40 @@ def _tekstblok(l: dict) -> str:
     return '\n'.join(regels + [EIND])
 
 
-def _beschrijving(at, l: dict) -> None:
+def _van_ticket(d: dict, ticket_id) -> list[tuple[str, dict]]:
+    """M7: alle afvinklijsten op een ticket (een per medewerker), oudste eerst. Elke lijst kent zijn eigen sleutel ('key')."""
+    t = int(ticket_id)
+    uit = []
+    for k, l in d.items():
+        try:
+            if int(l.get('ticketId') or 0) == t:
+                l.setdefault('key', k)
+                uit.append((k, l))
+        except (TypeError, ValueError):
+            continue
+    return sorted(uit, key=lambda kl: str(kl[1].get('at') or ''))
+
+
+def _zelfde(l: dict, soort: str, medewerker: str, email: str) -> bool:
+    if l.get('soort') != soort:
+        return False
+    if email and l.get('email'):
+        return str(l['email']).lower() == email.lower()
+    return str(l.get('medewerker') or '').lower() == str(medewerker or '').lower()
+
+
+def _beschrijving(at, l: dict, alle: list | None = None) -> None:
+    """Afvinklijst bovenaan de ticketbeschrijving. M7: staan er meer medewerkers op een ticket, dan een blok per medewerker."""
+    if alle is None:
+        alle = [x for _, x in _van_ticket(_stand(), l['ticketId'])]
+    alle = [l if x.get('key') == l.get('key') else x for x in alle]
+    if not any(x.get('key') == l.get('key') for x in alle):
+        alle.append(l)
     t = at.req('GET', f"Tickets/{l['ticketId']}").get('item') or {}
     oud = str(t.get('description') or '')
     oud = re.sub(re.escape(BEGIN) + r'.*?' + re.escape(EIND), '', oud, flags=re.S).strip()
-    nieuw = (_tekstblok(l) + ('\n\n' + oud if oud else ''))[:7900]   # bovenaan: direct zichtbaar in het ticket
+    blok = '\n\n'.join(_tekstblok(x) for x in alle)
+    nieuw = (blok + ('\n\n' + oud if oud else ''))[:7900]   # bovenaan: direct zichtbaar in het ticket
     at.req('PATCH', 'Tickets', {'id': l['ticketId'], 'description': nieuw})
 
 
@@ -175,8 +208,58 @@ def _intern(at) -> int | None:
     return None
 
 
-def maak(staat, tid: str, soort: str, medewerker: str, gedaan: set, email: str = '', c=None, run_id: str = '') -> dict | None:
-    """Afvinklijst aanmaken (ticket + checklist + beschrijving + IT Glue)."""
+def _patch_item(at, l: dict, body: dict) -> None:
+    try:
+        at.req('PATCH', f"Tickets/{l['ticketId']}/ChecklistItems", body)
+    except ApiFout as e:
+        if e.status not in (404, 405):
+            raise
+        at.req('PATCH', 'TicketChecklistItems', body)
+
+
+def _deels_klaar(l: dict) -> list[int]:
+    """M16: 'Alle sessies afgemeld en wachtwoord gewijzigd' is klaar als beide delen gedaan zijn (uit dienst + nieuw wachtwoord)."""
+    deels = set(l.get('deels') or [])
+    if {'sessies:afgemeld', 'sessies:wachtwoord'} <= deels:
+        return [n for n, i in enumerate(l['items']) if i['key'] == 'sessies' and not i['done']]
+    return []
+
+
+def _bewaar_lijst(l: dict) -> None:
+    with _lock:
+        d = _stand(True)
+        d[l['key']] = l
+        _bewaar(d)
+
+
+def _bijwerken(at, l: dict, gedaan: set, deels: list | None = None) -> dict:
+    """M7/M11: dezelfde medewerker opnieuw op dit ticket (bijv. uit dienst opnieuw uitgevoerd na een fout): wat nu gelukt is erbij
+    afvinken, nooit iets terug openzetten en niets dubbel aanmaken."""
+    l['deels'] = sorted(set(l.get('deels') or []) | set(deels or []))
+    nu = {n for n, i in enumerate(l['items']) if i['key'] in gedaan and not i['done']} | set(_deels_klaar(l))
+    if not nu:   # niets nieuws af te vinken (bijv. alleen het eerste deel van een samengestelde stap): alleen de stand bewaren
+        _bewaar_lijst(l)
+        return l
+    for n in sorted(nu):
+        i = l['items'][n]
+        i['done'] = True
+        if i.get('atId'):
+            try:
+                _patch_item(at, l, {'id': i['atId'], 'isCompleted': True})
+            except ApiFout as e:
+                log.info('Afvinklijst: checklistregel niet bijgewerkt (%s)', e)
+    for stap, fn in (('beschrijving', lambda: _beschrijving(at, l)), ('IT Glue', lambda: _itglue(l))):
+        try:
+            fn()
+        except ApiFout as e:
+            log.info('Afvinklijst %s niet bijgewerkt (%s)', stap, e)
+    _bewaar_lijst(l)
+    log.info('Afvinklijst %s voor %s op ticket %s bijgewerkt (%s erbij afgevinkt)', l['soort'], l['medewerker'], l.get('ticketNumber'), len(nu))
+    return l
+
+
+def maak(staat, tid: str, soort: str, medewerker: str, gedaan: set, email: str = '', c=None, run_id: str = '', deels: list | None = None) -> dict | None:
+    """Afvinklijst aanmaken (ticket + checklist + beschrijving + IT Glue). M7: een lijst per medewerker op het ticket."""
     from . import h_autotask as A
     klant = (A._klanten().get(tid) or {})
     t_obj = staat.tenants.get(tid)
@@ -202,6 +285,12 @@ def maak(staat, tid: str, soort: str, medewerker: str, gedaan: set, email: str =
         h_inlog.lever(tid, doel)
     if ticket.get('soort') == 'taak':   # een projecttaak heeft geen checklist
         return None
+    with _lock:
+        d = _stand(True)
+    bestaand = _van_ticket(d, ticket['id'])
+    zelf = next((x for _, x in bestaand if _zelfde(x, soort, medewerker, email)), None)
+    if zelf:   # M7: deze medewerker heeft al een lijst op dit ticket: bijwerken in plaats van een tweede (of de andere overschrijven)
+        return _bijwerken(at, zelf, gedaan, deels)
     sjabloon = NIEUW if soort == 'nieuw' else UIT
     try:   # klant met een vaste telefonie-werkwijze: stap erbij en de werkwijze klaarzetten op dit ticket
         from . import h_telproc
@@ -221,17 +310,35 @@ def maak(staat, tid: str, soort: str, medewerker: str, gedaan: set, email: str =
             sjabloon = [*sjabloon, MYGLUE_NIEUW if soort == 'nieuw' else MYGLUE_UIT]
     except Exception as e:  # noqa: BLE001
         log.info('Afvinklijst, wachtwoordmanager: %s', e)
-    l = {'ticketId': int(ticket['id']), 'ticketNumber': ticket.get('number', ''), 'tid': tid, 'soort': soort, 'medewerker': medewerker,
+    sleutel, n = str(int(ticket['id'])), 1
+    while sleutel in d:   # M7: tweede medewerker op hetzelfde ticket: eigen sleutel
+        n += 1
+        sleutel = f"{int(ticket['id'])}-{n}"
+    l = {'key': sleutel, 'ticketId': int(ticket['id']), 'ticketNumber': ticket.get('number', ''), 'tid': tid, 'soort': soort, 'medewerker': medewerker,
          'email': email, 'company': klant.get('name') or '', 'org': (t_obj.naam if t_obj else '') or klant.get('name') or '', 'at': datetime.now().isoformat(timespec='minutes'),
+         'deels': sorted(set(deels or [])), 'metNaam': bool(bestaand),
          'items': [{'key': k, 'tekst': tekst, 'done': k in gedaan, 'atId': None} for k, tekst in sjabloon]}
-    for n, i in enumerate(l['items']):
+    for n_ in _deels_klaar(l):
+        l['items'][n_]['done'] = True
+    if bestaand:   # M7: in Autotask staan dan twee keer dezelfde regels: de naam van de medewerker ervoor, ook bij de eerdere lijst(en)
+        for _, x in bestaand:
+            if x.get('metNaam'):
+                continue
+            for i in x['items']:
+                if i.get('atId'):
+                    try:
+                        _patch_item(at, x, {'id': i['atId'], 'itemName': f"{x['medewerker']}: {i['tekst']}"[:255]})
+                    except ApiFout as e:
+                        log.info('Afvinklijst: naam bij checklistregel niet gezet (%s)', e)
+            x['metNaam'] = True
+    for n_, i in enumerate(l['items']):
         try:
-            i['atId'] = _post_item(at, l['ticketId'], {'ticketID': l['ticketId'], 'itemName': i['tekst'][:255], 'isCompleted': i['done'], 'position': n + 1,
-                                                       'isImportant': False})
+            i['atId'] = _post_item(at, l['ticketId'], {'ticketID': l['ticketId'], 'itemName': ((f"{medewerker}: " if bestaand else '') + i['tekst'])[:255],
+                                                       'isCompleted': i['done'], 'position': len(bestaand) * 20 + n_ + 1, 'isImportant': False})
         except ApiFout as e:
             log.info('Afvinklijst: checklistregel niet in Autotask (%s)', e)
     try:
-        _beschrijving(at, l)
+        _beschrijving(at, l, [x for _, x in bestaand] + [l])
     except ApiFout as e:
         log.info('Afvinklijst: beschrijving niet bijgewerkt (%s)', e)
     try:
@@ -240,9 +347,13 @@ def maak(staat, tid: str, soort: str, medewerker: str, gedaan: set, email: str =
         log.info('Afvinklijst: IT Glue niet bijgewerkt (%s)', e)
     with _lock:
         d = _stand(True)
-        d[str(l['ticketId'])] = l
+        for _, x in bestaand:   # metNaam van de eerdere lijsten bewaren (zonder hun afvinkstand te overschrijven)
+            if x['key'] in d:
+                d[x['key']]['metNaam'] = True
+        d[sleutel] = l
         _bewaar(d)
-    log.info('Afvinklijst %s voor %s op ticket %s (%s/%s al gedaan)', soort, medewerker, l['ticketNumber'], len(gedaan), len(l['items']))
+    log.info('Afvinklijst %s voor %s op ticket %s (%s/%s al gedaan%s)', soort, medewerker, l['ticketNumber'], sum(1 for i in l['items'] if i['done']), len(l['items']),
+             f', {len(bestaand) + 1}e medewerker op dit ticket' if bestaand else '')
     _start_sync()
     return l
 
@@ -254,12 +365,15 @@ def h_schoon(naam) -> str:
 
 def na_actie(staat, tid: str, actie: str, body: dict, data: dict, c=None) -> None:
     """Vanuit server.py na een geslaagde actie: bij nieuwe gebruiker of uit dienst de afvinklijst (achtergrond)."""
+    deels: list = []
     if actie == 'user.create':
         email = str((data or {}).get('upn') or '')
         soort, naam, gedaan = 'nieuw', str(body.get('name') or (data or {}).get('upn') or ''), _gedaan_nieuw(body, data or {})
     elif actie == 'offboard' and not (data or {}).get('confirm'):
         email = ''
-        soort, naam, gedaan = 'uit', '', _gedaan_uit(body)
+        soort, naam, gedaan = 'uit', '', _gedaan_uit(body, data or {})
+        if (data or {}).get('afgemeld'):
+            deels = ['sessies:afgemeld']
         try:
             u = c.g.get(f"/users/{body['id']}?$select=displayName,userPrincipalName") if c is not None else {}
             email = str((u or {}).get('userPrincipalName') or '')
@@ -271,7 +385,7 @@ def na_actie(staat, tid: str, actie: str, body: dict, data: dict, c=None) -> Non
 
     def werk():
         try:
-            maak(staat, tid, soort, naam, gedaan, email, c, str(body.get('procRun') or ''))
+            maak(staat, tid, soort, naam, gedaan, email, c, str(body.get('procRun') or ''), deels)
         except Exception as e:  # noqa: BLE001
             log.info('Afvinklijst %s %s: %s', soort, naam, e)
         if body.get('procRun') and c is not None:   # ook als de afvinklijst niet lukte moet de procedure verder kunnen (doet niets als het al loopt of klaar is)
@@ -280,7 +394,59 @@ def na_actie(staat, tid: str, actie: str, body: dict, data: dict, c=None) -> Non
     threading.Thread(target=achtergrond_fn(werk), daemon=True).start()
 
 
-def _sync_een(at, l: dict) -> bool:
+# M16: stappen die de app later uitvoert vinken de afvinklijst van die medewerker af: actie -> (soort lijst, stap of deel van een stap)
+VERVOLG = {'user.mfareset': ('uit', 'mfa'), 'user.password': ('uit', 'sessies:wachtwoord'),
+           'spm.onboard': ('nieuw', 'mappen'), 'spm.zoals': ('nieuw', 'mappen'), 'spm.grant': ('nieuw', 'mappen')}
+
+
+def _wie_vervolg(c, actie: str, body: dict) -> list[str]:
+    if actie == 'spm.onboard':
+        return [str(body.get('upn') or '')]
+    if actie == 'spm.zoals':
+        return [str(body.get('toUpn') or '')]
+    if actie == 'spm.grant':
+        return [str(p.get('upn') or '') for p in body.get('principals') or [] if isinstance(p, dict)]
+    u = c.g.get(f"/users/{body['id']}?$select=userPrincipalName") if c is not None and body.get('id') else {}
+    return [str((u or {}).get('userPrincipalName') or '')]
+
+
+def na_vervolg(staat, tid: str, actie: str, body: dict, data: dict, c=None) -> None:
+    """M16 (vanuit server.py na een geslaagde actie): mappen gegeven, MFA-methoden verwijderd of nieuw wachtwoord bij een medewerker
+    met een open afvinklijst bij deze klant: die stap afvinken (op de achtergrond)."""
+    if actie not in VERVOLG:
+        return
+    soort, wat = VERVOLG[actie]
+    try:
+        open_ = [l for l in _stand().values() if l.get('tid') == tid and l.get('soort') == soort and not all(i['done'] for i in l['items'])]
+    except Exception:  # noqa: BLE001
+        return
+    if not open_:
+        return
+
+    def werk():
+        try:
+            mails = {m.lower() for m in _wie_vervolg(c, actie, body) if m}
+            if not mails:
+                return
+            with _lock:
+                d = _stand(True)
+            for k, l in d.items():
+                if l.get('tid') != tid or l.get('soort') != soort or str(l.get('email') or '').lower() not in mails:
+                    continue
+                l.setdefault('key', k)
+                stap = wat.split(':')[0]
+                if not any(i['key'] == stap and not i['done'] for i in l['items']):
+                    continue
+                deels = ['sessies:wachtwoord', *(['sessies:afgemeld'] if body.get('revoke') else [])] if wat.startswith('sessies:') else []
+                gedaan = set() if deels else {wat}
+                from . import h_autotask as A
+                _bijwerken(A._at(), l, gedaan, deels)
+        except Exception as e:  # noqa: BLE001
+            log.info('Afvinklijst na %s: %s', actie, e)
+    threading.Thread(target=achtergrond_fn(werk), daemon=True).start()
+
+
+def _sync_een(at, l: dict, alle: list | None = None) -> bool:
     """Afgevinkt in Autotask zelf: overnemen. Geeft True als er iets veranderde."""
     try:
         r = at.query('TicketChecklistItems', [{'op': 'eq', 'field': 'ticketID', 'value': l['ticketId']}], ['id', 'itemName', 'isCompleted'], 100)
@@ -304,7 +470,7 @@ def _sync_een(at, l: dict) -> bool:
             anders = True
     if anders:
         try:
-            _beschrijving(at, l)
+            _beschrijving(at, l, alle)
             _itglue(l)
         except ApiFout as e:
             log.info('Afvinklijst sync: %s', e)
@@ -324,6 +490,8 @@ def _start_sync() -> None:
                 at = A._at()
                 with _lock:
                     d = _stand()
+                for k, l in d.items():
+                    l.setdefault('key', k)
                 gewijzigd = {k for k, l in d.items() if not all(i['done'] for i in l['items']) and _sync_een(at, l)}
                 anders = bool(gewijzigd)
                 if anders:
@@ -338,32 +506,38 @@ def _start_sync() -> None:
 
 @api('lijst.ticket')
 def lijst_ticket(c: Ctx, b: dict) -> dict:
+    """{ticketId}: de afvinklijst(en) van dit ticket. M7: 'lists' = een per medewerker; 'list' = de eerste (oude vorm)."""
     from . import h_autotask as A
     _zet_auth(c)
     with _lock:
         d = _stand()
-    l = d.get(str(int(b['ticketId'])))
-    if not l:
-        return {'list': None}
-    if _sync_een(A._at(), l):
+    lijsten = [l for _, l in _van_ticket(d, b['ticketId'])]
+    if not lijsten:
+        return {'list': None, 'lists': []}
+    at = A._at()
+    gewijzigd = [l for l in lijsten if _sync_een(at, l, lijsten)]
+    if gewijzigd:
         with _lock:
             d2 = _stand(True)
-            d2[str(l['ticketId'])] = l
+            for l in gewijzigd:
+                d2[l['key']] = l
             _bewaar(d2)
-    return {'list': l}
+    return {'list': lijsten[0], 'lists': lijsten}
 
 
 @api('lijst.vink')
 def lijst_vink(c: Ctx, b: dict) -> dict:
-    """{ticketId, index, done}: één stap (on)afvinken; Autotask, beschrijving en IT Glue gaan mee."""
+    """{ticketId, index, done, key?}: één stap (on)afvinken; Autotask, beschrijving en IT Glue gaan mee. key = welke medewerker (M7)."""
     from . import h_autotask as A
     _zet_auth(c)
     at = A._at()
     with _lock:
         d = _stand(True)
-        l = d.get(str(int(b['ticketId'])))
-        if not l:
+        sleutel = str(b.get('key') or int(b['ticketId']))
+        l = d.get(sleutel)
+        if not l or int(l.get('ticketId') or 0) != int(b['ticketId']):
             raise ApiFout('Geen afvinklijst bij dit ticket.')
+        l.setdefault('key', sleutel)
         i = l['items'][int(b['index'])]
         if i['key'] == 'telefonie' and b.get('done') and not b.get('vanzelf'):
             from .h_telproc import eis_klaar
@@ -371,34 +545,31 @@ def lijst_vink(c: Ctx, b: dict) -> dict:
         i['done'] = bool(b.get('done'))
         _bewaar(d)
     if i.get('atId'):
-        try:
-            at.req('PATCH', f"Tickets/{l['ticketId']}/ChecklistItems", {'id': i['atId'], 'isCompleted': i['done']})
-        except ApiFout as e:
-            if e.status not in (404, 405):
-                raise
-            at.req('PATCH', 'TicketChecklistItems', {'id': i['atId'], 'isCompleted': i['done']})
+        _patch_item(at, l, {'id': i['atId'], 'isCompleted': i['done']})
     fout = []
     for stap, fn in (('beschrijving', lambda: _beschrijving(at, l)), ('IT Glue', lambda: _itglue(l))):
         try:
             fn()
         except ApiFout as e:
             fout.append(f'{stap}: {str(e)[:100]}')
-    with _lock:
-        d = _stand(True)
-        d[str(l['ticketId'])] = l
-        _bewaar(d)
+    _bewaar_lijst(l)
     c.L(f"Afvinklijst {l['medewerker']}: '{i['tekst']}' {'afgevinkt' if i['done'] else 'weer open'}.")
-    return {'list': l, 'errors': fout}
+    return {'list': l, 'lists': [x for _, x in _van_ticket(_stand(), l['ticketId'])], 'errors': fout}
 
 
-def vink_sleutel(c: Ctx, ticket_id, sleutel: str) -> None:
-    """Een stap afvinken op sleutel (bijv. telefonie klaar); geen lijst of al afgevinkt = niets doen."""
-    l = _stand().get(str(int(ticket_id)))
-    if not l or (sleutel == 'telefonie' and __import__('m365beheer.h_telproc', fromlist=['x']).open_op_ticket(ticket_id)):
+def vink_sleutel(c: Ctx, ticket_id, sleutel: str, email: str = '') -> None:
+    """Een stap afvinken op sleutel (bijv. telefonie klaar); geen lijst of al afgevinkt = niets doen.
+    M7: met email alleen de lijst van die medewerker; telefonie bij alle medewerkers op het ticket; anders de eerste met die stap open."""
+    lijsten = [l for _, l in _van_ticket(_stand(), ticket_id)]
+    if not lijsten or (sleutel == 'telefonie' and __import__('m365beheer.h_telproc', fromlist=['x']).open_op_ticket(ticket_id)):
         return   # twee medewerkers op een ticket: pas afvinken als de telefonie van allebei klaar is
-    n = next((n for n, i in enumerate(l['items']) if i['key'] == sleutel and not i['done']), None)
-    if n is not None:
-        lijst_vink(c, {'ticketId': ticket_id, 'index': n, 'done': True, 'vanzelf': True})
+    if email:
+        eigen = [l for l in lijsten if str(l.get('email') or '').lower() == email.lower()]
+        lijsten = eigen or lijsten
+    open_ = [l for l in lijsten if any(i['key'] == sleutel and not i['done'] for i in l['items'])]
+    for l in (open_ if sleutel == 'telefonie' else open_[:1]):
+        n = next(n for n, i in enumerate(l['items']) if i['key'] == sleutel and not i['done'])
+        lijst_vink(c, {'ticketId': ticket_id, 'index': n, 'done': True, 'vanzelf': True, 'key': l['key']})
 
 
 def heeft_lijst(ticket_ids) -> set:
@@ -406,4 +577,12 @@ def heeft_lijst(ticket_ids) -> set:
         d = _stand()
     except Exception:  # noqa: BLE001
         return set()
-    return {int(k) for k in d if int(k) in set(ticket_ids)}
+    ids = {int(x) for x in ticket_ids}
+    uit = set()
+    for l in d.values():   # M7: meerdere lijsten per ticket mogelijk (sleutel 'ticket-2')
+        try:
+            if int(l.get('ticketId') or 0) in ids:
+                uit.add(int(l['ticketId']))
+        except (TypeError, ValueError):
+            continue
+    return uit

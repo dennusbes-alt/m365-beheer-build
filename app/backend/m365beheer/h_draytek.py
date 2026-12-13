@@ -218,7 +218,17 @@ def _naar_buiten(r: dict, d: dict) -> dict:
     o = r.get('offerte') or {}
     return {k: r.get(k) for k in ('id', 'companyId', 'companyName', 'name', 'host', 'ssh', 'web', 'user', 'addedAt', 'addedBy', 'backupAt', 'fwAt', 'fwVan')} | {
         'vervang': oud, 'offerte': {k: o.get(k) for k in ('nr', 'id', 'ticketId', 'ticketNumber', 'at', 'mailFout')} if o.get('nr') else None, 'sum': s, 'fw': {**fw, 'app': not str(s.get('version') or '').startswith('5.'), 'proven': serie in d['modellen']}, 'points': _punten(r, fw, oud), 'error': _FOUT.get(r['id']) or '',
-        'busy': _BEZIG.get(r['id']), 'task': next((_taak_uit(t) for t in d['taken'] if t['router'] == r['id'] and t['state'] in ('gepland', 'bezig')), None)}
+        'busy': _BEZIG.get(r['id']), 'task': next((_taak_uit(t) for t in d['taken'] if t['router'] == r['id'] and t['state'] in ('gepland', 'bezig')), None),
+        'taskFailed': _laatste_fout(d['taken'], r['id'])}
+
+
+def _laatste_fout(taken: list, rid: str) -> dict | None:
+    """D11: de laatst afgelopen taak van deze router, als die mislukt is en nog niet als gezien is aangeklikt."""
+    eigen = [t for t in taken if t['router'] == rid and t['state'] in ('klaar', 'fout')]
+    if not eigen:
+        return None
+    t = max(eigen, key=lambda t: t.get('endAt') or t['at'])
+    return _taak_uit(t) if t['state'] == 'fout' and not t.get('seen') else None
 
 
 def _taak_uit(t: dict) -> dict:
@@ -722,6 +732,9 @@ def dt_taak_weg(c: Ctx, b: dict) -> dict:
             raise ApiFout('Deze taak bestaat niet meer.')
         if t['state'] == 'bezig':
             raise ApiFout('Deze taak loopt al en kan niet meer worden gestopt.')
+        if b.get('gezien') and t['state'] == 'fout':   # D11: gezien: blijft in de geschiedenis (Uitgevoerd), niet meer bovenaan
+            t['seen'] = True
+            return t
         d['taken'].remove(t)
         return t
     t = _wijzig(fn)

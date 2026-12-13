@@ -123,17 +123,6 @@ def _getal(w):
         return None
 
 
-def pakketten_bijwerken(at) -> dict:
-    """Niet meer van toepassing: losse Kaseya-diensten horen niet onder de pakketten."""
-    return {'added': 0, 'errors': []}
-
-
-@api('ks.pakketten')
-def ks_pakketten(c: Ctx, b: dict) -> dict:
-    _zet_auth(c)
-    return pakketten_bijwerken(None)
-
-
 # ---------------------------------------------------------------- aantallen per klant uit de andere koppelingen
 def _tel_rmm(cid: int, naam: str) -> dict:
     from . import h_rmm

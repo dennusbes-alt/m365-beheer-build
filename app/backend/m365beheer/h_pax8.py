@@ -622,11 +622,6 @@ def px_licenties(c: Ctx, b: dict) -> dict:
             'canEdit': is_directie(c.staat), 'lastSync': GEDEELD.lees_raw('pax8-sync', 600) or ''}
 
 
-@api('px.diensten')
-def px_diensten(c: Ctx, b: dict) -> dict:   # oude naam (eerdere versie van het scherm)
-    return px_licenties(c, b)
-
-
 @api('px.dienst.nieuw')
 def px_dienst_nieuw(c: Ctx, b: dict) -> dict:
     """{productId, productName, term}: Autotask-dienst '<product> (maand-maand)' e.d. aanmaken met de Pax8-prijzen en koppelen."""

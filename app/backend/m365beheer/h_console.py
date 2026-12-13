@@ -4,7 +4,7 @@ Werking: `con.start` maakt per sessie een eigen sleutelpaar, meldt de sessie (on
 en start de Datto-job met het component 'Justdata console' (server/datto/Justdata-console.ps1). De computer maakt zelf verbinding naar buiten.
 Alles daartussen is versleuteld en gewaarmerkt (ECDH P-256, AES-256-CBC + HMAC-SHA256, oplopende nummers): het doorgeefluik en Datto kunnen niets
 lezen of opdracht geven. De computer bewijst zich met een eenmalige code die alleen via de Datto-job meegaat. De geheime sleutel blijft in het
-geheugen van de app. Rechten: directie, en wie de directie aanwijst (GEDEELD 'console-rechten': directie | l2 | iedereen). Altijd op een ticket
+geheugen van de app. Rechten: iedereen van Justdata behalve de administratie (mag(), v2.126.5). Altijd op een ticket
 (directie mag zonder). Verslag (wie, apparaat, tijd, opdrachten; herkende wachtwoorden weg) als interne notitie op het ticket. Opdrachten en
 uitvoer komen nooit in het logboek of op schijf.
 """
@@ -29,7 +29,7 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from .clients import ApiFout
 from .context import Ctx, api
-from .h_backup import GEDEELD, _zet_auth
+from .h_backup import _zet_auth
 from .rechten import is_directie
 
 log = logging.getLogger('m365beheer')
@@ -142,27 +142,6 @@ def component(vers: bool = False) -> dict | None:
 
 
 # ---------------------------------------------------------------- rechten
-_OM = {'klaar': False}
-
-
-def wie() -> str:
-    # v2.126.4: standaard alle Justdata-medewerkers (servicedesk L1/L2 werkt met de console). De oude standaard 'directie' wordt eenmalig
-    # omgezet (markering 'console-rechten-v2'); daarna geldt weer wat de directie in Instellingen kiest.
-    w = GEDEELD.lees_raw('console-rechten', 300)
-    if not _OM['klaar']:
-        try:
-            if not GEDEELD.lees_raw('console-rechten-v2', 0):
-                GEDEELD.schrijf_raw('console-rechten-v2', '1')
-                if w in (None, '', 'directie'):
-                    GEDEELD.schrijf_raw('console-rechten', 'iedereen')
-                    w = 'iedereen'
-                    log.info('Console: toegang eenmalig omgezet naar alle Justdata-medewerkers.')
-            _OM['klaar'] = True
-        except Exception as e:  # noqa: BLE001 - lukt het niet, dan volgende keer opnieuw
-            log.info('Console: omzetten toegang niet gelukt: %s', e)
-    return w if w in ('directie', 'l2', 'iedereen') else 'iedereen'
-
-
 def mag(c: Ctx) -> bool:
     """v2.126.5 (keuze Justdata): iedereen met een Justdata-login gebruikt de console (PowerShell, CMD, bestanden, RDP, services, register,
     logboeken), behalve de administratie. Hangt niet meer af van een gedeelde instelling (die gaf collega's na de update nog geen toegang)."""
@@ -318,9 +297,18 @@ def _verslag(s: dict, reden: str) -> None:
         vis = _intern(at)
         A._notitie(at, int(s['ticketId']), f"Console op {s['device']}", '\n'.join(regels)[:30000], {**A._instellingen(), **({'publish': vis} if vis else {})})
         s['opdrachten'] = []
+        s['verslagOk'] = True
     except Exception as e:  # noqa: BLE001 - nooit opdrachten loggen
         log.info('Console: verslag op ticket %s niet gelukt (%s)', s.get('ticketNumber'), type(e).__name__)
+        s['verslagOk'] = False
         _erbij(s, 'melding', x='Het verslag kon niet als notitie op het ticket worden gezet. Zet zelf een notitie met wat je hebt gedaan.')
+        try:   # D8: het venster is dan meestal al dicht: daarom ook in het meldingencentrum (bel bovenin)
+            from .h_meldingen import app_melding
+            app_melding(f"con-{s['id']}", f"Consoleverslag niet op ticket {s.get('ticketNumber') or s['ticketId']}",
+                        f"Het verslag van de console op {s['device']} kon niet als notitie op het ticket worden gezet. Zet zelf een notitie met wat je hebt gedaan.",
+                        s['ticketId'], urgent=True)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 # ---------------------------------------------------------------- acties
@@ -330,16 +318,16 @@ def con_status(c: Ctx, b: dict) -> dict:
     from . import h_rmm as R
     _zet_auth(c)
     if R._sleutels() is None:
-        return {'allowed': False, 'ready': False, 'reason': 'Datto RMM is niet gekoppeld.', 'directie': is_directie(c.staat), 'who': wie()}
+        return {'allowed': False, 'ready': False, 'reason': 'Datto RMM is niet gekoppeld.', 'directie': is_directie(c.staat)}
     m = mag(c)
     try:
         comp = component(bool(b.get('fresh'))) if m else None
     except ApiFout as e:
-        return {'allowed': m, 'ready': False, 'reason': str(e), 'directie': is_directie(c.staat), 'who': wie()}
+        return {'allowed': m, 'ready': False, 'reason': str(e), 'directie': is_directie(c.staat)}
     mist = [v for v in ('ConsoleRelay', 'ConsoleSession', 'ConsoleToken', 'ConsoleBoot', 'ConsoleKey') if v not in (comp or {}).get('variables', [])]
     reden = ('De console is er voor de servicedesk en de directie.' if not m else "Het Datto-component 'Justdata console' bestaat nog niet." if not comp
              else f"Het component 'Justdata console' mist variabele(n): {', '.join(mist)}." if mist else '')
-    return {'allowed': m, 'ready': not reden, 'reason': reden, 'directie': is_directie(c.staat), 'who': wie()}
+    return {'allowed': m, 'ready': not reden, 'reason': reden, 'directie': is_directie(c.staat)}
 
 
 @api('con.script')
@@ -349,19 +337,6 @@ def con_script(c: Ctx, b: dict) -> dict:
     from pathlib import Path
     basis = Path(getattr(sys, '_MEIPASS', '')) / 'm365beheer' / 'datto' if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[2] / 'server' / 'datto'
     return {'text': (basis / 'Justdata-console.ps1').read_text(encoding='utf-8-sig')}
-
-
-@api('con.rechten.set')
-def con_rechten_set(c: Ctx, b: dict) -> dict:
-    _zet_auth(c)
-    if not is_directie(c.staat):
-        raise ApiFout('Alleen de directie stelt in wie de console mag gebruiken.')
-    w = str(b.get('who') or '')
-    if w not in ('directie', 'l2', 'iedereen'):
-        raise ApiFout('Onbekende keuze.')
-    GEDEELD.schrijf_raw('console-rechten', w)
-    c.L(f"Console: toegang voor {({'directie': 'alleen de directie', 'l2': 'de directie en Level 2', 'iedereen': 'alle Justdata-medewerkers'})[w]}.")
-    return {'who': w}
 
 
 @api('con.start')
@@ -393,6 +368,9 @@ def con_start(c: Ctx, b: dict) -> dict:
          'ticketId': int(b['ticketId']) if b.get('ticketId') else None, 'ticketNumber': str(b.get('ticketNumber') or ''), 'company': str(b.get('company') or ''), 'wie': naam,
          'stand': 'wacht', 'begin': time.time(), 'gezien': time.time(), 'gestuurd': 0.0, 'regels': [], 'nr': 0, 'teken': 0, 'opdrachten': [], 'info': {},
          'cv': threading.Condition(), 'zend': threading.RLock(), 'bestlk': threading.Lock(), 'psbezig': True}
+    if s['ticketId']:   # D7: liep er al een timer op dit ticket? Dan blijft die bij sluiten altijd staan (zoals bij meekijken)
+        from .h_ticketlog import _klok_sleutel, klok_sec
+        s['klokVooraf'] = klok_sec(_klok_sleutel('ticket', s['ticketId'])) is not None
     td = secrets.token_hex(32)
     _aanmelden(s, hashlib.sha256(td.encode()).hexdigest())
     try:
@@ -461,12 +439,23 @@ def con_stop(c: Ctx, b: dict) -> dict:
 def con_sluit(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     s = _S.get(str(b.get('id')))
-    if s:
-        if s['stand'] != 'klaar':
-            _sluit(s, 'het venster is gesloten')
-        _S.pop(s['id'], None)
-        c.L(f"Console op {s['device']} gesloten.")
-    return {}
+    if not s:
+        return {}
+    if s['stand'] != 'klaar':
+        _sluit(s, 'het venster is gesloten')
+    _S.pop(s['id'], None)
+    t = s.get('verslag')
+    if t is not None:
+        t.join(6)   # D8: het verslag op het ticket is meestal binnen een paar seconden klaar; de uitkomst gaat mee in het antwoord
+    timer = ''
+    if s.get('ticketId'):   # D7: zelfde einde als meekijken: timer op pauze (of weg bij een heel korte sessie zonder ander werk)
+        from .h_ticketlog import werk_einde
+        try:
+            timer = werk_einde(c, s['ticketId'], (s.get('einde') or time.time()) - s['begin'], bool(s.get('klokVooraf')))
+        except Exception as e:  # noqa: BLE001
+            log.info('Console klaar: timer %s: %s', s.get('ticketNumber'), e)
+    c.L(f"Console op {s['device']} gesloten.")
+    return {'timer': timer, 'ticketNumber': s.get('ticketNumber') or '', 'verslag': s.get('verslagOk'), 'device': s['device']}
 
 
 def sluit_alles(reden: str = 'de app is afgesloten') -> None:

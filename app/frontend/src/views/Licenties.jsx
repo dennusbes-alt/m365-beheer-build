@@ -5,6 +5,8 @@ import { Btn, Card, Chip, Loading, csv } from '../ui.jsx';
 import { Kpi, KopTegels } from '../Rijk.jsx';
 import { freeTxt } from './Gebruikers.jsx';
 
+const STATUS = { Warning: 'Loopt af', Suspended: 'Geschorst', LockedOut: 'Geblokkeerd' };
+
 export default function Licenties() {
   const [d, setD] = useState(null);
   const [sel, setSel] = useState(null);
@@ -15,7 +17,10 @@ export default function Licenties() {
   if (!d) return <Loading text="Licenties ophalen..." />;
   const betaald = d.skus.filter((s) => s.kind !== 'gratis');
   const gratis = d.skus.filter((s) => s.kind === 'gratis');
-  const tekort = betaald.filter((s) => s.free < 0);
+  // M15: een abonnement dat afloopt of geschorst is, is geen tekort: dan verlengen in plaats van bijbestellen
+  const afloop = (x) => x.warning > 0 || x.suspended > 0 || x.lockedOut > 0 || ['Warning', 'Suspended', 'LockedOut'].includes(x.status);
+  const tekort = betaald.filter((s) => s.free < 0 && !afloop(s));
+  const aflopend = betaald.filter(afloop);
   const ongebruikt = betaald.reduce((n, s) => n + Math.max(0, s.free), 0);
   const s = d.skus.find((x) => x.id === sel);
   const wie = s ? d.users.filter((u) => u.lic.includes(s.id)) : [];
@@ -23,7 +28,8 @@ export default function Licenties() {
     const pct = x.total && x.total < 1000 ? Math.min(100, (x.used / x.total) * 100) : 0;
     return (
       <tr key={x.id} className={'click' + (sel === x.id ? ' on' : '')} onClick={() => setSel(x.id)}>
-        <td className="sk"><b>{x.name}</b><small>{x.desc}</small></td>
+        <td className="sk"><b>{x.name}</b><small>{x.desc}</small>
+          {afloop(x) && <small style={{ color: 'var(--or)' }}>{[STATUS[x.status], x.warning > 0 && `${x.warning} in verloopperiode`, x.suspended > 0 && `${x.suspended} geschorst`, x.lockedOut > 0 && `${x.lockedOut} geblokkeerd`].filter(Boolean).join(' · ')}: verlengen, niet bijbestellen</small>}</td>
         <td>{x.kind === 'gratis' && x.total >= 1000 ? 'onbeperkt' : x.total}</td>
         <td>{x.used}</td>
         <td>{freeTxt(x)}</td>
@@ -39,6 +45,7 @@ export default function Licenties() {
         <Kpi icon={KeyRound} n={betaald.length} l="Betaalde licentiesoorten" s={`${betaald.reduce((n, x) => n + (x.used || 0), 0)} toegewezen`} k="c" on={toon === 'alle'} onClick={() => setToon('alle')} />
         <Kpi icon={PackageOpen} n={ongebruikt} l="Ongebruikt (betaald)" s="klik: alleen licenties met vrije plekken" k={ongebruikt ? 'o' : 'g'} on={toon === 'vrij'} onClick={() => setToon(toon === 'vrij' ? 'alle' : 'vrij')} />
         <Kpi icon={AlertTriangle} n={tekort.length} l="Licenties met tekort" s="meer toegewezen dan ingekocht" k={tekort.length ? 'r' : 'g'} on={toon === 'tekort'} onClick={() => setToon(toon === 'tekort' ? 'alle' : 'tekort')} />
+        {aflopend.length > 0 && <Kpi icon={AlertTriangle} n={aflopend.length} l="Abonnement loopt af" s="verlengen in plaats van bijbestellen" k="o" on={toon === 'afloop'} onClick={() => setToon(toon === 'afloop' ? 'alle' : 'afloop')} />}
         <Kpi icon={Gift} n={gratis.length} l="Gratis / proef" s="technische en proeflicenties" k="b" on={toon === 'gratis'} onClick={() => setToon(toon === 'gratis' ? 'alle' : 'gratis')} />
       </KopTegels>
       <div className="cols2" style={{ gridTemplateColumns: 'minmax(0, 1.5fr) minmax(0, 1fr)' }}>
@@ -48,7 +55,7 @@ export default function Licenties() {
             <tbody>
               {toon !== 'gratis' && <>
                 <tr className="sec"><td colSpan={5}>Betaalde licenties</td></tr>
-                {betaald.filter((x) => (toon === 'vrij' ? x.free > 0 : toon === 'tekort' ? x.free < 0 : true)).map(rij)}</>}
+                {betaald.filter((x) => (toon === 'vrij' ? x.free > 0 : toon === 'tekort' ? x.free < 0 && !afloop(x) : toon === 'afloop' ? afloop(x) : true)).map(rij)}</>}
               {(toon === 'alle' || toon === 'gratis') && gratis.length > 0 && <tr className="sec"><td colSpan={5}>Gratis, proefversies en technische licenties</td></tr>}
               {(toon === 'alle' || toon === 'gratis') && gratis.map(rij)}
             </tbody>

@@ -4,7 +4,7 @@ Elke minuut (`meld.lijst`, licht, 25 s hergebruik) per medewerker:
 - To-do voor jou (h_todo).
 - Service call van jou begint binnen 30 minuten (of is net begonnen).
 - Reactie van de klant op een open ticket van jou (TicketNotes van een contactpersoon, laatste 24 uur).
-- Ticket net aan jou toegewezen (laatste 8 uur, door iemand anders).
+- Ticket net aan jou toegewezen (laatste 8 uur, door iemand anders; niet als je het zelf via de app oppakte).
 - Licenties: nieuwe aanvraag (directie), aanvraag opgepakt / besteld (de aanvrager).
 - Voorraad: product dat jij liet bestellen is besteld of binnen.
 - Ticket dat jij liet wachten op een derde partij of leverancier wacht al 5 werkdagen of langer (even navragen).
@@ -86,14 +86,36 @@ def _reacties(at, ik: dict, klaar: set) -> list[dict]:
     return uit
 
 
+_ZELF_LOCK = threading.Lock()
+_ZELF_DAGEN = 2
+
+
+def zelf_opgepakt(tid) -> None:
+    """Audit T10: ticket dat je zelf via de app op je naam zette (Oppakken, Zelf oppakken, Toewijzen aan jezelf). Daarover krijg je
+    geen melding 'staat op jouw naam': dat is geen nieuws. Lokaal bewaard (ook na een herstart), 2 dagen."""
+    from . import lokaal
+    with _ZELF_LOCK:
+        grens = time.time() - _ZELF_DAGEN * 86400
+        d = {k: v for k, v in (lokaal.lees('meldingen-zelf.json', {}) or {}).items() if isinstance(v, (int, float)) and v > grens}
+        d[str(int(tid))] = time.time()
+        lokaal.schrijf('meldingen-zelf.json', d)
+
+
+def _zelf() -> set:
+    from . import lokaal
+    grens = time.time() - _ZELF_DAGEN * 86400
+    return {k for k, v in (lokaal.lees('meldingen-zelf.json', {}) or {}).items() if isinstance(v, (int, float)) and v > grens}
+
+
 def _toegewezen(at, ik: dict, klaar: set) -> list[dict]:
     sinds = _z(datetime.now(timezone.utc) - timedelta(hours=8))
     from .h_autotask import mijn_tickets
     r = mijn_tickets(at, ik, [{'op': 'gte', 'field': 'lastActivityDate', 'value': sinds}]
                      + [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar], ['id', 'ticketNumber', 'title', 'createDate', 'lastActivityDate', 'creatorResourceID'], 50, False)
-    # Alleen tickets die je niet zelf hebt aangemaakt (anders is het geen nieuws)
+    # Alleen tickets die je niet zelf hebt aangemaakt en niet zelf hebt opgepakt (anders is het geen nieuws, audit T10)
+    zelf = _zelf()
     return [{'id': f"tk-{t['id']}", 'kind': 'ticket', 'title': f"Ticket {t.get('ticketNumber', '')} staat op jouw naam", 'text': t.get('title') or '',
-             'at': '', 'ticketId': t['id'], 'go': 'mijn'} for t in r if t.get('creatorResourceID') != ik['id']]
+             'at': '', 'ticketId': t['id'], 'go': 'mijn'} for t in r if t.get('creatorResourceID') != ik['id'] and str(t['id']) not in zelf]
 
 
 def _licenties(c: Ctx, mail: str) -> list[dict]:
@@ -171,7 +193,7 @@ def _wachten(naam: str) -> list[dict]:
 def _tijdgoedkeuring(ik: dict) -> list[dict]:
     """Tijdgoedkeuring: weken die op mij wachten (goedkeurder), mijn afgekeurde weken en op vrijdag/in het weekend: week indienen.
     (Heette eerst _tijd en overschreef daarmee _tijd(s) hierboven: de meldingen van service calls en klantreacties vielen weg.)"""
-    from .h_tijdgoedkeuring import AUTOTASK_LEIDEND, _stand, goedkeurder_van, ingericht, status, week_van
+    from .h_tijdgoedkeuring import AUTOTASK_LEIDEND, _rk, _stand, goedkeurder_van, ingericht, mijn_rol, status, week_van
     if not ingericht():
         return []
     nu = datetime.now()
@@ -182,18 +204,19 @@ def _tijdgoedkeuring(ik: dict) -> list[dict]:
                      'text': f"Week {int(deze[6:])}: dien je timesheet in Autotask in (Timesheets > Submit), dan kan hij worden goedgekeurd.", 'at': '', 'go': 'timesheet'}]
         return []
     uit, wacht = [], []
+    mijn = _rk(ik['id'], mijn_rol(ik))   # gedeeld account: mijn eigen rij (rol), zoals de goedkeurder die gebruikt (audit B1)
     for k, w in _stand()['weeks'].items():
         rij, wk = k.split('@')
         rid = int(rij.split(':')[0])
-        if w.get('status') == 'ingediend' and goedkeurder_van(rid) == ik['id']:
+        if w.get('status') == 'ingediend' and goedkeurder_van(rid) == ik['id'] and rij != mijn:
             wacht.append(f"{w.get('name') or rid} (week {int(wk[6:])})")
-        if rid == ik['id'] and ':' not in rij and w.get('status') == 'afgekeurd':
+        if rij == mijn and w.get('status') == 'afgekeurd':
             uit.append({'id': f"tg-af-{wk}", 'kind': 'tijd', 'title': f"Week {int(wk[6:])} afgekeurd door {w.get('rejectedBy') or 'de goedkeurder'}",
                         'text': f"{w.get('reason') or ''} · pas aan en dien opnieuw in", 'at': (w.get('rejectedAt') or '')[11:], 'go': 'timesheet', 'urgent': True})
     if wacht:
         uit.append({'id': 'tg-wacht-' + '-'.join(sorted(wacht))[:80], 'kind': 'tijd', 'title': f"{len(wacht)} timesheet(s) wachten op jouw goedkeuring",
                     'text': ', '.join(wacht[:6]), 'at': '', 'go': 'tijdgoedkeuring', 'urgent': True})
-    if nu.weekday() >= 4 and goedkeurder_van(ik['id']) and status(ik['id'], deze) == 'concept':
+    if nu.weekday() >= 4 and goedkeurder_van(ik['id']) and status(ik['id'], deze, mijn_rol(ik)) == 'concept':
         uit.append({'id': f"tg-in-{deze}", 'kind': 'tijd', 'title': f"Week {int(deze[6:])} indienen",
                     'text': 'Klaar met je week? Dien hem in via Servicedesk > Timesheet, dan kan hij worden goedgekeurd.', 'at': '', 'go': 'timesheet'})
     return uit
@@ -224,8 +247,38 @@ def _signify(staat) -> list[dict]:
     return meldingen(staat)
 
 
+# D8: meldingen van de app zelf (bijv. het consoleverslag kwam niet op het ticket): 24 uur in de lijst, op deze pc
+_EIGEN: dict = {}
+_EIGEN_LK = threading.Lock()
+
+
+def app_melding(mid: str, titel: str, tekst: str, ticket_id=None, urgent: bool = False) -> None:
+    """Melding van de app zelf in het meldingencentrum (bel bovenin en bureaubladmelding), 24 uur zichtbaar. Met ticket_id opent
+    een klik het ticket."""
+    x = {'id': f'app-{mid}', 'kind': 'app', 'title': str(titel)[:200], 'text': str(tekst)[:500], 'at': datetime.now().strftime('%d-%m %H:%M'),
+         'urgent': bool(urgent)}
+    if ticket_id:
+        x['ticketId'] = int(ticket_id)
+    with _EIGEN_LK:
+        _EIGEN[x['id']] = (time.time(), x)
+
+
+def _met_eigen(d: dict) -> dict:
+    with _EIGEN_LK:
+        for k in [k for k, (t, _) in _EIGEN.items() if time.time() - t > 86400]:
+            _EIGEN.pop(k, None)
+        eigen = [x for _, x in _EIGEN.values()]
+    if not eigen:
+        return d
+    return {**d, 'items': eigen + [x for x in (d.get('items') or []) if not str(x.get('id', '')).startswith('app-')]}
+
+
 @api('meld.lijst')
 def meld_lijst(c: Ctx, b: dict) -> dict:
+    return _met_eigen(_meld_lijst(c, b))
+
+
+def _meld_lijst(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
     from .h_mail import afzender
     _zet_auth(c)
@@ -273,7 +326,8 @@ def _bereken(c: Ctx) -> dict:
     except ApiFout:
         return {'items': []}
     mail = afzender(c.staat)
-    klaar = A._klaar(at, 'Tickets')
+    from .h_servicedesk import afgerond_statussen
+    klaar = afgerond_statussen(at)   # zelfde 'afgerond' als de ticketlijsten, ook Ready to Invoice (audit T2)
 
     def veilig(fn, *a):
         try:

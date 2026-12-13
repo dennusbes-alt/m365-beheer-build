@@ -1061,9 +1061,12 @@ def un_wifi_lees(c: Ctx, b: dict) -> dict:
     w = _net(site['hostId'], f"v1/sites/{lid}/wifi/broadcasts/{b.get('id')}")
     _log_velden('wifi-detail', w)
     sec = w.get('securityConfiguration') or {}
-    c.L(f"UniFi: wifi-wachtwoord van '{w.get('name')}' bij {site['company'] or site['name']} ingezien.")
+    wijzigen = b.get('doel') == 'wijzigen'   # D13: het wijzigvenster toont het wachtwoord niet: dan niet meesturen en niet als 'ingezien' vastleggen
+    if not wijzigen:
+        c.L(f"UniFi: wifi-wachtwoord van '{w.get('name')}' bij {site['company'] or site['name']} ingezien.")
     return {'id': w.get('id'), 'name': w.get('name'), 'enabled': w.get('enabled', True), 'security': sec.get('type') or '',
-            'passphrase': sec.get('passphrase') or '', 'keys': [k.get('passphrase') or k.get('key') for k in sec.get('presharedKeys') or [] if isinstance(k, dict)],
+            'passphrase': '' if wijzigen else (sec.get('passphrase') or ''),
+            'keys': [] if wijzigen else [k.get('passphrase') or k.get('key') for k in sec.get('presharedKeys') or [] if isinstance(k, dict)],
             'hidden': bool(w.get('hideName')), 'isolation': bool(w.get('clientIsolationEnabled')),
             'personal': 'PERSONAL' in str(sec.get('type') or '').upper()}
 

@@ -4,7 +4,7 @@ import { FolderLock, ClipboardPaste, Copy, KeyRound, Mailbox, Plus, RefreshCw, T
 import { act, api } from '../api.js';
 import { Msg, ask, openModal, toast } from '../overlays.jsx';
 import { toonKlus } from '../Klus.jsx';
-import { clearCache, doorgeven, getShared, getSkus, getUsers, openTicket, useApp } from '../store.jsx';
+import { clearCache, doorgeven, doorgegeven, getShared, getSkus, getUsers, openTicket, useApp } from '../store.jsx';
 import { Btn, Card, Check, CheckList, Field, Loading, Picker, Tabs, genPw, normAlias } from '../ui.jsx';
 import { useProcedure, verderMetProcedure } from '../TelProc.jsx';
 import { beschrijf, naamVolgens, standaard, wijktAf } from '../weergavenaam.js';
@@ -12,6 +12,9 @@ import { MyGlueStap, UitlegVoorstel, useMyGlue } from '../NieuwAfronden.jsx';
 
 const LEEG = { given: '', sur: '', name: '', alias: '', title: '', dept: '', office: '', mobile: '', loc: 'NL', force: true };
 const aliasVan = (g, s) => [normAlias(g || ''), normAlias(s || '')].filter(Boolean).join('.');
+
+// M14: een lijst die niet opgehaald kon worden, met opnieuw proberen
+const Mislukt = ({ data, k, wat }) => (data.fout?.[k] ? <Msg kind="warn">{wat} konden niet worden opgehaald ({data.fout[k]}). <Btn s icon={RefreshCw} onClick={data.opnieuw}>Opnieuw proberen</Btn></Msg> : null);
 
 // Gemeenschappelijke instellingen: licenties, groepen, gedeelde postvakken (ook gebruikt bij bulk)
 function Instellingen({ data, info, skus, setSkus, groepen, setGroepen, shared, setShared, r, setR }) {
@@ -22,18 +25,21 @@ function Instellingen({ data, info, skus, setSkus, groepen, setGroepen, shared, 
   return (
     <>
       <Card title="Licenties" icon={KeyRound}>
+        <Mislukt data={data} k="skus" wat="De licenties" />
         <CheckList items={skuItems} value={skus} onChange={setSkus} height={170} placeholder="Zoek licentie..." />
         <div className="hint">Voor een postvak (en dus distributielijsten en gedeelde postvakken) is een licentie met Exchange nodig: bijv. Exchange Online, Business Basic, Standard of Premium, E3/E5, A1/A3.</div>
-        {op.length > 0 && <Msg kind="warn">Van {op.map((s) => s.name).join(' en ')} is geen licentie vrij ({op[0].used} van {op[0].total} in gebruik). Het account komt er dan wel, maar zonder deze licentie. Vraag er eerst een aan via het ticket.</Msg>}
+        {op.length > 0 && <Msg kind="warn">Van {op.map((s) => s.name).join(' en ')} is geen licentie vrij ({op[0].used} van {op[0].total} in gebruik). Het account komt er dan wel, maar zonder deze licentie (andere gekozen licenties worden wel toegewezen). Vraag er eerst een aan via het ticket.</Msg>}
         {skus.length > 0 && !metPostvak && <Msg kind="warn">De gekozen licentie bevat geen Exchange-postvak. Distributielijsten en gedeelde postvakken worden overgeslagen; kies er een licentie met postvak bij als dat wel nodig is.</Msg>}
       </Card>
       <Card title="Groepen" icon={Users}>
+        <Mislukt data={data} k="groepen" wat="De groepen" />
         <CheckList items={data.groepen.map((g) => ({ v: g.id, l: g.name, s: g.type + (g.mail ? ' · ' + g.mail : '') }))} value={groepen} onChange={setGroepen} />
         {mailGroepen > 0 && !metPostvak && <Msg kind="warn">{mailGroepen} distributielijst(en) of e-mailgroep(en) gekozen: die worden overgeslagen zonder licentie met postvak.</Msg>}
       </Card>
       <Card title="Gedeelde postvakken" icon={Mailbox}>
         {info.exo === false ? <Msg kind="warn">Exchange Online is niet verbonden.</Msg> : (
           <>
+            <Mislukt data={data} k="shared" wat="De gedeelde postvakken" />
             <CheckList items={data.shared.map((s) => ({ v: s.mail, l: s.name, s: s.mail + (r.per && r.per[s.mail] ? ` · ${[r.per[s.mail].full && 'volledig', r.per[s.mail].send && 'verzenden als'].filter(Boolean).join(', ')}` : '') }))}
               value={shared} onChange={setShared} height={150} />
             <div className="row" style={{ marginTop: 4 }}>
@@ -70,17 +76,24 @@ export default function NieuweGebruiker() {
   const { info } = useApp();
   const [modus, setModus] = useState(() => startTab('nieuw', 'een'));
   const [data, setData] = useState(null);
-  const [skus, setSkus] = useState(() => doorgeven.nieuweGebruiker?.skus || []);   // in het ticket al gekozen (vrije) licentie
+  const [skus, setSkus] = useState(() => doorgegeven('nieuweGebruiker', info.tenantId, false)?.skus || []);   // in het ticket al gekozen (vrije) licentie
   const [groepen, setGroepen] = useState([]);
   const [shared, setShared] = useState([]);
   const [r, setR] = useState({ full: true, send: true, auto: true, per: {} });
   const [voorbeeld, setVoorbeeld] = useState(null);
 
-  useEffect(() => {
-    Promise.all([getSkus(), api('groups.list', { fresh: false }), info.exo !== false ? getShared() : []])
-      .then(([s, g, sh]) => { setSkus((x) => x.filter((id) => s.some((y) => y.id === id))); setData({ skus: s, groepen: g.groups.filter((x) => x.type !== 'Gedeeld postvak' && x.edit), shared: sh }); })
-      .catch(() => setData({ skus: [], groepen: [], shared: [] }));
-  }, [info.exo]);
+  // M14: de drie lijsten los ophalen; mislukt er een, dan zegt die kaart dat (met opnieuw proberen) en blijven de andere bruikbaar
+  const [voorkeur] = useState(() => skus);   // licentie uit het ticket: na 'opnieuw proberen' weer gekozen
+  const laadLijsten = (opnieuw = false) => {
+    const fout = {};
+    const een = (k, p) => Promise.resolve(p).then((v) => v, (e) => { fout[k] = e?.message || 'ophalen mislukt'; return null; });
+    Promise.all([een('skus', getSkus()), een('groepen', api('groups.list', { fresh: false })), info.exo !== false ? een('shared', getShared()) : []])
+      .then(([s, g, sh]) => {
+        setSkus((x) => (s ? (opnieuw && !x.length ? voorkeur : x).filter((id) => s.some((y) => y.id === id)) : []));   // geen lijst = niets onzichtbaar toewijzen
+        setData({ skus: s || [], groepen: g ? g.groups.filter((x) => x.type !== 'Gedeeld postvak' && x.edit) : [], shared: sh || [], fout, opnieuw: () => laadLijsten(true) });
+      });
+  };
+  useEffect(() => { laadLijsten(); }, [info.exo]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const kopieer = async (setF) => {
     const i = await openModal((close) => <VoorbeeldKiezen close={close} />, { wide: true });
@@ -122,7 +135,7 @@ export default function NieuweGebruiker() {
 function Een({ info, props, gemeen, kopieer, reset }) {
   const app = useApp();
   // Vanuit een ticket (Nieuwe gebruiker): naam, functie, mobiel en eventueel hetzelfde tijdelijke wachtwoord als de servergebruiker
-  const [vooraf] = useState(() => { const x = doorgeven.nieuweGebruiker; delete doorgeven.nieuweGebruiker; return x || null; });
+  const [vooraf] = useState(() => doorgegeven('nieuweGebruiker', info.tenantId));   // M5: alleen bij deze klant en kort geldig
   const [f, setF] = useState(() => (vooraf ? { ...LEEG, given: vooraf.given || '', sur: vooraf.sur || '', name: [vooraf.given, vooraf.sur].filter(Boolean).join(' '),
     alias: aliasVan(vooraf.given, vooraf.sur), title: vooraf.title || '', mobile: vooraf.mobile || '' } : LEEG));
   const proc = useProcedure(vooraf?.company || info.tenant);   // klant met een vaste procedure: hierna volgt nog een stap
@@ -153,14 +166,17 @@ function Een({ info, props, gemeen, kopieer, reset }) {
     const postvak = gemeen.skus.some((id) => ((props.data?.skus || []).find((s) => s.id === id) || {}).mailbox !== false);
     const wacht = postvak && (gemeen.shared.length > 0 || gemeen.groups.some((id) => { const g = (props.data?.groepen || []).find((x) => x.id === id); return g && !['M365', 'Beveiliging'].includes(g.type); }));
     const op = (props.data?.skus || []).filter((s) => gemeen.skus.includes(s.id) && s.kind !== 'gratis' && s.free <= 0);
-    if (op.length && !await ask(`Van ${op.map((s) => s.name).join(' en ')} is geen licentie vrij. Het account wordt dan zonder deze licentie aangemaakt. Toch doorgaan?`, 'Toch aanmaken', true)) return;
+    if (op.length && !await ask(`Van ${op.map((s) => s.name).join(' en ')} is geen licentie vrij. Het account wordt dan zonder deze licentie aangemaakt${gemeen.skus.length > op.length ? '; de andere gekozen licenties worden wel toegewezen' : ''}. Toch doorgaan?`, 'Toch aanmaken', true)) return;
+    if (props.data?.fout?.skus && !await ask('De licenties konden niet worden opgehaald, dus er wordt geen licentie toegewezen. Toch aanmaken zonder licentie?', 'Toch aanmaken', true)) return;
     if (vast && !gemeen.skus.length && !await ask('Je hebt geen licentie gekozen. Zonder licentie komt er geen postvak en kan de procedure niet verder. Toch aanmaken?', 'Toch aanmaken', true)) return;
     const d = await act('user.create', { ...f, ...gemeen, procRun: vooraf?.runId || '', name: f.name.trim() || `${f.given} ${f.sur}`, alias: f.alias.trim(), domain: dom, password: pw },
       { msg: wacht ? 'Gebruiker aanmaken en wachten tot Microsoft het postvak heeft aangemaakt (meestal 1 tot 5 minuten, hooguit 10). Daarna volgen de distributielijsten en gedeelde postvakken.' : 'Gebruiker aanmaken...' });
     if (!d) return;
     clearCache('users', 'skus');
     setRes({ ...d, pw, office: postvak && gemeen.skus.length > 0 });
-    if (vooraf?.licId) act('lic.gebruiker.klaar', { id: vooraf.licId }, { quiet: true, nobusy: true });
+    // M6: de licentieaanvraag pas op 'gebruiker aangemaakt' als de licentie ook echt is toegewezen
+    if (vooraf?.licId && !d.licFout) act('lic.gebruiker.klaar', { id: vooraf.licId }, { quiet: true, nobusy: true });
+    else if (vooraf?.licId) toast('De licentie is niet (helemaal) toegewezen: de licentieaanvraag blijft open op het ticket.', 'e');
   };
   if (res) {
     return (

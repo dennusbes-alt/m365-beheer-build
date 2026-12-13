@@ -44,7 +44,9 @@ export function QueueDashboard({ level, d, ander, acties }) {
   const echt = tickets.filter((t) => !t.monitoring);
   const mon = tickets.filter((t) => t.monitoring);
   const triageMin = d.triageMin || 15;
-  const nieuw = echt.filter((t) => t.isNew || t.unassigned || t.escalated);   // L2: nieuw, geëscaleerd en nog open
+  // L1 'Nieuw / te verdelen' = zelfde regel als de bel (h_sdniveau.te_verdelen, audit T7): nieuw, zonder behandelaar of nog
+  // Escalated, niet langlopend en geen verborgen bedrijf. L2 'Op te pakken': nieuw, geëscaleerd en nog open (ook langlopend).
+  const nieuw = echt.filter((t) => (t.isNew || t.unassigned || t.escalated) && !(level === 'l1' && t.longRunning));
   // v2.158.1: wachtende en langlopende tickets tellen niet als 'te laat verdeeld' (zoals de uitleg zegt)
   const triageLaat = nieuw.filter((t) => t.hours > triageMin / 60 && !t.waiting && !t.longRunning);
   const laat = echt.filter((t) => t.overdue);
@@ -78,10 +80,10 @@ export function QueueDashboard({ level, d, ander, acties }) {
   // Actiepunten (v2.116.4): op volgorde van wat eerst moet, rustig opgemaakt; dringend deel apart in de balk
   const punten = [
     { k: 'nieuw', volg: 2, icon: Inbox, l: L1 ? 'Nieuw / te verdelen' : 'Op te pakken', n: nieuw.length, deel: triageLaat.length, st: staat(nieuw.length, triageLaat.length),
-      sub: L1 ? (triageLaat.length ? `${triageLaat.length} langer dan ${triageMin} min zonder behandelaar` : `alles binnen ${triageMin} min`) : `nieuw, geëscaleerd en nog open${escal ? ` · ${escal} geëscaleerd` : ''}`,
+      sub: L1 ? (triageLaat.length ? `${triageLaat.length} langer dan ${triageMin} min nieuw of zonder behandelaar` : `alles binnen ${triageMin} min`) : `nieuw, geëscaleerd en nog open${escal ? ` · ${escal} geëscaleerd` : ''}`,
       ok: 'niets op te pakken', klik: () => toon(L1 ? 'Nieuwe tickets' : 'Op te pakken: nieuw, geëscaleerd en nog open', nieuw, { sort: 'hours', richting: -1 }) },
     ...(L1 ? [{ k: 'triage', volg: 1, icon: Timer, l: `Wacht langer dan ${triageMin} min`, n: triageLaat.length, deel: triageLaat.length, st: staat(triageLaat.length, true),
-      sub: `nog niemand op gezet · oudste wacht ${duur(oudsteTriage)}`, ok: 'elk nieuw ticket op tijd opgepakt',
+      sub: `nieuw of zonder behandelaar · oudste wacht ${duur(oudsteTriage)}`, ok: 'elk nieuw ticket op tijd opgepakt',
       klik: () => toon(`Te verdelen: wacht langer dan ${triageMin} min`, triageLaat, { sort: 'hours', richting: -1 }) }] : []),
     { k: 'laat', volg: 3, icon: AlertTriangle, l: 'Over de deadline', n: laat.length, deel: laatLos, st: staat(laat.length, true),
       sub: `SLA verlopen${laatLos ? ` · ${laatLos} zonder behandelaar` : ''}${overUren.length ? ` · tot ${duur(Math.max(...overUren))} over tijd` : ''}`, ok: 'geen verlopen SLA',
@@ -106,7 +108,7 @@ export function QueueDashboard({ level, d, ander, acties }) {
             <div><b>Volgorde</b><span>De punten staan op volgorde van wat het eerst moet. Een rode streep = nu actie nodig, oranje = binnenkort oppakken, een vinkje = in orde.</span></div>
             <div><b>De balk</b><span>Laat zien hoeveel van de open tickets het betreft; het donkere deel is het dringendste deel (bijv. langer dan {triageMin} minuten zonder behandelaar).</span></div>
             <div><b>Klikken</b><span>Op een punt klikken opent de lijst met die tickets. Daar kun je filteren, sorteren, selecteren en in één keer toewijzen of afronden.</span></div>
-            <div><b>Te verdelen</b><span>Nieuwe tickets waar nog niemand op staat. Elk nieuw ticket moet binnen {triageMin} minuten een behandelaar hebben. Wacht een ticket op de klant, een leverancier of een collega, dan telt het niet als te laat.</span></div>
+            <div><b>Te verdelen</b><span>Tickets die nog nieuw zijn (status New) of geen behandelaar hebben. Een toegewezen ticket telt mee tot de behandelaar het oppakt (In Progress). Elk nieuw ticket moet binnen {triageMin} minuten zijn opgepakt. Wacht een ticket op de klant, een leverancier of een collega, dan telt het niet als te laat.</span></div>
           </div>)}
         <div className="qd-punten">
           {[...punten].sort((a, b) => (!!b.n - !!a.n) || (a.st === 'actie' ? -1 : 0) - (b.st === 'actie' ? -1 : 0) || a.volg - b.volg).map((x, i) => (

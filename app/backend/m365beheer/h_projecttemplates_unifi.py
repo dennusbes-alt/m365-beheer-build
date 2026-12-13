@@ -398,18 +398,6 @@ def pdf_voor(c: Ctx, pid: int, soort: str, door: dict) -> tuple[bytes, str]:
     return ontwerp_pdf(d, lees(pid).get('info') or {}, prod, door)
 
 
-@api('pr.netwerk')
-def pr_netwerk(c: Ctx, b: dict) -> dict:
-    """{projectId}: UniFi van de klant van dit project, kort (voor de kaart in het project)."""
-    _zet_auth(c)
-    d = API['pr.project'](c, {'id': int(b['projectId'])})
-    p = d['project']
-    net = netwerk(c, p.get('companyId'), p.get('company') or '')
-    return {'configured': net['configured'], 'variant': variant_van(d['tasks']), 'variantName': VARIANTEN[variant_van(d['tasks'])],
-            'counts': tellen(net) if net['sites'] else None, 'sites': [{'key': s['site'].get('key'), 'name': s['site'].get('name'), 'url': s.get('url')} for s in net['sites']],
-            'error': net.get('error') or ''}
-
-
 @api('pr.netwerk.pdf')
 def pr_netwerk_pdf(c: Ctx, b: dict) -> dict:
     """{projectId, kind: netwerk|netwerk-ontwerp}: voorbeeld in Downloads (en openen)."""

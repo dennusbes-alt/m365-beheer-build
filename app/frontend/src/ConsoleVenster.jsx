@@ -1,7 +1,7 @@
 // Justdata console (v2.81): interactieve PowerShell en CMD (als SYSTEM) op een computer, in een venster van de app. De app praat versleuteld
 // met het Datto-component op de computer (backend h_console). Venster dicht = sessie op de computer stopt.
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
-import { ClipboardCopy, Cog, Database, Eraser, FolderOpen, ListTree, Minus, MonitorPlay, OctagonX, Search, ShieldCheck, SquareTerminal, Terminal, X } from 'lucide-react';
+import { ClipboardCopy, Cog, Database, Eraser, FolderOpen, ListTree, MonitorPlay, OctagonX, Search, ShieldCheck, SquareTerminal, Terminal, X } from 'lucide-react';
 import { act, api } from './api.js';
 import { toast } from './overlays.jsx';
 import { Btn } from './ui.jsx';
@@ -68,7 +68,17 @@ export default function ConsoleVenster({ uid, name, shell: shell0, ticket, onClo
       idRef.current = r.id; setId(r.id); window.dispatchEvent(new CustomEvent('jd-klok')); stroom();
     }).catch((e) => { setFout(e.message); setSt({ state: 'klaar', info: {} }); });
     const k = setInterval(() => setSec((x) => x + 1), 1000);
-    return () => { weg.current = true; clearInterval(k); if (idRef.current) api('con.sluit', { id: idRef.current }, { quiet: true, nobusy: true, tenant: '' }).catch(() => {}); };
+    return () => {
+      weg.current = true; clearInterval(k);
+      if (!idRef.current) return;
+      api('con.sluit', { id: idRef.current }, { quiet: true, nobusy: true, tenant: '' }).then((r) => {   // D7/D8: einde zoals bij meekijken, verslag gemeld
+        if (!r) return;
+        window.dispatchEvent(new CustomEvent('jd-klok'));
+        if (r.verslag === false) toast(`Het verslag van de console op ${r.device} staat niet op ticket ${r.ticketNumber}. Zet zelf een notitie met wat je hebt gedaan.`, 'e');
+        else if (r.timer === 'pauze') toast(`Console op ${r.device} gesloten. De tijd staat op de timer van ticket ${r.ticketNumber} (op pauze): boek hem bovenin of werk verder.`, 'g');
+        else if (r.timer === 'weg') toast(`Console op ${r.device} gesloten na minder dan een minuut: er is geen tijd te boeken.`, 'g');
+      }).catch(() => {});
+    };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const open = st.state === 'open';
   useEffect(() => {   // CMD pas starten als je hem opent
@@ -119,8 +129,8 @@ export default function ConsoleVenster({ uid, name, shell: shell0, ticket, onClo
         <span className={`con-stand ${st.state}`}><i />{open ? 'verbonden' : st.state === 'klaar' ? 'gesloten' : 'wacht op de computer'}</span>
         <span className="con-veilig" title="Versleuteld van de app tot de computer; de server ertussen kan niet meelezen of opdrachten geven"><ShieldCheck size={14} /> versleuteld</span>
         <div className="btns">
-          {onMin && <Btn s icon={Minus} onClick={onMin} title="Minimaliseren: de sessie loopt door" />}
-          <Btn s icon={X} onClick={onClose}>Sluiten</Btn></div>
+          {/* v2.159: in een venster doet de titelbalk minimaliseren (sessie loopt door) en sluiten */}
+          {!onMin && <Btn s icon={X} onClick={onClose} title="Sluiten" aria-label="Sluiten" />}</div>
       </div>
       <div className="con-tabs">
         <button type="button" className={shell === 'ps' ? 'on' : ''} onClick={() => setShell('ps')}><Terminal size={14} /> PowerShell{bezig ? <i className="con-loopt" /> : null}</button>

@@ -433,7 +433,15 @@ def gdap_opnieuw(c: Ctx, b: dict) -> dict:
         uit = {'link': goedkeuringslink(r['id']), 'name': r.get('displayName') or '', 'reused': True,
                'roles': len((r.get('accessDetails') or {}).get('unifiedRoles') or []), 'end': str(r.get('duration') or '')}
     else:
-        n = gdap_nieuw(c, {'name': c.t.naam, 'tenantId': tid, 'soort': b.get('soort') or 'tijdelijk'})
+        try:
+            n = gdap_nieuw(c, {'name': c.t.naam, 'tenantId': tid, 'soort': b.get('soort') or 'tijdelijk'})
+        except ApiFout as e:
+            if not gestopt:
+                raise
+            _CACHE.clear()
+            log.warning('GDAP opnieuw bij %s: oude relatie(s) %s beeindigd, nieuwe mislukt: %s', tid, gestopt, str(e)[:300])
+            raise ApiFout(f"Let op: de oude relatie ({', '.join(gestopt)}) is al beeindigd, maar de nieuwe relatie kon niet worden aangemaakt: {e} "
+                          'Justdata heeft bij deze klant nu geen toegang via die relatie. Probeer het opnieuw, of maak de relatie aan via Ontbrekende klanten.') from e
         uit = {'link': n['link'], 'name': n['name'], 'reused': False, 'roles': n.get('roles'), 'end': f"{n.get('days')} dagen"}
     _CACHE.clear()
     c.L(f"GDAP bij {c.t.naam} opnieuw begonnen: {len(gestopt)} relatie(s) beeindigd, goedkeuringslink '{uit['name']}' klaar.")

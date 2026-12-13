@@ -77,7 +77,7 @@ def detail(c: Ctx, b: dict) -> dict:
         fr = ex.submit(_in, at, 'Resources', {i for i in res_ids if i}, ['id', 'firstName', 'lastName'])
         fc = ex.submit(_in, at, 'Contacts', {i for i in con_ids if i}, ['id', 'firstName', 'lastName', 'emailAddress', 'phone', 'mobilePhone'])
         fb = ex.submit(_in, at, 'Companies', {t.get('companyID')} - {None}, ['id', 'companyName'])
-        from .h_tijdgoedkeuring import geboekt as _geb, slot as _slot
+        from .h_tijdgoedkeuring import geboekt as _geb, rij_rol as _rr, slot as _slot
         fg = ex.submit(_geb, at, [x['id'] for x in ts])
         mensen = {x['id']: _naam(x) for x in fr.result()}
         contacten = {x['id']: x for x in fc.result()}
@@ -106,12 +106,14 @@ def detail(c: Ctx, b: dict) -> dict:
                        'by': mensen.get(x.get('resourceID'), ''), 'mine': x.get('resourceID') == ik['id'], 'sort': x.get('startDateTime') or x.get('dateWorked') or '',
                        'approved': bool(x.get('billingApprovalDateTime')) or x['id'] in geb,
                        'lockReason': 'In Autotask goedgekeurd en geboekt (Approved & Posted)' if (x.get('billingApprovalDateTime') or x['id'] in geb)
-                       else _slot(x.get('resourceID'), x.get('startDateTime') or x.get('dateWorked')),
+                       else _slot(x.get('resourceID'), x.get('startDateTime') or x.get('dateWorked'), _rr(at, x.get('resourceID'), x.get('roleID'))),
                        'canEdit': (x.get('resourceID') == ik['id'] or directie) and not x.get('billingApprovalDateTime') and x['id'] not in geb
-                       and not _slot(x.get('resourceID'), x.get('startDateTime') or x.get('dateWorked'))})
+                       and not _slot(x.get('resourceID'), x.get('startDateTime') or x.get('dateWorked'), _rr(at, x.get('resourceID'), x.get('roleID')))})
     nlijst.sort(key=lambda x: x['sort'], reverse=True)
     tlijst.sort(key=lambda x: x['sort'], reverse=True)
     typ = lab('ticketType', t.get('ticketType'))
+    from .h_servicedesk import afgerond_statussen
+    klaar_st = {str(x) for x in afgerond_statussen(at)}
     return {'ticket': {'id': tid, 'number': t.get('ticketNumber') or '', 'title': t.get('title') or '', 'description': t.get('description') or '',
                        'statusId': t.get('status'), 'status': lab('status', t.get('status')), 'priorityId': t.get('priority'), 'priority': lab('priority', t.get('priority')),
                        'type': typ, 'kind': soort_van(typ), 'queueId': t.get('queueID'), 'queue': lab('queueID', t.get('queueID')), 'monitoring': _is_monitoring(t.get('queueID')),
@@ -123,7 +125,8 @@ def detail(c: Ctx, b: dict) -> dict:
                        'url': _link(at, tid), 'license': voor_tickets().get(tid), 'monthChanges': _mw(tid), 'orders': _veilig(_bestel).get(tid), 'offers': _veilig(_offer).get(tid), 'hours': round(sum(x['minutes'] for x in tlijst) / 60, 2),
                        **_probleem(at, t)},
             'notes': nlijst, 'times': tlijst, 'session': stand(tid), 'me': {'id': ik['id'], 'name': ik['name']}, 'directie': directie, 'pax8': __import__('m365beheer.rechten', fromlist=['x']).is_pax8_inkoop(c.staat),
-            'statuses': [{'value': p['value'], 'label': p['label']} for p in pl.get('status', []) if p.get('isActive', True)],
+            # done = afgerond (Complete, Ready to Invoice): het venster stuurt die keuze naar de afrondstap (audit T1)
+            'statuses': [{'value': p['value'], 'label': p['label'], 'done': str(p['value']) in klaar_st} for p in pl.get('status', []) if p.get('isActive', True)],
             'priorities': [{'value': p['value'], 'label': p['label']} for p in pl.get('priority', []) if p.get('isActive', True)],
             'queues': [{'value': p['value'], 'label': p['label']} for p in pl.get('queueID', []) if p.get('isActive', True)],
             'resources': _medewerkers(at)}
@@ -167,7 +170,7 @@ def _is_monitoring(queue) -> bool:
 def wijzig(c: Ctx, b: dict) -> dict:
     """{id, title?, description?, status?, priority?, soort?, queueId?, assignedId?, companyId?, contactId? (null = geen), resolution?}"""
     from . import h_autotask as A
-    from .h_servicedesk import SOORTEN, _CACHE
+    from .h_servicedesk import SOORTEN
     _zet_auth(c)
     at = A._at()
     tid = int(b['id'])
@@ -189,8 +192,8 @@ def wijzig(c: Ctx, b: dict) -> dict:
         body['resolution'] = str(b['resolution'] or '').strip()[:7900]
         wat.append('oplossing bijgewerkt')
     if b.get('status') not in (None, '') and str(b['status']) != str(t.get('status')):
-        from .h_telproc import eis_klaar_status
-        eis_klaar_status(at, t['id'], b['status'])
+        from .h_servicedesk import weiger_eindstatus
+        weiger_eindstatus(at, b['status'])   # afronden gaat via de afrondstap: oplossing, tijd, wijziging (audit T1)
     for veld, sleutel, naam in (('status', 'status', 'status'), ('priority', 'priority', 'prioriteit'), ('queueID', 'queueId', 'queue')):
         if b.get(sleutel) not in (None, '') and str(b[sleutel]) != str(t.get(veld)):
             body[veld] = int(b[sleutel])
@@ -235,7 +238,8 @@ def wijzig(c: Ctx, b: dict) -> dict:
             at.req('PATCH', 'Tickets', {'id': tid, **body})
         else:
             raise
-    _CACHE.clear()
+    from .h_servicedesk import caches_legen
+    caches_legen()   # Mijn tickets én queues/bel (audit T12)
     zin = '; '.join(wat)
     c.L(f"Ticket {t.get('ticketNumber')}: {zin[0].upper() + zin[1:] if zin else 'bijgewerkt'}.")
     return {'changed': True, 'what': wat}
@@ -326,9 +330,9 @@ def _eigen_tijd(c: Ctx, at, x: dict, ik: dict) -> None:
         raise ApiFout('Tijdregel niet gevonden.')
     if x.get('resourceID') != ik['id'] and not is_directie(c.staat):
         raise ApiFout('Je kunt alleen je eigen tijdregels aanpassen (de directie kan alles).')
-    from .h_tijdgoedkeuring import eis_niet_geboekt, eis_open
+    from .h_tijdgoedkeuring import eis_niet_geboekt, eis_open, rij_rol
     eis_niet_geboekt(at, x)
-    eis_open(x.get('resourceID'), x.get('startDateTime') or x.get('dateWorked'))
+    eis_open(x.get('resourceID'), x.get('startDateTime') or x.get('dateWorked'), rij_rol(at, x.get('resourceID'), x.get('roleID')))
 
 
 @api('sd.tijd.wijzig')

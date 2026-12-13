@@ -4,7 +4,7 @@ import { AlertTriangle, CheckCircle2, ExternalLink, Info, MapPin, Pencil, Plus, 
 import { Toestemming } from '../Toestemming.jsx';
 import { act, api } from '../api.js';
 import { Msg, ask, askType, openModal } from '../overlays.jsx';
-import { Btn, Chip, Loading, Picker, SearchBox, Tabs, dt, useFilter } from '../ui.jsx';
+import { Btn, Chip, Loading, Picker, SearchBox, Tabs, dt, useFilter, MeerMenu } from '../ui.jsx';
 
 const DETAIL = { mediaEmpty: 'papier op', mediaJam: 'papierstoring', tonerLow: 'toner bijna op', tonerEmpty: 'toner op', doorOpen: 'klep open', offline: 'offline',
   inputTrayMissing: 'lade ontbreekt', outputAreaFull: 'uitvoerlade vol', markerSupplyLow: 'inkt/toner bijna op', markerSupplyEmpty: 'inkt/toner op', paused: 'gepauzeerd' };
@@ -95,8 +95,10 @@ function Printers({ d, laad }) {
               <div className="btns up-knoppen">
                 {!p.shares.length ? <Btn s icon={Share2} onClick={() => delen(p)}>Delen</Btn> : <Btn s icon={Plus} onClick={() => delen(p)} title="Nog een share (bijv. voor een andere groep)">Delen</Btn>}
                 <Btn s icon={Printer} onClick={() => taken(p)}>Afdruktaken</Btn>
-                <Btn s icon={Pencil} onClick={() => bewerk(p)}>Naam en locatie</Btn>
-                <Btn s v="dl" icon={Trash2} onClick={() => weg(p)} title="Uit Universal Print verwijderen" />
+                <MeerMenu items={[
+                  { icon: Pencil, label: 'Naam en locatie', onClick: () => bewerk(p) },
+                  { icon: Trash2, label: 'Uit Universal Print verwijderen', v: 'd', onClick: () => weg(p) },
+                ]} />
               </div>
             </div>))}
         </div>)}

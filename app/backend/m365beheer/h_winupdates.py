@@ -646,13 +646,17 @@ def _rondes_met_stand(lijst: list[dict]) -> list[dict]:
                 st, tekst = 'fout', d.get('text') or 'De Datto-job is mislukt.'
             elif x and x['status'] == 'reboot' or d.get('text', '').startswith('Wacht op herstart'):
                 st, tekst = 'herstart', 'Geïnstalleerd, wacht op herstart.'
+            elif d.get('jobOk'):   # D6: 'geïnstalleerd' of 'geen updates' van de Datto-job is de eindstand (Datto zelf loopt achter)
+                st, tekst = 'klaar', d.get('text') or 'Bijgewerkt.'
             elif x and x['away']:
                 st, tekst = 'weg', f"Al {x['days']} dagen niet online." if x['days'] is not None else 'Nooit online gezien.'
             else:
                 st, tekst = 'bezig', d.get('text') or ('Beleid staat klaar; de computer pakt het op zodra hij online is.' if d['via'] == 'intune' else 'Datto-job gestart.')
             dev.append({'id': d['id'], 'name': d['name'], 'org': d['org'], 'via': d['via'], 'state': st, 'text': tekst, 'build': (x or {}).get('build') or ''})
         uit.append({**{k: r.get(k) for k in ('id', 'at', 'by', 'release', 'name', 'days', 'cleaned', 'notes', 'version', 'start')}, 'kind': kind, 'devices': dev,
-                    'n': {s: sum(1 for d in dev if d['state'] == s) for s in ('klaar', 'bezig', 'gepland', 'herstart', 'weg', 'fout')}})
+                    'n': {s: sum(1 for d in dev if d['state'] == s) for s in ('klaar', 'bezig', 'gepland', 'herstart', 'weg', 'fout')},
+                    # D6: Datto-jobs waarvan de uitkomst nog komt (alleen dan hoeft het scherm vaak te vragen)
+                    'lopend': sum(1 for d in r.get('devices') or [] if d.get('job') and d.get('jobOk') is None and not d.get('error'))})
     return uit
 
 
@@ -664,7 +668,7 @@ def _jobs_bijwerken() -> None:
     except Exception:  # noqa: BLE001
         return
     from . import h_win11 as W11
-    for r in lijst[:5]:
+    for r in lijst:   # D6: ook oudere rondes (er staan er hooguit 12; rondes zonder lopende job kosten niets)
         uitkomst = _uitkomst if (r.get('kind') or 'update') == 'update' else W11.uitkomst
         open_ = [d for d in r.get('devices') or [] if d.get('job') and d.get('jobOk') is None and not d.get('error')]
         if not open_:

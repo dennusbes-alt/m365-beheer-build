@@ -284,14 +284,16 @@ export function ProjectDocumentatie({ projectId }) {
   useEffect(() => { laad(); }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
   const nu = async () => {
     const x = await act('doc.project', { projectId }, { msg: 'Projectdocumentatie opbouwen in IT Glue (kan een minuut duren)...' });
-    if (x) { toast(`Projectdocumentatie bijgewerkt in IT Glue: ${x.docs.map((d) => d.soort).join(', ')}.`, 'g'); laad(); }
+    if (x) toast(`Projectdocumentatie bijgewerkt in IT Glue: ${x.docs.map((d) => d.soort).join(', ')}.`, 'g');
+    laad();
   };
   if (!s) return null;
   return (
     <div className="pr-doc">
       <FolderOpen size={15} />
       <span>Projectdocumentatie in IT Glue: {s.at ? <>bijgewerkt {s.at.replace('T', ' ').slice(5)} ({s.by}) · {s.docs.join(', ')}</> : 'nog niet opgebouwd'}
-        {s.planned && <> · <b>wordt binnen 5 minuten bijgewerkt</b></>}</span>
+        {s.planned && <> · <b>wordt binnen 5 minuten bijgewerkt</b></>}
+        {s.error && !s.planned && <> · <b style={{ color: 'var(--rd)' }}>Bijwerken mislukt{s.errorAt ? ` (${s.errorAt.replace('T', ' ').slice(5)})` : ''}: {s.error}</b></>}</span>
       <Btn s icon={RefreshCw} onClick={nu}>Nu bijwerken</Btn>
     </div>);
 }

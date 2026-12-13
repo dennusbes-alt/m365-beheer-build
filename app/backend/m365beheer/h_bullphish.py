@@ -438,7 +438,7 @@ def bp_overzicht(c: Ctx, b: dict) -> dict:
         r['nextPlan'] = min(((x['next'], x['name'], x['kind']) for x in p if x['next'] and x.get('active', True)), default=None)
         r['setupDue'] = sum(len(x['setupDue']) for x in p)
     alleen = [{'key': k, 'name': p[0].get('company') or k, 'domain': k, 'companyId': p[0].get('companyId'), 'tid': p[0].get('tid') or '', 'plans': len(p),
-               'nextPlan': min(((x['next'], x['name'], x['kind']) for x in p if x['next']), default=None), 'setupDue': sum(len(x['setupDue']) for x in p)}
+               'nextPlan': min(((x['next'], x['name'], x['kind']) for x in p if x['next'] and x.get('active', True)), default=None), 'setupDue': sum(len(x['setupDue']) for x in p)}
               for k, p in pl.items() if k]
     return {'customers': rijen, 'planOnly': alleen, 'at': datetime.now().strftime('%H:%M'),
             'totals': {'customers': len(rijen), 'users': som('users'), 'trainingUsers': som('trainingUsers'), 'anyCompleted': som('anyCompleted'),

@@ -29,6 +29,7 @@ export function Streep({ stap }) {
 export function volgendeBestelling(o, d, voorraad) {
   const f = fase(o);
   const stap = STAP[f] || 1;
+  if (f === 'binnen' && o.chargeError && !o.charged) return { groep: 'jij', k: 'opticket', l: o.ticketId ? 'Alsnog op ticket zetten' : 'Alsnog op project zetten', stap, t: `Binnen, maar ${o.chargeError}` };   // audit C2
   if (f === 'binnen') return { groep: 'klaar', k: o.ticketId ? 'ticket' : '', l: o.ticketId ? 'Ticket openen' : '', stap, t: `Binnen ${dag(o.receivedAt)}${o.charged ? (o.ticketId ? ', op het ticket gezet' : o.projectId ? ', op het project gezet' : '') : (o.ticketId || o.projectId ? '' : ', op voorraad')}` };
   if (f === 'bezorgd') return { groep: 'jij', k: 'binnen', l: 'Binnen melden', stap, t: 'Bezorgd volgens de vervoerder: controleer en meld binnen' };
   if (f === 'aangevraagd') {
@@ -55,7 +56,7 @@ export default function VoorraadWerk({ d, laad, acties, startGroep, onFilter }) 
   const docs = d.docs || {};
   const voorraad = Object.fromEntries((d.products || []).map((p) => [p.id, p.stock]));
   const maand = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 16);
-  const orders = (d.orders || []).filter((o) => o.status !== 'binnen' || (o.receivedAt || '') >= maand);
+  const orders = (d.orders || []).filter((o) => o.status !== 'binnen' || (o.chargeError && !o.charged) || (o.receivedAt || '') >= maand);
 
   // Bestellingen die met dezelfde pakbon of verzendmail kwamen = één levering, in één keer binnen te melden
   const levering = (o) => {
@@ -88,6 +89,7 @@ export default function VoorraadWerk({ d, laad, acties, startGroep, onFilter }) 
     if (k === 'uitvoorraad') return acties.ontvangen(o, true);
     if (k === 'binnen') { const lv = levering(o); if (lv && await meldLevering(lv.mee, `${DOCSOORT[docs[lv.id].kind]} ${docs[lv.id].number || ''}`.trim())) laad(true); else if (!lv) acties.ontvangen(o); return undefined; }
     if (k === 'herinner') { if (await act('vr.bestelmail', { id: o.id }, { msg: 'E-mail aan sales versturen...' })) toast('Sales is per e-mail herinnerd.', 'g'); return undefined; }
+    if (k === 'opticket') { const y = await act('vr.opticket', { id: o.id }, { msg: 'Op het ticket zetten...' }); if (y) { toast(`Op ${y.where} gezet.`, 'g'); laad(true); } return undefined; }
     if (k === 'ticket' && o.ticketId) openTicket(o.ticketId);
     return undefined;
   };
@@ -102,7 +104,7 @@ export default function VoorraadWerk({ d, laad, acties, startGroep, onFilter }) 
   const rij = (r) => {
     const { v, o } = r;
     const lv = o && v.k === 'binnen' && levering(o);
-    const I = { bestellen: ShoppingCart, binnen: PackageCheck, uitvoorraad: Package, prijs: Euro, herinner: Mail, ticket: Ticket }[v.k] || ChevronRight;
+    const I = { bestellen: ShoppingCart, binnen: PackageCheck, uitvoorraad: Package, prijs: Euro, herinner: Mail, ticket: Ticket, opticket: Ticket }[v.k] || ChevronRight;
     const lang = r.dagen !== null && r.dagen >= 7 && v.groep !== 'klaar';
     const meer = o ? [
       o.status !== 'binnen' && ['Hoort bij...', Link2, () => koppel(o), { uitleg: 'Ticket, project(taak), offerte of de voorraad: bij binnenkomst gaat het daar vanzelf heen' }],
@@ -150,7 +152,7 @@ export default function VoorraadWerk({ d, laad, acties, startGroep, onFilter }) 
           <section key={g} className={`sw-groep g-${g}`}>
             <button type="button" className="sw-kop" aria-expanded={!isDicht} onClick={() => setDicht({ ...dicht, [g]: !isDicht })}><Icoon size={17} /><b>{l}</b><em>{rs.length}</em><small>{u}</small>{isDicht ? <ChevronRight size={17} /> : <ChevronDown size={17} />}</button>
             {!isDicht && <div className="sw-lijst">
-              {g === 'jij' && teBestellen.length > 1 && <div className="vw-alles"><Zap size={15} /><span><b>{teBestellen.length} producten te bestellen.</b> Bestel ze in één keer bij dezelfde leverancier.</span><Btn s v="p" icon={Truck} onClick={() => acties.besteld(teBestellen)}>Alles bestellen</Btn></div>}
+              {g === 'jij' && teBestellen.length > 1 && <div className="vw-alles"><Zap size={15} /><span><b>{teBestellen.length} producten te bestellen.</b> Bestel ze in één keer bij dezelfde leverancier.</span><Btn s icon={Truck} onClick={() => acties.besteld(teBestellen)}>Alles bestellen</Btn></div>}
               {toon.map(rij)}
               {!rs.length && <div className="sw-niets"><CheckCircle2 size={20} /><span>{zoek ? 'Niets gevonden met deze zoekterm.' : g === 'jij' ? 'Er wacht niets op jou.' : 'Hier staat nu niets.'}</span>{g === 'jij' && !zoek && <Btn s icon={ShoppingCart} onClick={() => acties.bestellen(null)}>Iets laten bestellen</Btn>}</div>}
               {toon.length < rs.length && <button type="button" className="sw-alles" onClick={() => setAlle({ ...alle, [g]: true })}>Alle {rs.length} tonen</button>}
@@ -164,7 +166,7 @@ export default function VoorraadWerk({ d, laad, acties, startGroep, onFilter }) 
 // Tellingen voor de tegels bovenaan
 export function telWerk(d) {
   const voorraad = Object.fromEntries((d.products || []).map((p) => [p.id, p.stock]));
-  const g = (d.orders || []).filter((o) => o.status !== 'binnen').map((o) => volgendeBestelling(o, d, voorraad[o.productId] || 0).groep);
+  const g = (d.orders || []).filter((o) => o.status !== 'binnen' || (o.chargeError && !o.charged)).map((o) => volgendeBestelling(o, d, voorraad[o.productId] || 0).groep);
   const prijs = Object.keys(d.priceOpen || {}).length;
   return { jij: g.filter((x) => x === 'jij').length + (d.canPrice ? prijs : 0), wacht: g.filter((x) => x === 'wacht').length, onderweg: g.filter((x) => x === 'onderweg').length, bezorgd: (d.orders || []).filter((o) => fase(o) === 'bezorgd').length };
 }

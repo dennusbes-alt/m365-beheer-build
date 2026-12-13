@@ -5,7 +5,7 @@ import { Archive, ChevronDown, ChevronRight, Pencil, Plus, RefreshCw, Tags, Tras
 import { act, api } from '../api.js';
 import { Msg, ask, openModal, toast } from '../overlays.jsx';
 import { useApp } from '../store.jsx';
-import { Btn, Card, Check, Chip, Loading, SearchBox, Tabs, csv, useFilter, MAX_RIJEN, Meer } from '../ui.jsx';
+import { Btn, Card, Check, Chip, Loading, SearchBox, Tabs, csv, useFilter, MAX_RIJEN, Meer, MeerMenu } from '../ui.jsx';
 
 const gb = (b) => (b == null ? '-' : b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`);
 const termijn = (d) => (d == null ? 'onbeperkt' : d % 365 === 0 ? `${d / 365} jaar` : d % 30 === 0 && d >= 60 ? `${d / 30} maanden` : `${d} dagen`);
@@ -79,11 +79,14 @@ function Postvakken({ d, herlaad }) {
         </select>
         <Btn s disabled={!beleid || !kies.length} onClick={() => doe({ policy: beleid, process: true }, `Retentiebeleid '${beleid}' toewijzen? De verwerking wordt direct gestart (het verplaatsen of verwijderen kan enkele uren tot dagen duren).`)}>Beleid toewijzen</Btn>
         <Btn s disabled={!kies.length} onClick={() => doe({ archive: 'enable' }, 'Online archief aanzetten? Vraagt een licentie met archief (Exchange Online Plan 1 of hoger, of Exchange Online Archiving).')}>Archief aan</Btn>
-        <Btn s disabled={!kies.length} onClick={() => doe({ autoExpand: true }, 'Automatisch uitbreidend archief aanzetten (tot 1,5 TB)?\n\nLet op: dit kan niet meer worden uitgezet. Vraagt Exchange Online Plan 2, Business Premium, E3/E5 of Exchange Online Archiving.', true)}>Automatisch uitbreiden</Btn>
-        <Btn s disabled={!kies.length} onClick={() => doe({ hold: true }, 'Retentie pauzeren (Retention Hold)? Er wordt dan niets meer verplaatst of verwijderd, bijv. tijdens lang verlof.')}>Pauzeren</Btn>
-        <Btn s disabled={!kies.length} onClick={() => doe({ hold: false }, 'Retentie hervatten?')}>Hervatten</Btn>
-        <Btn s disabled={!kies.length} onClick={() => doe({ process: true }, 'Verwerking van retentie nu starten (Start-ManagedFolderAssistant)?')}>Nu verwerken</Btn>
-        <Btn s v="dl" disabled={!kies.length} onClick={() => doe({ archive: 'disable' }, 'Online archief UITZETTEN?\n\nGevolg: het archief is niet meer zichtbaar voor de gebruiker. De inhoud blijft 30 dagen herstelbaar door het archief weer aan te zetten; daarna is het weg.', true)}>Archief uit</Btn>
+        {/* v2.159: de minder gebruikte archiefacties onder Meer */}
+        <MeerMenu disabled={!kies.length} items={[
+          { label: 'Automatisch uitbreiden', onClick: () => doe({ autoExpand: true }, 'Automatisch uitbreidend archief aanzetten (tot 1,5 TB)?\n\nLet op: dit kan niet meer worden uitgezet. Vraagt Exchange Online Plan 2, Business Premium, E3/E5 of Exchange Online Archiving.', true) },
+          { label: 'Pauzeren', onClick: () => doe({ hold: true }, 'Retentie pauzeren (Retention Hold)? Er wordt dan niets meer verplaatst of verwijderd, bijv. tijdens lang verlof.') },
+          { label: 'Hervatten', onClick: () => doe({ hold: false }, 'Retentie hervatten?') },
+          { label: 'Nu verwerken', onClick: () => doe({ process: true }, 'Verwerking van retentie nu starten (Start-ManagedFolderAssistant)?') },
+          { label: 'Archief uit', v: 'd', onClick: () => doe({ archive: 'disable' }, 'Online archief UITZETTEN?\n\nGevolg: het archief is niet meer zichtbaar voor de gebruiker. De inhoud blijft 30 dagen herstelbaar door het archief weer aan te zetten; daarna is het weg.', true) },
+        ]} />
       </div>
       <SearchBox value={q} onChange={setQ} placeholder="Zoek postvak of beleid..." />
       <div style={{ maxHeight: 'calc(100vh - 360px)', overflow: 'auto', marginTop: 10 }}>

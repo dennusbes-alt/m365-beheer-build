@@ -22,6 +22,9 @@ const fouten = (x, wat) => {
 };
 const openProject = (id) => id && window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'projecten', project: id } }));
 const goedF = (f) => f.approved && !f.approved.changed;
+// audit C3: waarom een goedkeuring is vervallen (regels bij/af of een ander bedrag)
+const wijzigTekst = (a) => (a.amountChanged && a.was != null ? `bedrag gewijzigd sinds goedkeuring (was ${eur(a.was)}, nu ${eur(a.now)})` : 'gewijzigd na goedkeuring');
+const wijzigUitleg = (a) => `Opnieuw goedkeuren: ${[a.linesChanged && 'er zijn regels bijgekomen of weggevallen', a.amountChanged && 'het bedrag is veranderd (uren, tarief of prijs)'].filter(Boolean).join(' en ') || 'gewijzigd sinds de goedkeuring'}.`;
 
 const Maandwijzigingen = lazy(() => import('./Wijzigingen.jsx'));
 
@@ -80,7 +83,11 @@ function FacturatieUren() {
   const goedkeuren = async (paren, undo) => {   // paren: [{k, f}]
     const x = await act('fa.goedkeuren', { invoices: paren.map(({ k, f }) => ({ companyId: k.id, n: f.n })), period: periode, undo: !!undo },
       { msg: undo ? 'Goedkeuring intrekken...' : `${paren.length} factuur/facturen goedkeuren...` });
-    if (x) { toast(undo ? `Goedkeuring van ${paren.length} factuur/facturen ingetrokken.` : `${paren.length} factuur/facturen goedgekeurd: ${eur(paren.reduce((s, p) => s + p.f.total, 0))}.`, 'g'); laad(true); }
+    if (!x) return;
+    const fl = (x.autotask || {}).errors || [];   // audit C6: wat Autotask weigerde niet als 'gelukt' melden
+    if (!undo && fl.length) toast(`${paren.length} factuur/facturen goedgekeurd in de app, maar Autotask weigerde ${fl.length} tijdregel(s): ${fl.join('; ').slice(0, 300)}. Ze staan oranje in de lijst met 'opnieuw'.`, 'w');
+    else toast(undo ? `Goedkeuring van ${paren.length} factuur/facturen ingetrokken.` : `${paren.length} factuur/facturen goedgekeurd: ${eur(paren.reduce((s, p) => s + p.f.total, 0))}.`, 'g');
+    laad(true);
   };
   const verwerkt = async (k, f) => {
     const r = await openModal((close) => <Verwerkt k={k} f={f} close={close} />);
@@ -103,7 +110,12 @@ function FacturatieUren() {
   };
   const naarFactuur = (k, g, n) => indeling(k, { assign: { [g.key]: n } });
   const terug = async (b) => {
-    if (!await ask(`De factuur van ${b.name}${b.label ? ` (${b.label})` : ''}, ${eur(b.total)}, verwerkt ${b.at.replace('T', ' ')}, terugzetten in de lijst?${(b.groups || []).length && String(b.label || '').includes('vaste prijs') ? ' Een vaste prijs blijft in Autotask op gefactureerd staan; zet die daar zelf terug als dat nodig is.' : ''}`, 'Terugzetten')) return;
+    // audit C8: zeggen wat in Autotask blijft staan, op basis van wat er bij het verwerken echt is gebeurd
+    const nVast = b.fixed ?? ((b.groups || []).length && String(b.label || '').includes('vaste prijs') ? 1 : 0);
+    const nrs = b.closedTickets || [];
+    const blijft = [nVast ? ` ${nVast === 1 ? 'De vaste prijs blijft' : `${nVast} vaste prijzen blijven`} in Autotask op gefactureerd (Billed) staan; zet die daar zelf terug als dat nodig is.` : '',
+      nrs.length ? ` Ticket ${nrs.join(', ')} is bij het verwerken op Complete gezet en blijft dat; zet het zo nodig zelf terug op Ready to Invoice.` : ''].join('');
+    if (!await ask(`De factuur van ${b.name}${b.label ? ` (${b.label})` : ''}, ${eur(b.total)}, verwerkt ${b.at.replace('T', ' ')}, terugzetten in de lijst?${blijft}`, 'Terugzetten')) return;
     if (await act('fa.terug', { id: b.id }, { msg: 'Terugzetten...' })) { toast('Teruggezet in de lijst.', 'g'); laad(true); }
   };
   const nul = async (regels) => {
@@ -135,11 +147,16 @@ function FacturatieUren() {
   const somKlanten = gekozenKlanten.reduce((s, k) => s + k.total, 0);
   const somRegels = gekozenRegels.reduce((s, l) => s + l.amount, 0);
   const nogGoed = (t.invoices || 0) - (t.approved || 0);
+  const goedKlant = t.approvedCustomers ?? (d.customers || []).filter(goed).length;
+  const nogKlant = (d.customers || []).length - goedKlant;
 
   const status = (k) => {
     const n = k.invoices.length; const ok = k.invoices.filter(goedF).length;
+    const atFout = k.invoices.reduce((s, f) => s + ((f.approved || {}).atErrors || 0), 0);
+    if (ok === n && atFout) return <Chip k="o" title={k.invoices.flatMap((f) => (f.approved || {}).atErrorText || []).join('\n')}>goedgekeurd · Autotask weigerde {atFout} tijdregel(s)</Chip>;
     if (ok === n) return <Chip k="g" title={k.invoices.map((f) => `${f.label}: ${f.approved.by} ${String(f.approved.at || '').replace('T', ' ')}`).join('\n')}>{n > 1 ? `${n} facturen goedgekeurd` : `goedgekeurd · ${k.invoices[0].approved.by}`}</Chip>;
-    if (k.invoices.some((f) => f.approved && f.approved.changed)) return <Chip k="o" title="Er zijn regels bijgekomen of weggevallen sinds de goedkeuring">gewijzigd na goedkeuring</Chip>;
+    const gew = k.invoices.find((f) => f.approved && f.approved.changed);
+    if (gew) return <Chip k="o" title={wijzigUitleg(gew.approved)}>{wijzigTekst(gew.approved)}</Chip>;
     if (ok) return <Chip k="o">{ok} van {n} goedgekeurd</Chip>;
     return <Chip k="mu">{n > 1 ? `${n} facturen · nog goedkeuren` : 'nog goedkeuren'}</Chip>;
   };
@@ -152,8 +169,9 @@ function FacturatieUren() {
           <Kpi icon={Clock} n={eur(t.hoursAmount || 0)} l="Uurtje factuurtje" s={`${nl(t.hours, 1)} uur buiten contract`} k="b" />
           <Kpi icon={Package} n={eur(t.products || 0)} l="Producten" s="ticket en project, ook onder Full Service" k="b" />
           <Kpi icon={Layers} n={eur(t.fixed || 0)} l="Vaste prijs (afgerond)" s={t.running ? `${eur(t.running)} loopt nog` : 'ticket of project klaar'} k="b" />
-          <Kpi icon={Hourglass} n={nl(Math.max(0, nogGoed))} l="Nog goedkeuren" s={`van ${nl(t.invoices || 0)} factuur/facturen`} k={nogGoed > 0 ? 'o' : 'g'} on={toon === 'open'} onClick={() => setToon(toon === 'open' ? 'alle' : 'open')} />
-          <Kpi icon={CheckCircle2} n={nl(t.approved)} l="Goedgekeurd" s="nog naar Exact" k="g" on={toon === 'goed'} onClick={() => setToon(toon === 'goed' ? 'alle' : 'goed')} />
+          {/* audit C12: de tegels tellen klanten, net als het filter dat ze aanzetten; facturen staan eronder */}
+          <Kpi icon={Hourglass} n={nl(Math.max(0, nogKlant))} l="Nog goedkeuren" s={`klant(en) · ${nl(Math.max(0, nogGoed))} van ${nl(t.invoices || 0)} factuur/facturen`} k={nogKlant > 0 ? 'o' : 'g'} on={toon === 'open'} onClick={() => setToon(toon === 'open' ? 'alle' : 'open')} />
+          <Kpi icon={CheckCircle2} n={nl(goedKlant)} l="Goedgekeurd" s={`klant(en) · ${nl(t.approved || 0)} factuur/facturen, nog naar Exact${t.atErrors ? ` · ${t.atErrors} met Autotask-fout` : ''}`} k={t.atErrors ? 'o' : 'g'} on={toon === 'goed'} onClick={() => setToon(toon === 'goed' ? 'alle' : 'goed')} />
           {(d.rejected || []).length > 0 && <Kpi icon={ThumbsDown} n={d.rejected.length} l="Afgekeurd" s="wacht op de medewerker" k="r" />}
         </div>)}
       {d.error && <Msg kind="warn">{d.error}</Msg>}
@@ -225,7 +243,7 @@ function FacturatieUren() {
         </table>
         {!lijst.length && ((d.customers || []).length
           ? <Leeg klein icon={SearchX} titel="Geen klanten in deze selectie" uitleg="Het filter of de zoekterm verbergt de klanten."><Btn s onClick={() => { setQ(''); setToon('alle'); }}>Alle klanten tonen</Btn></Leeg>
-          : <Leeg icon={PartyPopper} titel="Er staat niets klaar om te factureren" uitleg="Hier komen factureerbare uren buiten contracten, producten en vaste-prijsmijlpalen van de gekozen maand. Kies bovenin een andere maand om die te bekijken." />)}
+          : <Leeg icon={PartyPopper} titel="Er staat niets klaar om te factureren" uitleg="Hier komen factureerbare uren buiten contracten, producten en vaste prijzen waarvan het werk is afgerond. Wat al naar Exact ging staat onder Verwerkt."><Btn s icon={History} onClick={() => setHist(true)}>Verwerkt bekijken</Btn></Leeg>)}
       </div>
 
       {(d.running || []).length > 0 && (
@@ -307,7 +325,9 @@ function KlantFacturen({ k, lSel, setLSel, goedkeuren, verwerkt, pdf, indeling, 
                 {f.openLines ? ` · ${f.openLines} op een open ticket` : ''}</div></div>
             <div className="btns" style={{ margin: 0 }}>
               {goedF(f) ? <Chip k="g" title={String(f.approved.at || '').replace('T', ' ')}>goedgekeurd · {f.approved.by}</Chip>
-                : f.approved ? <Chip k="o" title="Er zijn regels bijgekomen of weggevallen">gewijzigd na goedkeuring</Chip> : <Chip k="mu">nog goedkeuren</Chip>}
+                : f.approved ? <Chip k="o" title={wijzigUitleg(f.approved)}>{wijzigTekst(f.approved)}</Chip> : <Chip k="mu">nog goedkeuren</Chip>}
+              {goedF(f) && f.approved.atErrors > 0 && <Btn s icon={ArrowLeftRight} onClick={() => goedkeuren([{ k, f }])}
+                title={`Autotask weigerde bij het goedkeuren:\n${(f.approved.atErrorText || []).join('\n')}\n\nKlik om de tijdregels opnieuw goed te keuren in Autotask.`}>Autotask weigerde {f.approved.atErrors} tijdregel(s): opnieuw</Btn>}
               <Btn s icon={FileText} onClick={() => pdf(k, f)} title="Factuurspecificatie van deze factuur als PDF">PDF</Btn>
               {!goedF(f) ? <Btn s icon={CheckCircle2} onClick={() => goedkeuren([{ k, f }])}>Goedkeuren</Btn>
                 : <><Btn s icon={Undo2} onClick={() => goedkeuren([{ k, f }], true)} title="Goedkeuring intrekken" />

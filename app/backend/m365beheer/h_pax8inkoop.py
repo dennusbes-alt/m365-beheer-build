@@ -1016,20 +1016,34 @@ def px_inkoop_bestel(c: Ctx, b: dict) -> dict:
     if not b.get('confirm'):
         raise ApiFout('Bevestig de bestelling.')
     body = _order_body(c, b)
+    rid = str(b.get('requestId') or '')
+    if rid:   # audit C4: zelfde controle als bij ophogen/opzeggen, en vastgehouden tot de bestelling klaar is (ook bij twee collega's tegelijk)
+        _aanvraag_reserveer(rid, _ik(c)[0])
     try:
-        P._req('POST', '/orders', params={'isMock': 'true'}, body=body)   # noqa: SLF001
-    except ApiFout as e:
-        raise ApiFout(f'Niet besteld: {_fout(e)}') from e
-    try:
-        r = P._req('POST', '/orders', body=body) or {}   # noqa: SLF001
-    except ApiFout as e:
-        raise ApiFout(f'Niet besteld: {_fout(e)}') from e
+        try:
+            P._req('POST', '/orders', params={'isMock': 'true'}, body=body)   # noqa: SLF001
+        except ApiFout as e:
+            raise ApiFout(f'Niet besteld: {_fout(e)}') from e
+        try:
+            r = P._req('POST', '/orders', body=body) or {}   # noqa: SLF001
+        except ApiFout as e:
+            raise ApiFout(f'Niet besteld: {_fout(e)}') from e
+    except Exception:
+        if rid:
+            _aanvraag_los(rid)
+        raise
     P._log_velden('order', r)   # noqa: SLF001
     _prov_onthouden(body['companyId'], b.get('lines') or [])
     _C.pop(('prov', body['companyId']), None)
     oid = r.get('id') or ''
     namen = {str(x['productId']): str(x.get('name') or '') for x in b.get('lines') or []}
     wat = ', '.join(f"{x['quantity']}x {namen.get(x['productId']) or x['productId']}" for x in body['lineItems'])
+    aanvraag = ''
+    if rid:   # audit C4: direct vastleggen dat deze aanvraag besteld is, zodat hij nooit twee keer besteld wordt
+        try:
+            aanvraag = _aanvraag_bijwerken(c, rid, oid, wat)
+        except Exception as e:  # noqa: BLE001 - de bestelling is gelukt; de aanvraag blijft 10 minuten vastgehouden
+            log.warning('Pax8: aanvraag %s na bestellen bijwerken: %s', rid, e)
     klant = str(b.get('companyName') or '')
     _logregel(c, 'bestelling', f"Pax8: besteld voor {klant}: {wat}.", {'orderId': oid, 'companyId': body['companyId'], 'company': klant,
                                                                           'lines': [{'product': namen.get(x['productId']) or '', **{k: x[k] for k in ('productId', 'quantity', 'billingTerm')}} for x in body['lineItems']]})
@@ -1046,13 +1060,13 @@ def px_inkoop_bestel(c: Ctx, b: dict) -> dict:
         contract = verwerken(body['companyId'], [{'productId': x.get('productId'), 'productName': x.get('name'), 'billingTerm': x.get('billingTerm'),
                                                   'termLabel': x.get('termLabel'), 'delta': int(x.get('quantity') or 0)} for x in b.get('lines') or []],
                              {'ticketId': b.get('ticketId'), 'ticketNumber': b.get('ticketNumber')}, door=naam_ik, bron='pax8-bestelling')
-    aanvraag = ''
-    if b.get('requestId'):
-        aanvraag = _aanvraag_bijwerken(c, str(b['requestId']), oid, wat, contract)
+    klaar = bool(contract) and 'niet aangepast' not in contract
+    if aanvraag and klaar:   # contract al bijgewerkt: afronden in Licenties past het niet nog eens aan (audit C9)
+        aanvraag = _aanvraag_bijwerken(c, rid, oid, wat, contract) or aanvraag
     _ticket_notitie(b, 'Besteld in Pax8', f"Besteld in Pax8 voor {klant}: {wat}." + (f" Bestelnummer {oid}." if oid else '') + (f"\n{contract}" if contract else ''))
     if contract:
         c.L(contract)
-    return {'orderId': oid, 'what': wat, 'contract': contract, 'request': aanvraag, 'ticketId': b.get('ticketId') or None}
+    return {'orderId': oid, 'what': wat, 'contract': contract, 'contractDone': klaar, 'request': aanvraag, 'ticketId': b.get('ticketId') or None}
 
 
 def _ticket_notitie(b: dict, titel: str, tekst: str) -> None:
@@ -1072,6 +1086,39 @@ def _aanvraag_vrij(rid: str) -> None:
     o = next((x for x in L._stand(True) if x.get('id') == rid), None)   # noqa: SLF001
     if not o or o.get('status') == 'afgerond' or o.get('pax8Order'):
         raise ApiFout('Deze aanvraag is al verwerkt of ingetrokken (misschien door een collega). Vernieuw de lijst.')
+    if _bezig(o):
+        raise ApiFout(f"Deze aanvraag wordt nu in Pax8 besteld door {o['pax8Busy'].get('by') or 'een collega'}. Vernieuw de lijst over een minuut.")
+
+
+def _bezig(o: dict) -> bool:
+    """Wordt de aanvraag nu besteld (hooguit 10 minuten vastgehouden, daarna vervalt het vanzelf)?"""
+    x = o.get('pax8Busy') or {}
+    return bool(x) and time.time() - float(x.get('ts') or 0) < 600
+
+
+def _aanvraag_reserveer(rid: str, wie: str) -> None:
+    """audit C4: de aanvraag vasthouden zolang de bestelling loopt; een tweede klik (of een collega) krijgt een melding."""
+    from . import h_licenties as L
+    with L._lock:   # noqa: SLF001
+        lijst = L._stand(True)   # noqa: SLF001
+        o = next((x for x in lijst if x.get('id') == rid), None)
+        if not o or o.get('status') == 'afgerond' or o.get('pax8Order'):
+            raise ApiFout('Deze aanvraag is al besteld of ingetrokken (misschien door een collega). Vernieuw de lijst.')
+        if _bezig(o):
+            raise ApiFout(f"Deze aanvraag wordt nu in Pax8 besteld door {o['pax8Busy'].get('by') or 'een collega'}. Vernieuw de lijst over een minuut.")
+        o['pax8Busy'] = {'ts': time.time(), 'by': wie}
+        L._bewaar(lijst)   # noqa: SLF001
+
+def _aanvraag_los(rid: str) -> None:
+    from . import h_licenties as L
+    try:
+        with L._lock:   # noqa: SLF001
+            lijst = L._stand(True)   # noqa: SLF001
+            o = next((x for x in lijst if x.get('id') == rid), None)
+            if o and o.pop('pax8Busy', None) is not None:
+                L._bewaar(lijst)   # noqa: SLF001
+    except Exception as e:  # noqa: BLE001 - vervalt na 10 minuten vanzelf
+        log.info('Pax8: aanvraag %s vrijgeven: %s', rid, e)
 
 
 def _aanvraag_bijwerken(c: Ctx, rid: str, oid: str, wat: str, contract: str = '') -> str:
@@ -1083,6 +1130,7 @@ def _aanvraag_bijwerken(c: Ctx, rid: str, oid: str, wat: str, contract: str = ''
         if not o:
             return ''
         o['pax8Order'] = {'id': oid, 'at': datetime.now().strftime('%Y-%m-%d %H:%M'), 'by': naam, 'what': wat}
+        o.pop('pax8Busy', None)
         if contract and 'niet aangepast' not in contract:   # contract al bijgewerkt bij het bestellen: lic.afronden doet het niet nog eens
             o['pax8Contract'] = contract
         if o.get('status') == 'open':

@@ -555,7 +555,10 @@ def _definitief_klus(c: Ctx, b: dict, cid: int, rec: dict, data: dict, o: dict) 
     if werk_bedrag > 0 and not o.get('werkContract'):
         vc = vast_contract(at, cid, f"Offerte {nummer} - {klant}".strip(' -')[:100], werk_bedrag, uren, start, 3,
                            f"Eenmalige opdracht volgens offerte {nummer} (akkoord klant).\n" + '\n'.join(f"- {r.get('aantal') or 1}x {r.get('naam')}" for r in werk),
-                           b.get('opportunityId'))
+                           b.get('opportunityId'),
+                           # audit C1: de mijlpaal onthoudt waar het werk loopt (ook als het koppelen hieronder mislukt)
+                           drager=(('ticket', o['werkTicket']['id'], o['werkTicket'].get('ticketNumber') or '') if (o.get('werkTicket') or {}).get('id')
+                                   else ('project', o['werkProject']['id'], o['werkProject'].get('name') or '') if (o.get('werkProject') or {}).get('id') else None))
         if vc.get('milestoneError'):
             fouten.append(f"mijlpaal vaste prijs: {vc['milestoneError']}")
         o['werkContract'] = {'id': vc['id'], 'name': vc['name']}
@@ -1425,24 +1428,6 @@ def sa_offertes_los(c: Ctx, b: dict) -> dict:
                     'totals': t, 'made': bool(hist), 'last': str((hist[0] if hist else {}).get('at') or '')[:10]})
     uit.sort(key=lambda x: x['last'], reverse=True)
     return {'offers': uit}
-
-
-@api('sa.offerte.koppel')
-def sa_offerte_koppel(c: Ctx, b: dict) -> dict:
-    """{companyId, opportunityId}: de lopende offerte zonder kans hoort vanaf nu bij deze kans (verkooptraject gemaakt vanuit de losse offerte)."""
-    _zet_auth(c)
-    if not is_sales(c.staat):
-        raise ApiFout('Alleen sales en de directie koppelen een offerte aan een kans.')
-    cid, k = int(b['companyId']), _okey(b.get('opportunityId'))
-    if not k:
-        raise ApiFout('Geen kans opgegeven.')
-    d = _json(f'contractdocs:{cid}', vers=True)   # altijd vers lezen voor schrijven
-    if _eigenaar(d) and _eigenaar(d) != k:
-        raise ApiFout('Deze offerte hoort al bij een andere kans.')
-    d['offerteKans'] = int(k)
-    GEDEELD.schrijf_raw(f'contractdocs:{cid}', json.dumps(d, ensure_ascii=False, separators=(',', ':')))
-    c.L(f"Offerte {((d.get('data') or {}).get('offerte') or {}).get('nummer') or ''} gekoppeld aan kans {k}.".replace('  ', ' '))
-    return {}
 
 
 @api('sa.docs.overzicht')

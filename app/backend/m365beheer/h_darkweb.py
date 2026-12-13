@@ -354,7 +354,7 @@ def dw_mailvoorbeeld(c: Ctx, b: dict) -> dict:
 
 @api('dw.informeren')
 def dw_informeren(c: Ctx, b: dict) -> dict:
-    """{ids, to, subject, greeting, text}: de gebruiker mailen namens de medewerker (servicedeskpostvak in kopie en als antwoordadres)
+    """{ids, to, subject, greeting, text}: de gebruiker mailen namens de medewerker (servicedeskpostvak als antwoordadres, niet in kopie)
     en dezelfde tekst als notitie op elk ticket. Vastgelegd in 'darkweb-afhandeling'."""
     from . import h_autotask as A
     from . import h_mail as M
@@ -425,7 +425,10 @@ def dw_afhandelen(c: Ctx, b: dict) -> dict:
     _vastleggen(ids, lambda w: w.update({'by': wie, 'at': nu, 'outcome': uitkomst, 'note': notitie[:2000]}))
     uit = {'ok': len(ids)}
     if b.get('close'):
-        r = API['sd.afsluiten'](c, {'items': [{'id': i, 'text': tekst, 'minutes': int(b.get('minutes') or 10), 'end': b.get('end') or 'complete'} for i in tickets]}) if tickets else {}
+        try:
+            r = API['sd.afsluiten'](c, {'items': [{'id': i, 'text': tekst, 'minutes': int(b.get('minutes') or 10), 'end': b.get('end') or 'complete'} for i in tickets]}) if tickets else {}
+        except ApiFout as e:   # D10: vastgelegd is het wel; het afronden is dan een deelresultaat (oranje in het scherm)
+            r = {'results': [{'id': i, 'ok': False, 'error': str(e)[:200]} for i in tickets]}
         uit.update({'closed': sum(1 for x in r.get('results', []) if x.get('ok')), 'failed': [x for x in r.get('results', []) if not x.get('ok')]})
     else:
         at, inst = (A._at(), A._instellingen()) if tickets else (None, None)

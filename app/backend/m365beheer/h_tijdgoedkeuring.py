@@ -103,21 +103,42 @@ def ingericht() -> bool:
     return bool(i['default'] or i['rules'])
 
 
-def status(rid, week: str) -> str:
+def mijn_rol(ik: dict):
+    """Rol-sleutel van de ingelogde medewerker: bij een gedeeld servicedesk-account de eigen rol (een rij per collega), anders None.
+    Indienen, intrekken, status, slot en meldingen gebruiken zo dezelfde sleutel als de goedkeurder (audit B1)."""
+    return ik.get('role') if ik.get('shared') and ik.get('role') not in (None, '') else None
+
+
+def rij_rol(at, rid, rol_id):
+    """Rol-sleutel van een tijdregel: None bij een gewone medewerker; bij een gedeeld account de rol van de collega, of 'overig'
+    (een rol die bij geen collega hoort). Zelfde indeling als in het overzicht van de goedkeurder (_tellen)."""
+    if rid is None:
+        return None
+    try:
+        rollen = _gedeeld(at).get(int(rid))
+    except ApiFout:
+        return None
+    if not rollen:
+        return None
+    return rol_id if rol_id in {m['roleId'] for m in rollen} else 'overig'
+
+
+def status(rid, week: str, rol=None) -> str:
     if rid is None:
         return 'concept'
     if int(rid) in instellingen()['free']:
         return 'vrij'
-    w = _stand()['weeks'].get(f'{int(rid)}@{week}')
+    w = _stand()['weeks'].get(f'{_rk(rid, rol)}@{week}')
     return (w or {}).get('status') or 'concept'
 
 
-def slot(rid, datum) -> str:
-    """Lege tekst = mag gewijzigd worden; anders de reden waarom niet (week ingediend of goedgekeurd)."""
+def slot(rid, datum, rol=None) -> str:
+    """Lege tekst = mag gewijzigd worden; anders de reden waarom niet (week ingediend of goedgekeurd).
+    rol: bij een gedeeld account de rol van de collega (mijn_rol / rij_rol), anders None."""
     if AUTOTASK_LEIDEND or rid is None or not datum or not ingericht():
         return ''
     wk = week_van(datum)
-    s = status(rid, wk)
+    s = status(rid, wk, rol)
     if s == 'ingediend':
         return f'Week {int(wk[6:])} is ingediend ter goedkeuring. Trek de week in (Timesheet) om nog iets te wijzigen.'
     if s == 'goedgekeurd':
@@ -125,26 +146,52 @@ def slot(rid, datum) -> str:
     return ''
 
 
-def eis_open(rid, datum) -> None:
-    r = slot(rid, datum)
+def eis_open(rid, datum, rol=None) -> None:
+    r = slot(rid, datum, rol)
     if r:
         raise ApiFout(r)
 
 
-def goedgekeurd(rid, datum) -> bool:
+def eis_open_voor(ik: dict, datum) -> None:
+    """Weekcontrole voor tijd op naam van de ingelogde medewerker, in elke boekroute (audit B2)."""
+    eis_open(ik.get('id'), datum, mijn_rol(ik))
+
+
+def _in_set(w: dict, tid) -> bool:
+    """Hoort deze tijdregel bij wat is goedgekeurd? Een regel die na het goedkeuren in de week is gekomen niet: die wacht (audit B2).
+    Zonder regelnummer of zonder vastgelegde set (oude goedkeuring) telt alleen de weekstatus."""
+    if tid is None or not str(tid).isdigit() or w.get('ids') is None:
+        return True
+    return int(tid) in {int(i) for i in w['ids']}
+
+
+def goedgekeurd(rid, datum, tid=None) -> bool:
     """Voor Facturatie / Approve & Post: tijd mag verder als de week is goedgekeurd of de medewerker geen goedkeuring nodig heeft.
-    Zolang de goedkeuring niet is ingericht, blijft alles zoals het was (True)."""
+    Zolang de goedkeuring niet is ingericht, blijft alles zoals het was (True). Met tid (de tijdregel): alleen als die regel bij de
+    goedgekeurde set hoort; een regel die er later bij kwam, wacht tot de week opnieuw is goedgekeurd."""
     if AUTOTASK_LEIDEND or not ingericht() or rid is None or not datum:
         return True
     wk = week_van(datum)
     if wk < (instellingen()['since'] or ''):   # schoon begin: oudere weken tellen niet
         return True
     s = status(rid, wk)
-    if s in ('goedgekeurd', 'vrij'):
+    if s == 'vrij':
         return True
+    if s == 'goedgekeurd':
+        return _in_set(_stand()['weeks'].get(f'{int(rid)}@{wk}') or {}, tid)
     # gedeeld account (een rij per collega/rol): goedgekeurd als alle beoordeelde rollen van die week zijn goedgekeurd
     rollen = [w for k, w in _stand()['weeks'].items() if k.startswith(f'{int(rid)}:') and k.endswith(f'@{wk}')]
-    return bool(rollen) and all(w.get('status') == 'goedgekeurd' for w in rollen)
+    if not (bool(rollen) and all(w.get('status') == 'goedgekeurd' for w in rollen)):
+        return False
+    return any(_in_set(w, tid) for w in rollen)
+
+
+def _oud_gedeeld_weg(st: dict, rid, wk: str) -> None:
+    """Gedeeld account: een week die volgens de oude werking zonder rol is ingediend (die sloot het account voor alle collega's)
+    vervalt; de rij per collega (rol) telt."""
+    oud = st['weeks'].get(f'{int(rid)}@{wk}')
+    if oud and oud.get('status') == 'ingediend':
+        st['weeks'].pop(f'{int(rid)}@{wk}', None)
 
 
 def geboekt(at, ids) -> set:
@@ -221,21 +268,22 @@ def tg_mijn(c: Ctx, b: dict) -> dict:
     ik = A._ik(at)
     week = _week_ok(b.get('week') or week_van(datetime.now()))
     st = _stand(bool(b.get('fresh')))
-    w = st['weeks'].get(f"{ik['id']}@{week}") or {}
+    rol = mijn_rol(ik)   # gedeeld account: mijn eigen rij (rol), zoals de goedkeurder hem ziet
+    w = st['weeks'].get(f"{_rk(ik['id'], rol)}@{week}") or {}
     g = goedkeurder_van(ik['id'])
     namen = _namen(at) if g else {}
-    s = status(ik['id'], week)
+    s = status(ik['id'], week, rol)
     open_ = []   # vorige weken die nog niet zijn ingediend of zijn afgekeurd (laatste 6 weken)
     if ingericht() and s != 'vrij':
         for n in range(1, 7):
             wk = week_van(datetime.now() - timedelta(weeks=n))
             if wk < instellingen()['since']:
                 break
-            sw = status(ik['id'], wk)
+            sw = status(ik['id'], wk, rol)
             if sw in ('concept', 'afgekeurd'):
                 open_.append({'week': wk, 'status': sw})
     if AUTOTASK_LEIDEND:
-        regels = _week_regels(at, ik['id'], week)
+        regels = _week_regels(at, ik['id'], week, rol)
         return {'week': week, 'mode': 'autotask', 'setup': ingericht(), 'needsApproval': bool(g), 'approver': (namen.get(g) or {}).get('name') or '' if g else '',
                 **_samenvatting(regels, week), 'autotaskUrl': getattr(at, 'web', '') or ''}
     return {'week': week, 'status': s, 'label': STATUS[s], 'setup': ingericht(), 'approver': (namen.get(g) or {}).get('name') or '' if g else '',
@@ -258,13 +306,16 @@ def tg_indienen(c: Ctx, b: dict) -> dict:
         raise ApiFout('Jouw tijd hoeft niet te worden goedgekeurd.')
     if week > week_van(datetime.now()):
         raise ApiFout('Een week in de toekomst kun je nog niet indienen.')
-    regels = _week_regels(at, ik['id'], week)
+    rol = mijn_rol(ik)   # gedeeld account: alleen mijn eigen regels (rol), onder dezelfde sleutel als de goedkeurder (audit B1)
+    regels = _week_regels(at, ik['id'], week, rol)
     sv = _samenvatting(regels, week)
     with _lock:
         st = _stand(True)
-        sl = f"{ik['id']}@{week}"
+        sl = f"{_rk(ik['id'], rol)}@{week}"
         if (st['weeks'].get(sl) or {}).get('status') == 'goedgekeurd':
             raise ApiFout('Deze week is al goedgekeurd.')
+        if rol is not None:
+            _oud_gedeeld_weg(st, ik['id'], week)
         st['weeks'][sl] = {'status': 'ingediend', 'name': ik['name'], 'submittedAt': datetime.now().strftime('%Y-%m-%d %H:%M'), 'approver': g,
                            'hours': sv['hours'], 'ids': sorted(e['id'] for e in regels)}
         _bewaar(st)
@@ -280,12 +331,16 @@ def tg_intrekken(c: Ctx, b: dict) -> dict:
     week = _week_ok(b.get('week'))
     at = A._at()
     ik = A._ik(at)
+    rol = mijn_rol(ik)
+    sl = f"{_rk(ik['id'], rol)}@{week}"   # gedeeld account: mijn eigen rij (rol)
     with _lock:
         st = _stand(True)
-        w = st['weeks'].get(f"{ik['id']}@{week}") or {}
+        w = st['weeks'].get(sl) or {}
         if w.get('status') == 'goedgekeurd':
             raise ApiFout('Deze week is al goedgekeurd; vraag de goedkeurder hem af te keuren.')
-        st['weeks'].pop(f"{ik['id']}@{week}", None)
+        st['weeks'].pop(sl, None)
+        if rol is not None:
+            _oud_gedeeld_weg(st, ik['id'], week)
         _bewaar(st)
     c.L(f"Week {int(week[6:])} ingetrokken.")
     return {'status': 'concept'}
@@ -307,18 +362,21 @@ def _rol_ok(rol):
     return 'overig' if rol == 'overig' else int(rol)
 
 
-def _ruw(at, rids: list, van: datetime) -> list[dict]:
-    """Alle tijdregels van deze medewerkers vanaf van (een opvraging voor iedereen samen)."""
+def _ruw(at, rids: list, van: datetime, streng: bool = False) -> list[dict]:
+    """Alle tijdregels van deze medewerkers vanaf van (een opvraging voor iedereen samen). streng: een fout niet stil overslaan
+    (bij goedkeuren legt de app vast welke regels zijn goedgekeurd; een lege set zou in Facturatie alles laten wachten)."""
     try:
         return at.query('TimeEntries', [{'op': 'in', 'field': 'resourceID', 'value': list(rids)},
                                         {'op': 'gte', 'field': 'dateWorked', 'value': van.strftime('%Y-%m-%dT%H:%M:%SZ')}],
                         ['id', 'resourceID', 'roleID', 'dateWorked', 'startDateTime', 'hoursWorked', 'isNonBillable'], 20000, 20000)
     except ApiFout as e:
+        if streng:
+            raise ApiFout(f'Autotask gaf de tijdregels van die week niet terug; er is niets goedgekeurd. Probeer het opnieuw. ({str(e)[:160]})') from None
         log.info('Uren per week: %s', e)
         return []
 
 
-def _tellen(at, rids, weken) -> dict:
+def _tellen(at, rids, weken, streng: bool = False) -> dict:
     """{((resourceId, rol), week): {hours, billable, days, long, ids}}; rol None, of bij een gedeeld account de rol (of 'overig')."""
     weken = set(weken)
     cel: dict = {}
@@ -326,7 +384,7 @@ def _tellen(at, rids, weken) -> dict:
         return cel
     van = week_grenzen(min(weken))[0].astimezone(timezone.utc)
     gedeeld = _gedeeld(at)
-    for x in _ruw(at, sorted(set(rids)), van):
+    for x in _ruw(at, sorted(set(rids)), van, streng):
         moment = x.get('startDateTime') or x.get('dateWorked')
         if not moment:
             continue
@@ -366,8 +424,9 @@ def tg_lijst(c: Ctx, b: dict) -> dict:
     if b.get('count'):   # alleen de teller voor het tabblad (geen Autotask-opvraging van uren)
         wacht = 0
         for k, w in _stand()['weeks'].items():
-            rid = int(k.split('@')[0].split(':')[0])
-            if w.get('status') == 'ingediend' and rid != ik['id'] and (goedkeurder_van(rid) == ik['id'] or directie):
+            rij = k.split('@')[0]
+            rid, rol = int(rij.split(':')[0]), (_rol_ok(rij.split(':', 1)[1]) if ':' in rij else None)
+            if w.get('status') == 'ingediend' and _mag_besluiten(c, ik, rid, rol):   # per rij (rol), zoals de lijst zelf
                 wacht += 1
         return {'isApprover': bool(mensen) or directie, 'canSetup': directie, 'waitingCount': wacht, 'setup': ingericht()}
     alle = directie and (bool(b.get('all')) or not mensen)
@@ -493,7 +552,7 @@ def tg_goedkeuren(c: Ctx, b: dict) -> dict:
     at = A._at()
     ik = A._ik(at)
     trio = _eigen_besluit(c, ik, b.get('items'))
-    cel = _tellen(at, [r for r, _, _ in trio], [w for _, _, w in trio])
+    cel = _tellen(at, [r for r, _, _ in trio], [w for _, _, w in trio], streng=True)
     nu = datetime.now().strftime('%Y-%m-%d %H:%M')
     klaar, uren = [], 0.0
     with _lock:
@@ -509,6 +568,8 @@ def tg_goedkeuren(c: Ctx, b: dict) -> dict:
                      ids=sorted(x['ids']), reason='')
             w.setdefault('submittedAt', '')
             st['weeks'][sl] = w
+            if rol is not None:
+                _oud_gedeeld_weg(st, rid, wk)
             klaar.append((naam, wk))
             uren += x['hours']
         _bewaar(st)
@@ -530,6 +591,8 @@ def tg_terugzetten(c: Ctx, b: dict) -> dict:
         st = _stand(True)
         for rid, rol, wk in trio:
             w = st['weeks'].pop(f'{_rk(rid, rol)}@{wk}', None)
+            if rol is not None:
+                _oud_gedeeld_weg(st, rid, wk)
             if w is not None:
                 weg.append((_wie_naam(at, rid, rol), wk))
         _bewaar(st)
@@ -560,6 +623,8 @@ def tg_afkeuren(c: Ctx, b: dict) -> dict:
             w = st['weeks'].get(sl) or {}
             w.update(status='afgekeurd', name=_wie_naam(at, rid, rol), reason=reden[:500], rejectedBy=ik['name'], rejectedAt=nu)
             st['weeks'][sl] = w
+            if rol is not None:
+                _oud_gedeeld_weg(st, rid, wk)
             per.setdefault((rid, rol), []).append(wk)
         _bewaar(st)
     fouten = []
@@ -652,7 +717,7 @@ def tg_herstel(c: Ctx, b: dict) -> dict:
     terug, vast = [], []
     for x in r:
         d = x.get('startDateTime') or x.get('dateWorked')
-        if not AUTOTASK_LEIDEND and goedgekeurd(x.get('resourceID'), d) and ingericht():
+        if not AUTOTASK_LEIDEND and goedgekeurd(x.get('resourceID'), d, x.get('id')) and ingericht():
             continue   # week is in de app goedgekeurd: dan klopt het (bij Autotask leidend: alles tonen, de directie beslist)
         item = {'id': x['id'], 'name': (namen.get(x.get('resourceID')) or {}).get('name') or str(x.get('resourceID')), 'date': str(d or '')[:10],
                 'hours': float(x.get('hoursWorked') or 0), 'notes': str(x.get('summaryNotes') or '')[:120]}

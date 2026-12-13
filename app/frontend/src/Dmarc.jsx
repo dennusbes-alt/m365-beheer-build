@@ -259,7 +259,7 @@ function Koppeling({ ingesteld, onKlaar, onTerug }) {
           <div><label className="f">Client-ID</label><input type="password" autoComplete="off" value={a} onChange={(e) => setA(e.target.value)} placeholder={ingesteld ? '(ongewijzigd)' : ''} /></div>
           <div><label className="f">Client secret</label><input type="password" autoComplete="off" value={b} onChange={(e) => setB(e.target.value)} /></div>
         </div>
-        <div className="btns" style={{ marginTop: 10 }}><Btn v="p" onClick={opslaan}>{ingesteld ? 'Vervangen' : 'Testen en koppelen'}</Btn>
+        <div className="btns" style={{ marginTop: 10 }}><Btn v={ingesteld ? '' : 'p'} onClick={opslaan}>{ingesteld ? 'Vervangen' : 'Testen en koppelen'}</Btn>
           {ingesteld && <Btn v="dl" onClick={async () => { if (await ask('EasyDMARC-koppeling verwijderen voor iedereen?', 'Verwijderen', true)) { await act('dm.keys.delete', {}); onKlaar(); } }}>Verwijderen</Btn>}</div>
       </Card>
     </>

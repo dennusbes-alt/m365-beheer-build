@@ -74,8 +74,10 @@ def _post_kind(at, ouder: str, oid: int, kind: str, los: str, body: dict) -> dic
 
 
 def vast_contract(at, company: int, naam: str, bedrag: float, uren: float, start: datetime | None = None, maanden: int = 3,
-                  omschrijving: str = '', kans: int | None = None) -> dict:
-    """Fixed Price-contract met één mijlpaal (de vaste prijs). Nooit het standaardcontract."""
+                  omschrijving: str = '', kans: int | None = None, drager: tuple | None = None) -> dict:
+    """Fixed Price-contract met één mijlpaal (de vaste prijs). Nooit het standaardcontract.
+    drager = ('ticket'|'project', id, nummer of naam): waar het werk loopt. Dat komt in de omschrijving van de mijlpaal, zodat
+    Facturatie de vaste prijs pas na afronden toont, ook als dat ticket of project zelf op Time & Materials staat (audit C1)."""
     if bedrag <= 0:
         raise ApiFout('Vul de vaste prijs in.')
     start = start or datetime.now(timezone.utc)
@@ -102,6 +104,8 @@ def vast_contract(at, company: int, naam: str, bedrag: float, uren: float, start
     mijl = {'contractID': cid, 'title': naam[:100], 'amount': round(float(bedrag), 2), 'dateDue': _iso(start), 'isInitialPayment': True,
             # 'Ready to Bill' (niet 'Not Ready to Bill' en zeker niet 'Billed': dan zou Facturatie hem nooit tonen)
             'status': _label(at, 'ContractMilestones', 'status', r'^(?!.*(not|niet|billed\b|gefactureerd)).*(ready|klaar)', None)}
+    if drager:
+        mijl['description'] = drager_tekst(*drager)
     code = _code(at, r'milestone|mijlpaal')
     if code:
         mijl['billingCodeID'] = code
@@ -115,6 +119,21 @@ def vast_contract(at, company: int, naam: str, bedrag: float, uren: float, start
         fout = str(e)[:200]
         log.info('Mijlpaal bij vaste prijs-contract: %s', e)
     return {'id': cid, 'name': naam, 'milestoneError': fout}
+
+
+DRAGER = re.compile(r'\[(ticket|project):(\d+)\]')
+
+
+def drager_tekst(soort: str, did, ref: str = '') -> str:
+    """Omschrijving van een vaste prijs-mijlpaal met het ticket/project waar het werk loopt (audit C1): leesbaar in Autotask en
+    met een vaste markering [ticket:id] / [project:id] voor Facturatie."""
+    wat = 'het ticket' if soort == 'ticket' else 'het project'
+    return f"Vaste prijs: te factureren als {wat}{f' {ref}' if ref else ''} is afgerond. [{soort}:{int(did)}]"[:500]
+
+
+def drager_uit(tekst) -> tuple[str, int] | None:
+    m = DRAGER.search(str(tekst or ''))
+    return (m.group(1), int(m.group(2))) if m else None
 
 
 def _code(at, patroon: str) -> int | None:
@@ -260,49 +279,6 @@ def sa_contract_vast(c: Ctx, b: dict) -> dict:
     c.L(f"Vaste prijs-contract '{naam}' aangemaakt (€ {float(b.get('amount') or 0):.2f})" + (f", gekoppeld aan project {project}" if project else
                                                                                                 ', wordt gekoppeld aan het project van de kans' if b.get('opportunityId') else '') + '.')
     return {'contract': con, 'project': project}
-
-
-@api('sa.contract.full')
-def sa_contract_full(c: Ctx, b: dict) -> dict:
-    """Full Service-klant: Recurring Service-contract (standaardcontract) met de dienst; after hours/emergency uitgesloten."""
-    from . import h_autotask as A
-    _zet_auth(c)
-    _eis(c)
-    at = A._at()
-    company = int(b.get('companyId') or 0)
-    if not company:
-        raise ApiFout('Kies de klant.')
-    if not b.get('serviceId'):
-        raise ApiFout('Kies de dienst (Service) voor het Full Service-contract.')
-    start = datetime.fromisoformat(str(b.get('start') or datetime.now().strftime('%Y-%m-01'))[:10]).replace(tzinfo=timezone.utc)
-    maanden = max(1, int(b.get('months') or 12))
-    periode = _label(at, 'Contracts', 'contractPeriodType', r'month|maand')
-    klantnaam = (at.req('GET', f'Companies/{company}').get('item') or {}).get('companyName') or str(b.get('companyName') or '').strip()
-    body = {'companyID': company, 'contractName': f'Full Service - {klantnaam}'.strip(' -')[:100], 'contractType': soort(at, 'full'),   # vaste naamgeving Justdata
-            'status': _actief(at), 'startDate': _iso(start), 'endDate': _iso(start + timedelta(days=round(30.44 * maanden)) - timedelta(days=1)),
-            'isDefaultContract': True, 'timeReportingRequiresStartAndStopTimes': 0, 'setupFee': round(float(b.get('setupFee') or 0), 2),
-            'contractPeriodType': periode, 'description': str(b.get('description') or '')[:2000] or None}
-    r = at.req('POST', 'Contracts', {k: v for k, v in body.items() if v is not None})
-    cid = (r or {}).get('itemId')
-    if not cid:
-        raise ApiFout('Autotask gaf geen contractnummer terug.')
-    fouten = []
-    dienst = {'contractID': cid, 'serviceID': int(b['serviceId'])}
-    if b.get('monthly') not in (None, ''):
-        dienst['adjustedPrice'] = round(float(b['monthly']), 2)
-    try:
-        _post_kind(at, 'Contracts', cid, 'Services', 'ContractServices', dienst)
-    except ApiFout as e:
-        fouten.append(f'dienst: {str(e)[:160]}')
-    uitgesloten = []
-    for code in buiten_uren_codes(at):
-        try:
-            _post_kind(at, 'Contracts', cid, 'ExclusionBillingCodes', 'ContractExclusionBillingCodes', {'contractID': cid, 'billingCodeID': code['id']})
-            uitgesloten.append(code['name'])
-        except ApiFout as e:
-            fouten.append(f"{code['name']}: {str(e)[:120]}")
-    c.L(f"Full Service-contract aangemaakt (standaardcontract)" + (f"; buiten het contract: {', '.join(uitgesloten)}" if uitgesloten else '') + '.')
-    return {'contract': {'id': cid, 'name': body['contractName']}, 'excluded': uitgesloten, 'errors': fouten}
 
 
 @api('sa.vasteprijs')

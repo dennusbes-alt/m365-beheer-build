@@ -92,9 +92,15 @@ function Meldingen({ kop, soc, naarSoc, start }) {
   const c = d.counts || {};
   const alle = d.events || [];
   const klanten = [...new Set(alle.map((e) => e.customer).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'nl'));
-  const lijst = alle.filter((e) => (stand === 'open' ? !e.handled && !e.suppressed : stand === 'handled' ? e.handled : stand === 'suppressed' ? e.suppressed && !e.handled : true)
-    && (!wie || (wie === 'zelf' ? !e.soc : !!e.soc)) && (!ernst || e.severity === ernst) && (!klant || e.customer === klant) && (!bron || e.platform === bron)
-    && (!q || `${e.desc} ${e.type} ${e.user} ${e.customer} ${e.country} ${e.city} ${e.ip} ${e.explain?.title}`.toLowerCase().includes(q.toLowerCase())))
+  // D12: tegels en lijst gebruiken dezelfde filter. Een tegel is een vaste weergave (stand, wie, ernst) binnen klant, bron en zoeken.
+  const basis = (e) => (!klant || e.customer === klant) && (!bron || e.platform === bron)
+    && (!q || `${e.desc} ${e.type} ${e.user} ${e.customer} ${e.country} ${e.city} ${e.ip} ${e.explain?.title}`.toLowerCase().includes(q.toLowerCase()));
+  const past = (e, s, w, er) => (s === 'open' ? !e.handled && !e.suppressed : s === 'handled' ? e.handled : s === 'suppressed' ? e.suppressed && !e.handled : true)
+    && (!w || (w === 'zelf' ? !e.soc : !!e.soc)) && (!er || e.severity === er);
+  const telT = (s, w, er) => alle.filter((e) => basis(e) && past(e, s, w, er)).length;
+  const zetT = (s, w, er) => { const aan = stand === s && wie === w && ernst === er; setStand(aan ? 'open' : s); setWie(aan ? '' : w); kiesErnst(aan ? '' : er); };
+  const isT = (s, w, er) => stand === s && wie === w && ernst === er;
+  const lijst = alle.filter((e) => basis(e) && past(e, stand, wie, ernst))
     .sort((a, b) => {
       const nieuw = b.time > a.time ? 1 : b.time < a.time ? -1 : 0;
       if (sorteer === 'nieuw') return nieuw;
@@ -110,7 +116,10 @@ function Meldingen({ kop, soc, naarSoc, start }) {
     const r = await openModal((close) => <Afhandelen items={items} close={close} />, { wide: true });
     if (!r) return;
     const x = await act('siem.afhandelen', { keys: items.map((e) => e.key), labels: items.map((e) => `${e.timeText} ${e.customer} - ${e.desc}${e.user ? ` (${e.user})` : ''}`), ...r }, { msg: 'Afhandelen...' });
-    if (x) { toast(`${x.ok} melding(en) afgehandeld${x.tickets?.ok ? `, ${x.tickets.ok} ticket(s) afgerond` : ''}.`, 'g'); setSel([]); if (items.some((e) => e.key === open)) setOpen(null); laad(true); }
+    if (x) {   // D10: oranje als de notitie of het afronden van een ticket niet lukte (de meldingen zelf zijn wel afgehandeld)
+      const t = x.tickets || {};
+      const mis = [t.noteError && `notitie op het ticket: ${t.noteError}`, ...(t.errors || [])].filter(Boolean);
+      toast(`${x.ok} melding(en) afgehandeld${t.ok ? `, ${t.ok} ticket(s) afgerond` : ''}.${mis.length ? ` Niet gelukt: ${mis.join('; ')}` : ''}`, mis.length ? 'o' : 'g'); setSel([]); if (items.some((e) => e.key === open)) setOpen(null); laad(true); }
   };
   const onderdrukken = async (items) => {
     const eenGroep = new Set(items.map((e) => `${e.platform}:${e.customerId}`)).size === 1;
@@ -127,13 +136,13 @@ function Meldingen({ kop, soc, naarSoc, start }) {
           <select value={dagen} onChange={(e) => setDagen(+e.target.value)} style={{ width: 'auto' }}>{[1, 3, 7, 14, 30].map((n) => <option key={n} value={n}>{n === 1 ? 'Laatste 24 uur' : `Laatste ${n} dagen`}</option>)}</select>
           {Object.entries(d.platforms || {}).map(([p, x]) => <Btn key={p} s icon={ExternalLink} onClick={() => openUrl(x.portal)}>{x.name}</Btn>)}
           <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></div>}>
-        {tegel('zelf', c.self, 'Zelf afhandelen', User, true, { on: wie === 'zelf', fn: () => { setStand('open'); setWie(wie === 'zelf' ? '' : 'zelf'); } })}
-        {tegel('critical', c.critical, 'Kritiek open', ShieldAlert, true, { on: ernst === 'critical', fn: () => kiesErnst(ernst === 'critical' ? '' : 'critical') })}
-        {tegel('medium', c.medium, 'Middel open', ShieldAlert, false, { on: ernst === 'medium', fn: () => kiesErnst(ernst === 'medium' ? '' : 'medium') })}
-        {tegel('low', laag ? c.low : '-', laag ? 'Laag open' : 'Laag (tonen)', ShieldAlert, false, { on: ernst === 'low', fn: () => kiesErnst(ernst === 'low' ? '' : 'low') })}
-        {tegel('soc', alle.filter((e) => e.soc && !e.handled).length, 'SOC onderzoekt', Headset, false, { on: wie === 'soc', fn: () => setWie(wie === 'soc' ? '' : 'soc') })}
-        {tegel('ruis', c.suppressed, 'Onderdrukt (ruis)', BellOff, false, { on: stand === 'suppressed', fn: () => setStand(stand === 'suppressed' ? 'open' : 'suppressed') })}
-        {tegel('klaar', c.handled, 'Afgehandeld', CheckCircle2, false, { on: stand === 'handled', fn: () => setStand(stand === 'handled' ? 'open' : 'handled') })}
+        {tegel('zelf', telT('open', 'zelf', ''), 'Zelf afhandelen', User, true, { on: isT('open', 'zelf', ''), fn: () => zetT('open', 'zelf', '') })}
+        {tegel('critical', telT('open', '', 'critical'), 'Kritiek open', ShieldAlert, true, { on: isT('open', '', 'critical'), fn: () => zetT('open', '', 'critical') })}
+        {tegel('medium', telT('open', '', 'medium'), 'Middel open', ShieldAlert, false, { on: isT('open', '', 'medium'), fn: () => zetT('open', '', 'medium') })}
+        {tegel('low', laag ? telT('open', '', 'low') : '-', laag ? 'Laag open' : 'Laag (tonen)', ShieldAlert, false, { on: isT('open', '', 'low'), fn: () => zetT('open', '', 'low') })}
+        {tegel('soc', telT('open', 'soc', ''), 'SOC onderzoekt', Headset, false, { on: isT('open', 'soc', ''), fn: () => zetT('open', 'soc', '') })}
+        {tegel('ruis', telT('suppressed', '', ''), 'Onderdrukt (ruis)', BellOff, false, { on: isT('suppressed', '', ''), fn: () => zetT('suppressed', '', '') })}
+        {tegel('klaar', telT('handled', '', ''), 'Afgehandeld', CheckCircle2, false, { on: isT('handled', '', ''), fn: () => zetT('handled', '', '') })}
       </Kop>
       {kop}
       {(d.errors || []).map((f) => <Msg key={f} kind="warn">{f}</Msg>)}

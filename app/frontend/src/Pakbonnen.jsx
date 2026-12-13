@@ -95,7 +95,8 @@ export async function meldLevering(orders, titel) {
   if (!r) return false;
   const x = await act('vr.binnen.alles', r, { msg: `${r.items.length} bestelling(en) binnen melden...` });
   if (!x) return false;
-  toast(`${x.ok.length} bestelling(en) binnen en op voorraad / ticket / project gezet.${x.errors.length ? ` Niet gelukt: ${x.errors.join('; ')}` : ''}`, x.errors.length ? 'w' : 'g');
+  const nietOp = x.ok.filter((o) => o.chargeError);   // audit C2: op voorraad, maar niet op het ticket/project
+  toast(`${x.ok.length} bestelling(en) binnen gemeld.${nietOp.length ? ` Let op: ${nietOp.map((o) => o.chargeError).join('; ')}; staat bij 'Jij bent aan zet' om alsnog te doen.` : ''}${x.errors.length ? ` Niet gelukt: ${x.errors.join('; ')}` : ''}`, x.errors.length || nietOp.length ? 'w' : 'g');
   return x.ok.length > 0;
 }
 
@@ -241,7 +242,7 @@ export function ControleVenster({ id, kan, close }) {
     }).catch((e) => setD({ error: e.message }));
   }, [id]);
   if (!d) return <div style={{ minWidth: 500 }}><Loading text="Document ophalen en vergelijken met de bestellijst..." /></div>;
-  if (d.error) return <div><Msg kind="err">{d.error}</Msg><div className="btns"><Btn onClick={() => close(null)}>Sluiten</Btn></div></div>;
+  if (d.error) return <div><Msg kind="err">{d.error}</Msg><div className="foot"><Btn onClick={() => close(null)}>Sluiten</Btn></div></div>;
   const doc = d.doc;
   const alleen = doc.status !== 'controle' || !kan;
   const zet = (i, k, v) => setRegels((rs) => rs.map((r) => (r.i === i ? { ...r, [k]: v } : r)));
@@ -284,7 +285,7 @@ export function ControleVenster({ id, kan, close }) {
             <span><b>{o.qty}x {[o.brand, o.name].filter(Boolean).join(' ')}</b> <span className="hint">{[o.supplier && `bij ${o.supplier}`, o.supplierRef && `order ${o.supplierRef}`, o.ticketNumber && `ticket ${o.ticketNumber}`].filter(Boolean).join(' · ')}</span>
               {o.delivery && <> <Levering d={o.delivery} /></>}</span>
           </label>))}
-        <div className="btns" style={{ marginTop: 12 }}>
+        <div className="foot">
           {!alleen && <Btn v="p" icon={CheckCircle2} disabled={!orders.length} onClick={bewaar}>Bij {orders.length || ''} bestelling(en) zetten</Btn>}
           {!alleen && <Btn icon={Plus} onClick={regelErbij} title="Wat in de zending zit en nog niet op de bestellijst staat">Product toevoegen (nieuwe bestelling)</Btn>}
           {!alleen && <Btn icon={X} onClick={negeer}>Negeren</Btn>}
@@ -385,7 +386,7 @@ export function ControleVenster({ id, kan, close }) {
         </table>
       </div>
       {!alleen && <button type="button" className="linkknop" style={{ marginTop: 6 }} onClick={regelErbij}>+ Regel toevoegen</button>}
-      <div className="btns" style={{ marginTop: 12 }}>
+      <div className="foot">
         {!alleen && <Btn v="p" icon={CheckCircle2} onClick={verwerk}>Verwerken: op de bestellijst als besteld</Btn>}
         {doc.status === 'verwerkt' && ['pakbon', 'zending', 'factuur'].includes(doc.kind) && (() => {
           const ids = new Set((doc.orderIds || []).filter((i) => !(doc.backorder || []).includes(i)));

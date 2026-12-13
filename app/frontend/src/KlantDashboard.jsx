@@ -61,7 +61,7 @@ function KlantDashboard({ id }) {
       <Hero icon={LayoutDashboard} titel={d.name} sub={<>{d.companies.length} locaties · bijgewerkt {d.at}{filter ? <> · alleen <b>{filter}</b> <button className="linkknop" onClick={() => setFilter('')}>alles tonen</button></> : ''}</>}
         acties={<Btn icon={RefreshCw} onClick={() => laad(true)}>{d.refreshing ? 'Bijwerken...' : 'Vernieuwen'}</Btn>}>
         <div className="db-tegel" style={{ cursor: 'default' }}><Sparkles size={20} /><b>{c.new}</b><span>Nieuwe tickets</span></div>
-        <div className={'db-tegel' + (c.late ? ' rood' : '')} style={{ cursor: 'default' }}><Ticket size={20} /><b>{c.open}</b><span>Lopend (binnen SLA)</span>{c.late ? <small>{c.late} te laat</small> : null}</div>
+        <div className={'db-tegel' + (c.late ? ' rood' : '')} style={{ cursor: 'default' }}><Ticket size={20} /><b>{c.open}</b><span>Lopend (binnen SLA)</span>{c.late ? <small>{c.late} te laat{c.lateNew ? ` (waarvan ${c.lateNew} nieuw)` : ''}</small> : null}</div>
         <div className="db-tegel" style={{ cursor: 'default' }}><Hourglass size={20} /><b>{c.long}</b><span>Langlopend (buiten SLA)</span></div>
         {d.blocks.map((b) => (
           <div key={b.id} className={'db-tegel kd-blok' + (b.left < 0 ? ' rood' : '')} style={{ cursor: 'default' }} title={`${b.name} · ${datum(b.from)} t/m ${datum(b.to)}`}>

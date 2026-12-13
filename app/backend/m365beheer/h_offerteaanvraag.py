@@ -609,7 +609,11 @@ def oa_reactie(c: Ctx, b: dict) -> dict:
         _mail_sturen(c, [o.get('byMail')], 'Klant heeft afgezien', f"{o.get('company')} gaat niet verder met de offerte.", o, str(b.get('note') or ''))
         c.L(f"Offerte {o['nr']}: klant heeft afgezien.")
         return {'request': _vorm(c, o, ik['mail'])}
-    uit = uitvoeren(c, at, o, ik)
+    try:
+        uit = uitvoeren(c, at, o, ik)
+    except Exception as e:  # noqa: BLE001 - audit C10: als fout in de uitvoering vastleggen, dan verschijnt de afrondknop
+        log.exception('Offerte %s uitvoeren', o.get('nr'))
+        uit = {'steps': [], 'errors': [f"Uitvoeren afgebroken: {str(e)[:200]}"], 'contract': None, 'licenseRequests': o.get('licenseRequests') or []}
     with _lock:
         lijst = _stand(True)
         x = _zoek(lijst, o['id'])
@@ -658,13 +662,19 @@ def uitvoeren(c: Ctx, at, o: dict, ik: dict) -> dict:
     stappen, fouten = [], []
     t = totalen(o)
     contract = None
+    vast_id = None   # audit C1: het vaste prijs-contract, zodat Facturatie ook oudere offertes aan hun ticket/project koppelt
     # 1. arbeid en eenmalige kosten
     try:
         if t['vast'] > 0:
             from .h_contracten import vast_contract
             uren = sum(float(r.get('aantal') or 0) for r in regels if soort_regel(r) == 'arbeid') if q.get('labour') == 'vast' else 0
+            # audit C1: de mijlpaal weet bij welk ticket/project hij hoort, ook als de uren op nacalculatie lopen (of er geen arbeid is)
+            drager = (('ticket', o['ticketId'], o.get('ticketNumber') or '') if o.get('ticketId')
+                      else ('project', o['projectId'], o.get('projectName') or '') if o.get('projectId') else None)
             v = vast_contract(at, int(o['companyId']), f"Vaste prijs - {o['nr']} {o['title']}"[:100], t['vast'], uren,
-                              omschrijving=f"Offerte {o['nr']} ({_waar(o)}), akkoord klant {o['customer'].get('at')}.", kans=o.get('opportunityId'))
+                              omschrijving=f"Offerte {o['nr']} ({_waar(o)}), akkoord klant {o['customer'].get('at')}.", kans=o.get('opportunityId'),
+                              drager=drager)
+            vast_id = v['id']
             stappen.append(f"Vaste prijs EUR {t['vast']:.2f}: contract '{v['name']}' met mijlpaal" + (f" (mijlpaal mislukt: {v['milestoneError']})" if v.get('milestoneError') else ''))
             if v.get('milestoneError'):
                 fouten.append(f"Mijlpaal vaste prijs: {v['milestoneError']}")
@@ -677,7 +687,7 @@ def uitvoeren(c: Ctx, at, o: dict, ik: dict) -> dict:
             _contract_op_werkplek(at, o, cid)
             contract = {'id': cid, 'name': naam, 'kind': 'nacalculatie'}
             stappen.append(f"Arbeid op nacalculatie: ticket/project op '{naam}' (uren komen via Facturatie op de factuur).")
-    except ApiFout as e:
+    except Exception as e:  # noqa: BLE001 - audit C10: elke fout komt in de uitkomst, de offerte blijft nooit 'bezig'
         fouten.append(f"Contract voor de arbeid: {str(e)[:200]}")
     # 2. producten naar de bestellijst (bestemming = ticket/project, prijs = offerteprijs)
     try:
@@ -715,9 +725,10 @@ def uitvoeren(c: Ctx, at, o: dict, ik: dict) -> dict:
             _kans_bedrag(at, o)
             maak_definitief(at, int(o['opportunityId']))
             stappen.append('Verkoopkans op gewonnen.')
-        except ApiFout as e:
+        except Exception as e:  # noqa: BLE001 - audit C10
             fouten.append(f"Kans gewonnen: {str(e)[:160]}")
-    return {'steps': stappen, 'errors': fouten, 'contract': contract, 'licenseRequests': o.get('licenseRequests') or []}
+    return {'steps': stappen, 'errors': fouten, 'contract': contract, 'licenseRequests': o.get('licenseRequests') or [],
+            **({'fixedContractId': vast_id} if vast_id else {})}
 
 
 def bestellen(o: dict, regels: list[dict], ik: dict) -> int:

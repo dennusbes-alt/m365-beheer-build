@@ -73,14 +73,24 @@ function Klant({ sid, terug, tenants, kanBeleid }) {
   if (fout) return <><Btn s icon={ArrowLeft} onClick={terug}>Alle klanten</Btn><Msg kind="err">{fout}</Msg></>;
   if (!a) return <div className="hint">Datto en de Microsoft 365-licenties van deze klant vergelijken...</div>;
   const p = a.plan, t = a.counts, pol = a.policy;
+  const leaverActie = (r) => (pol.bijLeaver === 'pauzeren' ? (r.stand === 'actief' ? 'pauzeren' : null)   // zoals h_saasbeleid.leaver_actie
+    : pol.bijLeaver === 'stoppen' ? (['actief', 'pauze'].includes(r.stand) ? 'uit back-up' : null) : null);
   const toepassen = async (keys, force) => {
-    const namen = [...p.beschermen, ...p.leaver].filter((r) => !keys || keys.includes(r.key));
-    const uit = namen.filter((r) => p.leaver.includes(r)).length;
-    if (!await ask(`${namen.length} wijziging(en) in Datto SaaS Protection uitvoeren?\n\n${namen.slice(0, 12).map((r) => `${p.leaver.includes(r) ? (pol.bijLeaver === 'stoppen' ? 'uit back-up: ' : 'pauzeren: ') : 'beschermen: '}${r.address || r.name}`).join('\n')}${namen.length > 12 ? `\n... en ${namen.length - 12} meer` : ''}${uit && pol.bijLeaver === 'stoppen' ? '\n\nLet op: bij "uit de back-up" wist Datto de bestaande back-ups na 30 dagen.' : ''}`, 'Uitvoeren', uit > 0 && pol.bijLeaver === 'stoppen')) return;
+    // D14: dezelfde regels als de backend (h_saasbeleid.toepassen): vertrekkers alleen als de licenties te lezen zijn, het veilig is
+    // (of je kiest zelf) en het beleid iets met deze stand doet. De rest wordt alleen gemeld en apart genoemd.
+    const binnen = (r) => !keys || keys.includes(r.key);
+    const bes = p.beschermen.filter(binnen);
+    const vertrek = p.leaver.filter(binnen);
+    const doen = a.licensesRead && a.tid && (p.veilig || force) ? vertrek.filter((r) => leaverActie(r)) : [];
+    const alleenMelden = vertrek.filter((r) => !doen.includes(r));
+    const namen = [...bes, ...doen];
+    if (!namen.length) { toast(alleenMelden.length ? `Niets uit te voeren: ${alleenMelden.length} vertrekker(s) worden alleen gemeld${a.licensesRead && a.tid ? ' (zo staat het beleid)' : ' (licenties niet te lezen)'}.` : 'Niets te doen.', 'o'); return; }
+    const uit = doen.length;
+    if (!await ask(`${namen.length} wijziging(en) in Datto SaaS Protection uitvoeren?\n\n${namen.slice(0, 12).map((r) => `${doen.includes(r) ? leaverActie(r) : 'beschermen'}: ${r.address || r.name}`).join('\n')}${namen.length > 12 ? `\n... en ${namen.length - 12} meer` : ''}${alleenMelden.length ? `\n\nAlleen gemeld, wordt niet gewijzigd: ${alleenMelden.slice(0, 6).map((r) => r.address || r.name).join(', ')}${alleenMelden.length > 6 ? ` en ${alleenMelden.length - 6} meer` : ''}.` : ''}${uit && pol.bijLeaver === 'stoppen' ? '\n\nLet op: bij "uit de back-up" wist Datto de bestaande back-ups na 30 dagen.' : ''}`, 'Uitvoeren', uit > 0 && pol.bijLeaver === 'stoppen')) return;
     const r = await act('bk.saasbeleid.toepassen', { sid, keys: keys || undefined, force: !!force }, { msg: 'Wijzigen in Datto...' });
     if (r) { toast(r.done.length ? r.done.join('; ') : 'Niets gewijzigd.', 'g'); if (r.held?.length) toast(r.held.join('; '), 'o'); setKies([]); setA(null); laad(true); }
   };
-  const teDoen = p.beschermen.length + (pol.bijLeaver !== 'melden' ? p.leaver.length : 0);
+  const teDoen = p.beschermen.length + (a.licensesRead && a.tid ? p.leaver.filter((r) => leaverActie(r)).length : 0);   // D14: wat er echt gebeurt
   return (<>
     <div className="btns" style={{ margin: '0 0 8px' }}><Btn s icon={ArrowLeft} onClick={terug}>Alle klanten</Btn><span className="spacer" />
       <Btn s icon={RefreshCw} onClick={() => { setA(null); laad(true); }}>Opnieuw vergelijken</Btn></div>

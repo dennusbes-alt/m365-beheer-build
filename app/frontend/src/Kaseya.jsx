@@ -161,7 +161,7 @@ export function KaseyaFactuur() {
   const keuzes = s ? [['@user', `Kaseya 365 User, gemiddeld (${eur(s.user.rate)})`], ['@endpoint', `Kaseya 365 Endpoint, gemiddeld (${eur(s.endpoint.rate)})`],
     ...s.products.filter((p) => p.soort !== 'intern' && p.rate > 0).map((p) => [p.item, `${p.item} (${eur(p.rate)})`])] : [];
   return (
-    <Card title="Kaseya-factuur (inkoop)" icon={FileSpreadsheet} right={d.canEdit && <Btn s v="p" icon={Upload} onClick={inlezen}>Factuur inlezen</Btn>}>
+    <Card title="Kaseya-factuur (inkoop)" icon={FileSpreadsheet} right={d.canEdit && <Btn s icon={Upload} onClick={inlezen}>Factuur inlezen</Btn>}>
       <div className="hint" style={{ marginTop: 0 }}>Kaseya heeft geen API voor facturen of inkoopprijzen. Lees daarom elke maand de factuur in: in het Kaseya-portaal de factuur
         exporteren naar Excel (met het tabblad Details). De app haalt daar de inkoop per product en het verbruik per klant uit en gebruikt dat in Management &gt; Contractcontrole.</div>
       {!s ? <Msg kind="info">Nog geen factuur ingelezen.</Msg> : <>

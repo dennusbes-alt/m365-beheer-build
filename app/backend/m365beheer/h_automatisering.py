@@ -197,6 +197,7 @@ def b_gebruiker_aanmaken(c: Ctx, p: dict) -> dict:
         raise ApiFout(f'Er bestaat al een gebruiker met adres {upn}.')
     u = c.g.post('/users', body)
     c.L(f'Gebruiker {upn} aangemaakt.')
+    C.gebruiker_gewijzigd(c.t.id, u['id'])   # M16: nieuw account meteen in de lijsten (die van Microsoft loopt achter)
     from .h_inlog import nieuw_m365
     nieuw_m365(c, upn, {'name': naam, 'password': ww, 'force': _ja(p.get('wijzigen', True))}, 0)
     c.t.weg('users')
@@ -280,13 +281,20 @@ def b_licentie_toewijzen(c: Ctx, p: dict) -> dict:
     GEBRUIKER, V('licenties', 'Licenties', placeholder='alle', required=True)])
 def b_licentie_weghalen(c: Ctx, p: dict) -> dict:
     u = _gebruiker(c, p['gebruiker'])
+    st = c.g.get(f"/users/{u['id']}?$select=licenseAssignmentStates").get('licenseAssignmentStates') or []
+    direct = {s['skuId'] for s in st if not s.get('assignedByGroup')}   # M10: licenties via een groep gaan via die groep
+    heeft = {x['skuId'] for x in u.get('assignedLicenses') or []}
     if str(p['licenties']).strip().lower() == 'alle':
-        ids = [x['skuId'] for x in u.get('assignedLicenses') or []]
+        gevraagd = sorted(heeft)
     else:
-        ids = [s['id'] for s in _skus(c, _lijst(p['licenties']))]
+        gevraagd = [s['id'] for s in _skus(c, _lijst(p['licenties']))]
+    ids = [i for i in gevraagd if i in direct]
+    groep = [i for i in gevraagd if i in heeft and i not in direct]
     if ids:
         c.g.post(f"/users/{u['id']}/assignLicense", {'addLicenses': [], 'removeLicenses': ids})
     c.L(f"{len(ids)} licentie(s) weggehaald bij {u['userPrincipalName']}.")
+    if groep:
+        c.L(f"{len(groep)} licentie(s) komen via een groep en zijn niet weggehaald; die vervallen als de gebruiker uit die groep is.")
     c.t.weg('users', 'skus')
     return {}
 
@@ -374,24 +382,38 @@ def b_postvak_rechten(c: Ctx, p: dict) -> dict:
     return {}
 
 
+# M13: alleen 'had dit recht niet' negeren bij het weghalen van postvakrechten; een typfout of ontbrekende rol moet zichtbaar zijn
+_NIET_AANWEZIG = re.compile(r"isn'?t present|is not present|not present on|(?:doesn'?t|does not) exist on the object|no existing (?:permission|ace)", re.I)
+
+
 @blok('postvak.rechten_weg', G2, 'Rechten op postvakken weghalen', 'Haalt volledige toegang, verzenden als en verzenden namens weg.', [
     V('postvakken', 'Postvakken (e-mailadres)', required=True), GEBRUIKER])
 def b_postvak_rechten_weg(c: Ctx, p: dict) -> dict:
     upn = _gebruiker(c, p['gebruiker'])['userPrincipalName']
     x = c.x
+    fouten: list[str] = []
     for mb in _lijst(p['postvakken']):
-        for cmd, kw in (('Remove-MailboxPermission', {'User': upn, 'AccessRights': ['FullAccess'], 'InheritanceType': 'All'}),
-                        ('Remove-RecipientPermission', {'Trustee': upn, 'AccessRights': ['SendAs']})):
+        mis: list[str] = []
+        for cmd, kw, wat in (('Remove-MailboxPermission', {'User': upn, 'AccessRights': ['FullAccess'], 'InheritanceType': 'All'}, 'volledige toegang'),
+                             ('Remove-RecipientPermission', {'Trustee': upn, 'AccessRights': ['SendAs']}, 'verzenden als')):
             try:
                 x.run(cmd, Identity=mb, Confirm=False, **kw)
-            except ApiFout:
-                pass
+            except ApiFout as e:
+                if not _NIET_AANWEZIG.search(str(e)):
+                    mis.append(f'{wat}: {e}')
         try:
             x.run('Set-Mailbox', Identity=mb, GrantSendOnBehalfTo=hashtabel(Remove=upn))
-        except ApiFout:
-            pass
+        except ApiFout as e:
+            if not _NIET_AANWEZIG.search(str(e)):
+                mis.append(f'verzenden namens: {e}')
+        if mis:
+            c.L(f"FOUT rechten van {upn} op {mb}: {'; '.join(mis)}")
+            fouten.append(f'{mb} ({mis[0]})')
+            continue
         C.rechten_bijwerken(c, mb, upn, True, True, erbij=False)
         c.L(f'Rechten van {upn} op {mb} weggehaald.')
+    if fouten:
+        raise ApiFout(f"Rechten van {upn} niet (helemaal) weggehaald bij: {'; '.join(fouten)}")
     return {}
 
 

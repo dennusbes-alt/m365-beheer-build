@@ -100,9 +100,10 @@ def verrijk(p: dict, rapport: dict | None = None) -> dict:
     ingericht = set(p.get('setup') or [])
     volgende = komend[0] if komend else None
     actief = p.get('active', True)
-    open_ = [d for d in alle if d not in ingericht and d <= (vandaag + timedelta(days=7)).isoformat() and d >= (vandaag - timedelta(days=14)).isoformat()]
     res = _resultaten(p, rapport, voorbij) if rapport else []
     gezien = {r['round'] for r in res}
+    # D16: een ronde met resultaten is al gestart (dus ingericht): die hoort niet meer bij 'nog inrichten'
+    open_ = [d for d in alle if d not in ingericht and d not in gezien and d <= (vandaag + timedelta(days=7)).isoformat() and d >= (vandaag - timedelta(days=14)).isoformat()]
     gemist = [d for d in voorbij if d not in gezien and d <= (vandaag - timedelta(days=10)).isoformat() and d >= (vandaag - timedelta(days=120)).isoformat()]
     return {**p, 'repeatLabel': HERHAAL.get(p.get('repeat') or 'once', HERHAAL['once'])[1], 'kindLabel': SOORT.get(p['kind'], p['kind']),
             'rounds': alle[:24], 'next': volgende, 'last': voorbij[-1] if voorbij else None, 'setupDue': open_ if actief else [],

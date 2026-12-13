@@ -96,11 +96,21 @@ export default function Maandwijzigingen() {
   if (d.error) return <Msg kind="warn">{d.error}</Msg>;
   const exact = async (ids, done) => {
     const r = await act('lic.mw.exact', { ids, done, closeTickets: sluit }, { msg: done ? 'Afvinken...' : 'Terugzetten...' });
-    if (r) { toast(`${r.changed} wijziging(en) ${done ? 'verwerkt in Exact' : 'teruggezet'}${r.closed ? `; ${r.closed} ticket(s) naar Complete` : ''}.${r.errors?.length ? ` Niet gelukt: ${r.errors.join('; ')}` : ''}`, r.errors?.length ? 'e' : 'g'); laad(true); }
+    if (r) {
+      toast(`${r.changed} wijziging(en) ${done ? 'verwerkt in Exact' : 'teruggezet'}${r.closed ? `; ${r.closed} ticket(s) naar Complete` : ''}.`
+        + `${r.kept?.length ? ` Blijft op Ready to Invoice (nog uren of producten open in Facturatie): ${r.kept.join(', ')}.` : ''}${r.errors?.length ? ` Niet gelukt: ${r.errors.join('; ')}` : ''}`,
+      r.errors?.length ? 'e' : r.kept?.length ? 'w' : 'g');
+      laad(true);
+    }
   };
   const nieuw = async (pre) => { if (await openModal((close) => <NieuweWijziging pre={pre} kinds={d.kinds} close={close} />)) laad(true); };
   const geen = async (t) => {
-    if (await ask(`${t.number}: er hoefde niets in Exact? Het ticket gaat van Ready to Invoice naar Complete.`, 'Op Complete') && await act('lic.mw.geen', { ids: [t.id] }, { msg: 'Op Complete zetten...' })) laad(true);
+    if (!await ask(`${t.number}: er hoefde niets in Exact? Het ticket gaat van Ready to Invoice naar Complete (niet als er nog uren of producten in Facturatie openstaan).`, 'Op Complete')) return;
+    const r = await act('lic.mw.geen', { ids: [t.id] }, { msg: 'Op Complete zetten...' });
+    if (!r) return;
+    if (r.kept?.length) toast(`${t.number} blijft op Ready to Invoice: er staan nog uren of producten open in Facturatie. 'Verwerkt in Exact' in Facturatie zet het daarna op Complete.`, 'w');
+    else if (r.errors?.length) toast(`Niet gelukt: ${r.errors.join('; ')}`, 'e');
+    laad(true);
   };
   const weg = async (x) => { if (await ask(`'${x.qty ? `${x.qty > 0 ? '+' : ''}${x.qty} ` : ''}${x.item}' weghalen uit de maandwijzigingen? (Het contract verandert niet.)`, 'Weghalen', true) && await act('lic.mw.weg', { id: x.id }, { quiet: true })) laad(true); };
   const naarLicenties = () => window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'servicedesk', sd: 'licenties' } }));

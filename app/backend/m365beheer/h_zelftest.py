@@ -325,7 +325,8 @@ def _autotask_schrijf(res: list) -> None:
 
     def tijd(niveau, verwacht):
         def doe():
-            r = A._tijdregel(at, {'id': tid}, ik, 15, f'Zelftest Justdata beheer ({niveau}), wordt direct verwijderd', A._instellingen(), niveau=niveau)
+            r = A._tijdregel(at, {'id': tid}, ik, 15, f'Zelftest Justdata beheer ({niveau}), wordt direct verwijderd', A._instellingen(), niveau=niveau,
+                             controle=False)   # testregel wordt direct verwijderd: geen weekcontrole
             if not r.get('id'):
                 raise ApiFout(f'geen id terug: {r}')
             gemaakt.append(r['id'])

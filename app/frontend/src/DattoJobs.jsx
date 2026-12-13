@@ -35,7 +35,7 @@ export function JobStatus({ jobs }) {
               <pre style={{ whiteSpace: 'pre-wrap', fontSize: 11.5, maxHeight: 180, overflow: 'auto', margin: '4px 0 0' }}>{s.output}</pre></details>}
           </div>);
       })}
-      <div className="hint" style={{ margin: 0 }}>Je kunt dit venster sluiten; de jobs lopen door in Datto (offline computers zodra ze online komen). Bij een ticket komt de uitkomst als notitie op het ticket.</div>
+      <div className="hint" style={{ margin: 0 }}>Je kunt dit venster sluiten; de jobs lopen door in Datto (offline computers zodra ze online komen). Bij een ticket zet de app de uitkomst als notitie op het ticket zodra de job klaar is (zolang de app openstaat, tot 4 uur).</div>
     </div>);
 }
 
@@ -219,7 +219,7 @@ function JustdataAccount({ apparaten, t, close }) {
         </Msg>}
         <div className="btns" style={{ marginTop: 8, alignItems: 'center' }}><span className="hint" style={{ margin: 0 }}>Wachtwoord:</span><code style={{ fontSize: 13 }}>{zie ? pw : '••••••••••••'}</code>
           <Btn s icon={zie ? EyeOff : Eye} onClick={() => setZie(!zie)} /><Btn s icon={Copy} onClick={kopieer}>Kopiëren</Btn></div>
-        <div className="hint" style={{ margin: '6px 0 0' }}>Je kunt dit venster sluiten; de jobs lopen door in Datto. Bij een ticket komt de uitkomst als notitie op het ticket (zonder wachtwoord).</div>
+        <div className="hint" style={{ margin: '6px 0 0' }}>Je kunt dit venster sluiten; de jobs lopen door in Datto. Bij een ticket zet de app de uitkomst als notitie op het ticket zodra de job klaar is (zonder wachtwoord; zolang de app openstaat, tot 4 uur).</div>
         <div className="foot"><button className="btn p" onClick={() => close(true)}>Sluiten</button></div>
       </>}
     </>);

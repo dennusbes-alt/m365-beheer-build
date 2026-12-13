@@ -430,12 +430,12 @@ def _waarschuw(o: dict) -> None:
     eerder = o.get('warned') or {}
     if not over or (eerder.get('day') == dag and eerder.get('pct', 0) >= over):
         return
-    _zet(o['id'], warned={'day': dag, 'pct': over})
     try:
         from . import h_mail as M
         naar, van = M.instellingen()['klantCc'], M.afzender(_STAAT.get('staat'))
         if not naar or not van:
-            return
+            return   # D16: nog geen adres: niet als gewaarschuwd onthouden, dan gaat de mail alsnog zodra het adres er is
+        _zet(o['id'], warned={'day': dag, 'pct': over})
         v, g = _vandaag(o), float(o.get('limitGb') or GRENS_GB)
         n = lambda x: f'{x:.1f}'.replace('.', ',')  # noqa: E731
         regels = [('Klant', o['companyName']), ('Vandaag gebruikt', f'{n(v)} GB van {n(g)} GB ({p}%)'), ('Gemeten om', o.get('readAt') or '')]

@@ -1,14 +1,14 @@
 // Projecttaak als eigen venster (zoals het ticketvenster): openen met openTaak(projectId, taskId) of event 'jd-taak'.
 // Blijft open terwijl je elders in de app werkt; minimaliseren naar de balk onderin en weer groot maken.
 import { useEffect, useState } from 'react';
-import { AppWindow, ArrowLeft, BriefcaseBusiness, CheckCircle2, Clock, Hand, Link2, Minus, RefreshCw, StickyNote, UserCheck, X } from 'lucide-react';
+import { AppWindow, BriefcaseBusiness, CheckCircle2, Clock, Hand, Link2, RefreshCw, StickyNote, UserCheck, X } from 'lucide-react';
 import { act, api, nieuwVenster, lees } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
 import { zetActiefTicket } from './ActiefTicket.jsx';
 import { boekTaakTijd } from './Projecten.jsx';
-import { TijdKlok } from './Klok.jsx';
+import { TijdKlok, klokMinuten } from './Klok.jsx';
 import { TaakWerkBlok } from './ProjectWerk.jsx';
 
 const datum = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') : '-');
@@ -28,7 +28,6 @@ export default function TaakVenster({ projectId, taskId, onClose, onMin, onInfo 
   useEffect(() => { if (t && onInfo) onInfo({ number: 'Taak', title: t.title }); }, [t?.title]); // eslint-disable-line react-hooks/exhaustive-deps
   const kop = (
     <div className="tv-kop">
-      <button className="btn" onClick={onClose}><ArrowLeft size={15} /> Terug</button>
       <div style={{ minWidth: 0, flex: 1 }}>
         <div className="tv-nr"><BriefcaseBusiness size={13} style={{ verticalAlign: -2 }} /> Projecttaak{d?.project ? ` · ${d.project.name}` : ''}{d?.project?.company ? ` · ${d.project.company}` : ''}</div>
         <h2 className="tv-titel">{t ? t.title : 'Taak'}</h2>
@@ -41,8 +40,8 @@ export default function TaakVenster({ projectId, taskId, onClose, onMin, onInfo 
           title="Koppel je verdere werk in de app aan deze taak">Hieraan werk ik</Btn>}
         <Btn s icon={RefreshCw} onClick={laad} title="Vernieuwen" />
         <Btn s icon={AppWindow} onClick={() => nieuwVenster(`taak:${projectId}:${taskId}`)} title="Deze taak in een nieuw venster (zelfde login)" />
-        <Btn s icon={Minus} onClick={onMin} title="Minimaliseren (onderin terug te vinden)">Minimaliseren</Btn>
-        <Btn s icon={X} onClick={onClose} title="Sluiten">Sluiten</Btn>
+        {/* v2.159: minimaliseren en sluiten doet de titelbalk van het venster; schermvullend één kruisje */}
+        {!onMin && <Btn s icon={X} onClick={onClose} title="Sluiten" aria-label="Sluiten" />}
       </div>
     </div>);
   if (!d || fout) return <div className="tv">{kop}<div className="tv-body">{fout ? <Msg kind="warn">{fout}</Msg> : <Loading text="Taak openen..." />}</div></div>;
@@ -50,13 +49,13 @@ export default function TaakVenster({ projectId, taskId, onClose, onMin, onInfo 
   const statusKlaar = (d.taskStatuses.find((s) => s.value === 5) || {}).value ?? 5;
   const bezig = (d.taskStatuses.find((s) => /in progress|bezig|in behandeling/i.test(s.label)) || {}).value;
   const wijzig = async (body, wat) => { if (await act('pr.taak', { projectId, id: t.id, ...body }, { msg: `${wat}...` })) { toast(`${wat}: ${t.title}`, 'g'); laad(); } };
-  const tijd = async (minuten = null) => { if (await boekTaakTijd(projectId, t, statusKlaar, minuten)) laad(); };
+  const tijd = async (minuten = null, vanTimer = false) => { if (await boekTaakTijd(projectId, t, statusKlaar, minuten, vanTimer)) laad(); };
   const fase = d.phases.find((f) => f.id === t.phaseId);
-  TaakVenster._boek = { key: `taak:${t.id}`, fn: tijd };
+  TaakVenster._boek = { key: `taak:${t.id}`, fn: () => tijd(klokMinuten('taak', t.id), true) };   // 'Boeken' bij de timer: gemeten tijd (audit B7), timer daarna weg (B4)
   return (
     <div className="tv">
       {kop}
-      <div className="tv-reg"><TijdKlok soort="taak" id={t.id} label={t.title} extra={{ projectId }} onBoek={(m) => tijd(m)} />
+      <div className="tv-reg"><TijdKlok soort="taak" id={t.id} label={t.title} extra={{ projectId }} onBoek={(m) => tijd(m, true)} />
         <span>Timer voor deze projecttaak: start, pauzeer en boek de tijd (per kwartier) op jouw naam.</span></div>
       <div className="tv-body">
         <div className="tv-links">

@@ -108,16 +108,6 @@ def _enum(s: dict) -> list:
     return list(s.get('enum') or (s.get('items') or {}).get('enum') or [])
 
 
-@api('edr.api')
-def edr_api(c: Ctx, b: dict) -> dict:
-    """Welke paden voor licenties, policies en exclusions de eigen Datto EDR-omgeving aanbiedt (voor controle/hulp)."""
-    _zet_auth(c)
-    if b.get('fresh'):
-        _CACHE.pop('doc', None)
-        E._GELOGD.discard('api')
-    return {'paths': [f'{m} {p}' for m, p, _ in _ops(r'licen|polic|exclu|suppress|organi|assign')][:200], 'found': bool(_doc())}
-
-
 # ---------------------------------------------------------------- licenties
 def _lic_kandidaten(aan: bool) -> list[tuple[str, str, str]]:
     """Operaties om een licentie toe te wijzen (aan) of weg te halen, de meest waarschijnlijke eerst."""

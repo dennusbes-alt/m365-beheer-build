@@ -124,7 +124,7 @@ export default function TeamsMappen() {
           {per.length > 0 && <ul>{per.map(({ t, l }) => <li key={t.id} className="ok"><Folder size={15} /><span>{t.name}<small>{l.map((x) => x.name).join(', ')}</small></span></li>)}</ul>}
           {d.others.length > 0 && <ul><li className="dubbel"><FolderSync size={15} /><span>Er regelt al iets anders Teams-mappen<small>{d.others.map((x) => x.name).join(', ')}</small></span></li></ul>}
           <footer><small>{d.active ? (d.fast ? 'Wordt meteen gekoppeld' : 'Komt binnen 8 uur') : d.teams.length ? `${d.teams.length === 1 ? '1 team' : `${d.teams.length} teams`} bij deze klant` : 'Deze klant heeft geen teams'}</small>
-            {d.teams.length > 0 && <Btn s v={d.active ? undefined : 'p'} onClick={kies}>{d.active ? 'Aanpassen' : 'Teams kiezen'}</Btn>}</footer>
+            {d.teams.length > 0 && <Btn s onClick={kies}>{d.active ? 'Aanpassen' : 'Teams kiezen'}</Btn>}</footer>
         </>}
       </article>
     </section>);

@@ -27,7 +27,21 @@ from .rechten import eis_beheerder
 
 log = logging.getLogger('m365beheer')
 _lock = threading.Lock()
-_JOBS: dict[str, dict] = {}   # jobUid -> {device, ticketId, wat, notitie_gedaan}
+class _Jobs(dict):
+    """jobUid -> {device, ticketId, wat, door, notitie, t0}. D4: een job met ticket volgt de app zelf op de achtergrond tot hij klaar is,
+    zodat de uitkomst ook op het ticket komt als het statusvenster dicht is (zolang de app openstaat, tot 4 uur)."""
+
+    def __setitem__(self, k, v):
+        super().__setitem__(k, v)
+        if isinstance(v, dict) and v.get('ticketId'):
+            v.setdefault('t0', time.time())
+            _volg()
+
+
+_JOBS: dict[str, dict] = _Jobs()
+_VOLG_LOCK = threading.Lock()
+_volger: dict = {'draad': None}
+VOLG_SEC, VOLG_MAX = 45, 4 * 3600
 _CACHE: dict = {}
 
 
@@ -608,20 +622,72 @@ def omg_job(c: Ctx, b: dict) -> dict:
         if not info.get('device'):
             continue
         r = _resultaat(j['uid'], info['device'])
-        klaar = r['ok'] is not None or r['status'] in ('completed', 'expired', 'failed')
-        if info.get('soort') == 'justdata' and 'ACCOUNT ONTBREEKT' in (r['output'] or ''):
-            r['missing'] = True   # het lokale account bestaat niet: de interface vraagt of het moet worden aangemaakt
-            info['wat'] = f"Lokaal account justdata bestaat niet op {info.get('name') or 'de computer'} (nog niet aangemaakt)"
-        if klaar and info.get('ticketId') and not info.get('notitie'):
-            info['notitie'] = True
-            gelukt = r['ok'] is not False
-            uitkomst = _leesbaar(_zonder_geheim(r['output']))
-            _notitie(info['ticketId'], (info['wat'] if gelukt else f"Niet gelukt: {info['wat']}")[:250],
-                     (f"{info['wat']}." if gelukt else f"Dit is niet gelukt: {info['wat']}.")
-                     + f"\nUitgevoerd op de computer via Datto RMM door {info.get('door') or 'Justdata beheer'} op {datetime.now():%d-%m-%Y} om {datetime.now():%H:%M}."
-                     + (f"\n\nWat er is gebeurd:\n{uitkomst[-2500:]}" if uitkomst else ''))
+        klaar = _klaar(r)
+        _bijzonder(info, r)
+        if klaar:
+            _uitkomst_op_ticket(info, r)
         uit.append({'uid': j['uid'], **r, 'output': _zonder_geheim(r['output']), 'done': klaar})
     return {'jobs': uit}
+
+
+def _klaar(r: dict) -> bool:
+    return r['ok'] is not None or r['status'] in ('completed', 'expired', 'failed')
+
+
+def _bijzonder(info: dict, r: dict) -> None:
+    if info.get('soort') == 'justdata' and 'ACCOUNT ONTBREEKT' in (r['output'] or ''):
+        r['missing'] = True   # het lokale account bestaat niet: de interface vraagt of het moet worden aangemaakt
+        info['wat'] = f"Lokaal account justdata bestaat niet op {info.get('name') or 'de computer'} (nog niet aangemaakt)"
+
+
+def _uitkomst_op_ticket(info: dict, r: dict) -> None:
+    """Eenmalig de uitkomst als notitie op het ticket: door het statusvenster of door het volgen op de achtergrond, wie het eerst is."""
+    if not info.get('ticketId'):
+        return
+    with _VOLG_LOCK:
+        if info.get('notitie'):
+            return
+        info['notitie'] = True
+    try:
+        gelukt = r['ok'] is not False
+        uitkomst = _leesbaar(_zonder_geheim(r['output']))
+        _notitie(info['ticketId'], (info['wat'] if gelukt else f"Niet gelukt: {info['wat']}")[:250],
+                 (f"{info['wat']}." if gelukt else f"Dit is niet gelukt: {info['wat']}.")
+                 + f"\nUitgevoerd op de computer via Datto RMM door {info.get('door') or 'Justdata beheer'} op {datetime.now():%d-%m-%Y} om {datetime.now():%H:%M}."
+                 + (f"\n\nWat er is gebeurd:\n{uitkomst[-2500:]}" if uitkomst else ''))
+    except Exception:
+        info['notitie'] = False   # volgende ronde opnieuw
+        raise
+
+
+def _volg() -> None:
+    """Start het volgen op de achtergrond (een draad voor alle jobs; stopt vanzelf als er niets meer te volgen is)."""
+    with _VOLG_LOCK:
+        if _volger['draad'] is not None:
+            return
+        _volger['draad'] = t = threading.Thread(target=_volg_lus, daemon=True, name='datto-jobs-volgen')
+    t.start()
+
+
+def _volg_lus() -> None:
+    from .clients import achtergrond
+    while True:
+        time.sleep(VOLG_SEC)
+        with _VOLG_LOCK:
+            open_ = [(k, v) for k, v in list(_JOBS.items())
+                     if v.get('ticketId') and not v.get('notitie') and v.get('device') and time.time() - v.get('t0', 0) < VOLG_MAX]
+            if not open_:
+                _volger['draad'] = None
+                return
+        for k, info in open_:
+            try:
+                with achtergrond():
+                    r = _resultaat(k, info['device'])
+                    if _klaar(r):
+                        _bijzonder(info, r)
+                        _uitkomst_op_ticket(info, r)
+            except Exception as e:  # noqa: BLE001
+                log.info('Datto-job %s volgen: %s', k, str(e)[:200])
 
 
 def _leesbaar(t: str) -> str:
@@ -637,20 +703,6 @@ def _leesbaar(t: str) -> str:
 
 def _zonder_geheim(t: str) -> str:
     return re.sub(r'(?i)(password|wachtwoord)\s*[:=]\s*\S+', r'\1: ****', t or '')
-
-
-@api('omg.tenant')
-def omg_tenant(c: Ctx, b: dict) -> dict:
-    """Microsoft 365-tenant bij een Autotask-bedrijf (klantkoppeling uit de ticketbalk), voor 'Microsoft 365-account' vanuit een ticket."""
-    from . import h_autotask as A
-    _zet_auth(c)
-    cid = b.get('companyId')
-    if cid in (None, ''):
-        return {'tid': None}
-    for tid, k in A._klanten().items():
-        if k.get('companyId') is not None and int(k['companyId']) == int(cid):
-            return {'tid': tid, 'name': k.get('tenant') or k.get('name') or ''}
-    return {'tid': None}
 
 
 def tenant_van(staat, company_id=None, naam: str = '', email: str = '', tid: str = '') -> dict | None:

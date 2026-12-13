@@ -16,7 +16,7 @@ function Verdeling({ titel, data, def, totaal }) {
   return (
     <div style={{ marginBottom: 12 }}>
       <b style={{ fontSize: 13 }}>{titel}</b>
-      <div style={{ display: 'flex', height: 10, borderRadius: 5, overflow: 'hidden', background: '#eef2f5', margin: '6px 0' }}>
+      <div style={{ display: 'flex', height: 10, borderRadius: 5, overflow: 'hidden', background: '#f1f5f9', margin: '6px 0' }}>
         {Object.entries(def).map(([k, [, c]]) => (data[k] ? <i key={k} style={{ width: `${(data[k] * 100) / (totaal || 1)}%`, background: kleur(c) }} title={`${def[k][0]}: ${data[k]}`} /> : null))}
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', fontSize: 12.5 }}>

@@ -1,8 +1,8 @@
 // Voortgang van klussen die in de backend doorlopen (job.status). Een klus volgt zichzelf hier, los van het venster: sluit je het venster,
 // dan staat hij rechtsonder (KlusDock) met het percentage en wat er nu gebeurt. Klik = venster weer open.
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { CheckCircle2, Download, X, XCircle } from 'lucide-react';
-import { api } from './api.js';
+import { AlertTriangle, CheckCircle2, Download, X, XCircle } from 'lucide-react';
+import { api, getTenant } from './api.js';
 import { openModal } from './overlays.jsx';
 import { Btn, csv } from './ui.jsx';
 
@@ -12,6 +12,13 @@ const zet = (l) => { klussen = l; subs.forEach((f) => f()); };
 const wijzig = (id, p) => zet(klussen.map((x) => (x.id === id ? { ...x, ...p } : x)));
 const useKlussen = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => klussen);
 
+// M12: het scherm dat de klus startte bijwerken als de klus echt klaar is (niet al bij het sluiten van het venster), en alleen bij dezelfde klant
+const naKlaar = (x, k) => {
+  const f = x.opts?.naKlaar;
+  if (!f || (k.tenant && k.tenant !== getTenant())) return;
+  try { f(k); } catch { /* scherm is al gesloten */ }
+};
+
 async function volg(id) {
   let mis = 0;
   for (;;) {
@@ -20,15 +27,21 @@ async function volg(id) {
     if (!x) return;
     let n = null;
     try { n = await api('job.status', { id }, { quiet: true, nobusy: true, tenant: '' }); mis = 0; } catch { mis += 1; }   // geen klant meesturen: wisselen van klant stopt het volgen niet
-    if (n?.onbekend || mis > 20) { wijzig(id, { k: { ...x.k, bezig: false, kwijt: true, pct: 100 } }); return; }
+    if (n?.onbekend || mis > 20) { wijzig(id, { k: { ...x.k, bezig: false, kwijt: true, pct: 100 } }); naKlaar(x, { ...x.k, kwijt: true }); return; }
     if (n) {
       wijzig(id, { k: n });
-      if (!n.bezig) { window.dispatchEvent(new CustomEvent('jd-klus-klaar', { detail: { id, titel: n.titel, klant: x.klant } })); return; }
+      if (!n.bezig) { window.dispatchEvent(new CustomEvent('jd-klus-klaar', { detail: { id, titel: n.titel, klant: x.klant } })); naKlaar(x, n); return; }
     }
   }
 }
 const duur = (s) => (s < 60 ? `${s || 0} s` : `${Math.floor(s / 60)} min ${s % 60} s`);
-const uitslag = (k) => (k.kwijt ? 'De voortgang is niet meer te volgen. Kijk op het scherm zelf of het gelukt is.' : `Klaar: ${k.ok} gelukt${k.fout ? `, ${k.fout} mislukt` : ''}.`);
+// M16: gelukt, maar met een fout of aandachtspunt binnen dat item (bijv. een onderdeel van de NEN-inrichting): geen groen vinkje
+const aandacht = (r) => r.ok && ((r.problems && r.problems.length > 0) || r.errors > 0);
+const uitslag = (k) => {
+  if (k.kwijt) return 'De voortgang is niet meer te volgen. Kijk op het scherm zelf of het gelukt is.';
+  const a = (k.resultaten || []).filter(aandacht).length;
+  return `Klaar: ${k.ok} gelukt${a ? ` (waarvan ${a} met een fout of aandachtspunt)` : ''}${k.fout ? `, ${k.fout} mislukt` : ''}.`;
+};
 
 function Voortgang({ id, close }) {
   const x = useKlussen().find((y) => y.id === id);
@@ -45,7 +58,9 @@ function Voortgang({ id, close }) {
       <div className="list" style={{ maxHeight: '42vh' }}>
         {res.map((r, i) => (
           <div key={i} className="li" style={{ cursor: 'default', alignItems: 'flex-start' }}>
-            {r.ok ? <CheckCircle2 size={16} color="var(--gr)" style={{ flex: 'none', marginTop: 3 }} /> : <XCircle size={16} color="var(--rd)" style={{ flex: 'none', marginTop: 3 }} />}
+            {!r.ok ? <XCircle size={16} color="var(--rd)" style={{ flex: 'none', marginTop: 3 }} />
+              : aandacht(r) ? <AlertTriangle size={16} color="var(--or)" style={{ flex: 'none', marginTop: 3 }} />
+                : <CheckCircle2 size={16} color="var(--gr)" style={{ flex: 'none', marginTop: 3 }} />}
             <span className="m"><b>{r.naam}</b>
               <small style={{ whiteSpace: 'normal' }}>
                 {r.ok ? (kolommen || []).map(([key, label]) => (r[key] ? `${label}: ${r[key]}` : '')).filter(Boolean).join(' · ') : r.fout}

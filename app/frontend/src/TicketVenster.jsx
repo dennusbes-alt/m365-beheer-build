@@ -4,7 +4,7 @@
 // Elke actie komt via de backend (h_ticketlog) als tekst + tijd in het ticket: één tijdregel per werksessie, per kwartier.
 import { functiesVoorAi } from './functies.js';
 import { useEffect, useRef, useState } from 'react';
-import { SquareTerminal, ArrowLeft, ChevronDown, ChevronUp, Link2, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo, ClipboardList, Laptop, Mail, Megaphone, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor, Phone, Smartphone, GitMerge, Puzzle, Receipt, Users, AlertTriangle } from 'lucide-react';
+import { SquareTerminal, ChevronDown, ChevronUp, Link2, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo, ClipboardList, Laptop, Mail, Megaphone, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor, Phone, Smartphone, GitMerge, Puzzle, Receipt, Users, AlertTriangle } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, Leeg, MeerMenu } from './ui.jsx';
@@ -35,21 +35,22 @@ import { zetActiefTicket } from './ActiefTicket.jsx';
 import { Invoer, OpenPunten } from './TicketInvoer.jsx';
 import { NiveauKeuze } from './Niveau.jsx';
 import { TweedeBehandelaars } from './Tweede.jsx';
-import { TijdKlok, klokGeboekt } from './Klok.jsx';
+import { TijdKlok, klokGeboekt, klokMinuten } from './Klok.jsx';
 import { SnelActies } from './SnelActies.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
 import { TelProcKaart } from './TelProc.jsx';
 import { TijdErbij, boekErbij, standaardTijd } from './TijdErbij.jsx';
 
 // Tijd boeken op een ticket (knop, timer of balk bovenin); minuten = vooraf ingevuld (timer)
-export async function boekTicketTijd(t, sessie, minuten = null, klaar = null) {
+export async function boekTicketTijd(t, sessie, minuten = null, klaar = null, vanTimer = false) {
   const r = await openModal((close) => <TijdBoeken t={t} ai close={close} sessie={sessie} minuten={minuten} />, { wide: true });
   if (!r) return false;
   if (r.skip) {   // niets boeken (mededeling): timer weg, concept vervalt
     if (!await act('tl.klok', { soort: 'ticket', id: t.id, actie: 'reset' }, { quiet: true, nobusy: true })) return false;
     toast(`${t.number}: niets geboekt, timer weg.`, 'g'); klokGeboekt('ticket', t.id); if (klaar) klaar(); return true;
   }
-  const x = await act('sd.tijd', { id: t.id, ...r, klok: !!minuten }, { msg: 'Tijd boeken in Autotask...' });
+  // vanuit de timer: de backend zet de timer altijd terug, ook bij boeken op een andere datum via Wanneer (audit B4)
+  const x = await act('sd.tijd', { id: t.id, ...r, klok: vanTimer || !!minuten }, { msg: 'Tijd boeken in Autotask...' });
   if (!x) return false;
   toast(`${t.number}: ${x.done.join(', ')}.`, 'g');
   klokGeboekt('ticket', t.id);
@@ -78,7 +79,7 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
     return () => window.removeEventListener('jd-ticket-vers', op);
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {   // 'Boeken' bij de timer bovenin
-    const op = (e) => { if (e.detail?.key === String(id) && d?.ticket) boekTicketTijd(d.ticket, d.session, null, ververs); };
+    const op = (e) => { if (e.detail?.key === String(id) && d?.ticket) boekTicketTijd(d.ticket, d.session, klokMinuten('ticket', id), ververs, true); };
     window.addEventListener('jd-klok-boek', op);
     return () => window.removeEventListener('jd-klok-boek', op);
   }); // eslint-disable-line react-hooks/exhaustive-deps
@@ -86,10 +87,11 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
   useEffect(() => { if (onInfo && d?.ticket) onInfo({ number: d.ticket.number, title: d.ticket.title }); }, [d?.ticket?.title]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) {
     return (
-      <div className="tv"><div className="tv-balk"><button className="btn" onClick={onClose}><ArrowLeft size={15} /> Terug</button></div>
+      <div className="tv"><div className="tv-balk"><span style={{ flex: 1 }} />{!onMin && <Btn s icon={X} onClick={onClose} title="Sluiten (Esc)" aria-label="Sluiten" />}</div>
         <div className="tv-body">{fout
           ? <Leeg icon={AlertTriangle} titel="Dit ticket kon niet worden geopend" uitleg={fout}>
-              <Btn s v="p" icon={RefreshCw} onClick={() => { setFout(''); laad(); }}>Opnieuw proberen</Btn><Btn s onClick={onClose}>Terug</Btn></Leeg>
+              {/* v2.159: het kruisje rechtsboven sluit al; 'Terug' alleen als dat kruisje er niet is */}
+              <Btn s v="p" icon={RefreshCw} onClick={() => { setFout(''); laad(); }}>Opnieuw proberen</Btn>{onMin && <Btn s onClick={onClose}>Terug</Btn>}</Leeg>
           : <Loading text="Ticket openen..." />}</div></div>);
   }
   const t = d.ticket;
@@ -102,14 +104,14 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
   const mijn = !!d.me && t.assignedId != null && String(t.assignedId) === String(d.me.id);
   return (
     <div className="tv">
-      {/* v2.158: bovenbalk in Justdata-blauw (zoals de app): terug, ticketnummer en klant, vernieuwen en sluiten.
+      {/* v2.158: bovenbalk in Justdata-blauw (zoals de app): ticketnummer en klant, vernieuwen.
+          v2.159: één sluitknop. In een venster (titelbalk met kruisje) geen eigen Terug/Sluiten meer; schermvullend één kruisje rechts.
           Daaronder een witte kop met de titel, de labels en de acties (één hoofdknop: Oppakken of Afronden). */}
       <div className="tv-balk">
-        <button className="btn" onClick={onClose}><ArrowLeft size={15} /> Terug</button>
         <div className="tv-nr">{t.number} · <button type="button" className="tv-open" {...naast('bedrijf', t.companyId)} onClick={() => openBedrijf(t.companyId)}>{t.company}</button>{t.created ? ` · aangemaakt ${t.created}` : ''}{t.due ? ` · deadline ${t.due}` : ''}</div>
         <span style={{ flex: 1 }} />
         <Btn s icon={RefreshCw} onClick={ververs} title="Vernieuwen" aria-label="Vernieuwen" />
-        <Btn s icon={X} onClick={onClose} title="Sluiten">Sluiten</Btn>
+        {!onMin && <Btn s icon={X} onClick={onClose} title="Sluiten (Esc)" aria-label="Sluiten" />}
       </div>
       <div className="tv-kop">
         <div style={{ minWidth: 0, flex: 1 }}>
@@ -335,11 +337,17 @@ function Gegevens({ d, t, wijzig }) {
     const c = await openModal((close) => <><h3>Nieuwe contactpersoon</h3><ContactSnel bedrijf={{ id: t.companyId, name: t.company }} onKlaar={close} onAnnuleer={() => close(null)} /></>);
     if (c) await wijzig({ contactId: c.id });
   };
+  // v2.159 (audit T1): een afgeronde status (Complete, Ready to Invoice) gaat via de afrondstap (oplossing, tijd, wijziging)
+  const kies = (veld, opties, w) => {
+    const o = opties.find((x) => String(x.value) === String(w));
+    if (veld === 'status' && o?.done) { window.dispatchEvent(new CustomEvent('jd-invoer', { detail: { id: t.id, modus: 'afronden' } })); return; }
+    wijzig({ [veld]: w === '' ? null : +w });
+  };
   const sel = (label, waarde, opties, veld, leeg) => (
     <div className="tv-veld"><label>{label}</label>
-      <select value={waarde ?? ''} onChange={(e) => wijzig({ [veld]: e.target.value === '' ? null : +e.target.value })}>
+      <select value={waarde ?? ''} onChange={(e) => kies(veld, opties, e.target.value)}>
         {leeg && <option value="">{leeg}</option>}
-        {opties.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        {opties.map((o) => <option key={o.value} value={o.value}>{o.label}{o.done && String(o.value) !== String(waarde) ? ' (via afronden)' : ''}</option>)}
       </select></div>);
   return (
     <Card title="Gegevens" icon={Settings}>
@@ -376,7 +384,12 @@ function Gegevens({ d, t, wijzig }) {
               {d.resources.map((r) => <option key={r.key} value={r.key}>{r.name}{r.id === d.me.id && !r.shared ? ' (ik)' : ''}</option>)}
             </select>);
         })()}
-        {t.assignedId !== d.me.id && <button className="linkknop" onClick={() => wijzig({ assignedId: d.me.id }, 'Oppakken...')}>Zelf oppakken</button>}</div>
+        {t.assignedId !== d.me.id && <button className="linkknop" onClick={() => {
+          // v2.159 (audit T6): hetzelfde als Oppakken in de queue: op jouw naam én In Progress (anders bleef het 'te verdelen').
+          // Een wachtend ticket blijft wachten (de SLA staat dan stil); alleen de behandelaar wisselt.
+          const bezig = (d.statuses || []).find((s) => /in progress|in behandeling|bezig/i.test(s.label));
+          wijzig({ assignedId: d.me.id, ...(bezig && !t.waiting && String(bezig.value) !== String(t.statusId) ? { status: bezig.value } : {}) }, 'Oppakken...');
+        }}>Zelf oppakken</button>}</div>
       <TweedeBehandelaars ticketId={t.id} assignedId={t.assignedId} resources={d.resources} me={d.me.id} />
       {sel('Status', t.statusId, d.statuses, 'status')}
       {sel('Prioriteit', t.priorityId, d.priorities, 'priority')}
@@ -546,7 +559,7 @@ function Acties({ d, t, omg, klaar, onClose }) {
         <div className="btns" style={{ margin: '2px 0 6px' }}>
           <Btn s v="p" icon={CheckCircle2} onClick={() => window.dispatchEvent(new CustomEvent('jd-invoer', { detail: { id: t.id, modus: 'afronden' } }))} title="Oplossing en tijd, daarna Afgerond (Complete) of Ready to Invoice">Afronden</Btn>
           <WachtKnop t={t} onKlaar={klaar} />
-          <Btn s icon={Hourglass} v={t.longRunning ? 'p' : ''} onClick={async () => { if (await langlopendZetten([t], !t.longRunning)) klaar(); }} title="Langlopend (bijv. reparatie): geen incident, buiten de SLA">{t.longRunning ? 'Niet meer langlopend' : 'Langlopend'}</Btn>
+          <Btn s icon={Hourglass} onClick={async () => { if (await langlopendZetten([t], !t.longRunning)) klaar(); }} title="Langlopend (bijv. reparatie): geen incident, buiten de SLA">{t.longRunning ? 'Niet meer langlopend' : 'Langlopend'}</Btn>
           {t.checklist && <Btn s icon={ListChecks} onClick={() => afvinklijst(t)}>Afvinklijst</Btn>}
         </div>
       </Groep>

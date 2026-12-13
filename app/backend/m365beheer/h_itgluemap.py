@@ -405,9 +405,3 @@ def auto_alle(c: Ctx) -> None:
         except Exception as e:  # noqa: BLE001
             log.info('Automatische documenten dagelijks starten: %s', e)
     threading.Thread(target=achtergrond_fn(daarna), daemon=True, name='doc-auto-dag').start()
-
-
-@api('doc.structuur.status')
-def doc_structuur_status(c: Ctx, b: dict) -> dict:
-    _zet_auth(c)
-    return {**_JOB, 'folders': [{'key': k, 'name': naam(k)} for k, _, _ in MAPPEN]}

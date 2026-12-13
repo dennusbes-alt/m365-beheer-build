@@ -76,7 +76,8 @@ function Werk({ beheerder, onProject, onVoorraad, naarDocs, startFilter }) {
     if (!await ask(`${ids.length === 1 ? 'Deze kans' : `${ids.length} kansen`} ${tekst}?${uitleg}`, knop, actie !== 'final')) return false;
     const x = await act('sa.status', { action: actie, ids }, { msg: actie === 'lost' ? 'Op verloren zetten en opruimen...' : 'Bijwerken in Autotask...' });
     if (!x) return false;
-    toast(`${x.ok} kans(en) bijgewerkt.${x.cleaned?.length ? ` Opgeruimd: ${x.cleaned.join('; ')}.` : ''}${x.kept?.length ? ` ${x.kept.join('; ')}.` : ''}`, 'g');
+    const mis = x.errors || [];   // audit C11: een fout bij één kans houdt de rest niet tegen
+    toast(`${x.ok} kans(en) bijgewerkt.${mis.length ? ` Niet gelukt (${mis.length}): ${mis.join('; ')}.` : ''}${x.cleaned?.length ? ` Opgeruimd: ${x.cleaned.join('; ')}.` : ''}${x.kept?.length ? ` ${x.kept.join('; ')}.` : ''}`, mis.length ? 'w' : 'g');
     laad(true);
     return true;
   };

@@ -158,6 +158,6 @@ function Logboek({ d }) {
   return (<div className="prb-problemen">{h.map((x, i) => <div key={i} className={`prb-probleem ${x.errors?.length ? 'o' : 'b'}`}>
     {x.errors?.length ? <AlertTriangle size={18} /> : <CheckCircle2 size={18} />}
     <div><b>{x.at} · {(d.levels.find((l) => l.key === x.level) || {}).label || x.level}{x.by ? ` · ${x.by}` : ''}</b>
-      <ol>{(x.steps || []).map((s, j) => <li key={j}>{s}</li>)}{(x.errors || []).map((s, j) => <li key={`e${j}`} style={{ color: '#be2828' }}>Niet gelukt: {s}</li>)}</ol>
+      <ol>{(x.steps || []).map((s, j) => <li key={j}>{s}</li>)}{(x.errors || []).map((s, j) => <li key={`e${j}`} style={{ color: '#be123c' }}>Niet gelukt: {s}</li>)}</ol>
       {x.note && <p><i>{x.note}</i></p>}</div></div>)}</div>);
 }

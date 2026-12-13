@@ -59,9 +59,21 @@ def _lees(sleutel: str) -> dict:
         return {}
 
 
+def _lees_vers(sleutel: str) -> dict:
+    """Vers lezen om de wijziging op toe te passen (audit B6): wat een collega net opsloeg gaat nooit verloren.
+    Lukt vers lezen niet, dan een fout (GEDEELD) en wordt er niets geschreven."""
+    w = GEDEELD.lees_raw(sleutel, 0)
+    try:
+        return json.loads(w or '{}')
+    except ValueError:
+        raise ApiFout('De gedeelde gegevens zijn nu niet te lezen; er is niets opgeslagen. Probeer het opnieuw.') from None
+
+
+_schrijf_lk = threading.Lock()   # lezen-wijzigen-schrijven binnen deze app na elkaar
+
+
 def _schrijf(sleutel: str, waarde: dict) -> None:
-    GEDEELD.lees_raw(sleutel, 0)   # vers lezen vóór schrijven (v2.44.1)
-    GEDEELD.schrijf_raw(sleutel, json.dumps(waarde))
+    GEDEELD.schrijf_raw(sleutel, json.dumps(waarde))   # de aanroeper heeft vers gelezen (_lees_vers)
 
 
 def _r(x: float) -> float:
@@ -708,13 +720,14 @@ def cap_afwezig_set(c: Ctx, b: dict) -> dict:
     date.fromisoformat(van), date.fromisoformat(tot)
     if tot < van:
         raise ApiFout('De einddatum ligt voor de begindatum.')
-    alles = _lees('capaciteit-afwezig')
     vandaag = date.today().isoformat()
-    lijst = [a for a in alles.get(rid) or [] if (a.get('to') or a.get('from') or '') >= vandaag]   # verleden opruimen
     uren = float(b['hours']) if b.get('hours') not in (None, '') else None
-    lijst.append({'id': uuid.uuid4().hex[:10], 'from': van, 'to': tot, 'reason': str(b.get('reason') or 'Afwezig')[:60], 'hours': uren})
-    alles[rid] = lijst
-    _schrijf('capaciteit-afwezig', alles)
+    with _schrijf_lk:
+        alles = _lees_vers('capaciteit-afwezig')
+        lijst = [a for a in alles.get(rid) or [] if (a.get('to') or a.get('from') or '') >= vandaag]   # verleden opruimen
+        lijst.append({'id': uuid.uuid4().hex[:10], 'from': van, 'to': tot, 'reason': str(b.get('reason') or 'Afwezig')[:60], 'hours': uren})
+        alles[rid] = lijst
+        _schrijf('capaciteit-afwezig', alles)
     c.L(f"Afwezigheid vastgelegd: {van} t/m {tot} ({b.get('reason') or 'afwezig'}).")
     return {'ok': True}
 
@@ -726,9 +739,10 @@ def cap_afwezig_weg(c: Ctx, b: dict) -> dict:
     rid = str(_pid(b['resourceId']))
     if not _mag_beheren(c) and str(_ik_id(A._at())) != rid:   # noqa: SLF001
         raise ApiFout('Je kunt alleen je eigen afwezigheid weghalen.')
-    alles = _lees('capaciteit-afwezig')
-    alles[rid] = [a for a in alles.get(rid) or [] if a.get('id') != b.get('id')]
-    _schrijf('capaciteit-afwezig', alles)
+    with _schrijf_lk:
+        alles = _lees_vers('capaciteit-afwezig')
+        alles[rid] = [a for a in alles.get(rid) or [] if a.get('id') != b.get('id')]
+        _schrijf('capaciteit-afwezig', alles)
     return {'ok': True}
 
 
@@ -737,19 +751,20 @@ def cap_instelling_set(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     if not _mag_beheren(c):
         raise ApiFout('Alleen de directie kan dit instellen.')
-    alles = _lees('capaciteit-instellingen')
     rid = str(_pid(b['resourceId']))
-    x = dict(alles.get(rid) or {})
-    if 'ticketHours' in b:
-        x['ticketHours'] = float(b['ticketHours']) if b['ticketHours'] not in (None, '') else None
-    if 'exclude' in b:
-        x['exclude'] = bool(b['exclude'])
-        if x['exclude']:
-            x['include'] = False
-    if 'include' in b:
-        x['include'] = bool(b['include'])
-        if x['include']:
-            x['exclude'] = False
-    alles[rid] = x
-    _schrijf('capaciteit-instellingen', alles)
+    with _schrijf_lk:
+        alles = _lees_vers('capaciteit-instellingen')
+        x = dict(alles.get(rid) or {})
+        if 'ticketHours' in b:
+            x['ticketHours'] = float(b['ticketHours']) if b['ticketHours'] not in (None, '') else None
+        if 'exclude' in b:
+            x['exclude'] = bool(b['exclude'])
+            if x['exclude']:
+                x['include'] = False
+        if 'include' in b:
+            x['include'] = bool(b['include'])
+            if x['include']:
+                x['exclude'] = False
+        alles[rid] = x
+        _schrijf('capaciteit-instellingen', alles)
     return {'ok': True}

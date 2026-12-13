@@ -7,7 +7,7 @@ import { AlertTriangle, Camera, CheckCircle2, ChevronDown, ChevronRight, Externa
 import { act, api } from '../api.js';
 import { Msg, ask, openModal, toast } from '../overlays.jsx';
 import { FortifyUitleg } from '../Siem.jsx';
-import { Btn, Card, Chip, Loading, SearchBox, Tabs, csv, datum, useFilter } from '../ui.jsx';
+import { Btn, Card, Chip, Loading, SearchBox, Tabs, csv, datum, useFilter, MeerMenu } from '../ui.jsx';
 
 const IMPACT = { Low: ['Laag', 'g'], Moderate: ['Gemiddeld', 'o'], High: ['Hoog', 'r'] };
 const STATUS = { Ignored: 'Genegeerd', ThirdParty: 'Opgelost via derde partij', Reviewed: 'Beoordeeld', Default: '' };
@@ -142,9 +142,11 @@ export default function SecureScore() {
           <div className="btns">
             <Btn s v="p" icon={LayoutTemplate} onClick={heleScore}>Hele Secure Score via Fortify</Btn>
             <Btn s icon={ExternalLink} onClick={() => portaal(fk.actionsUrl)}>Fortify-acties</Btn>
-            <Btn s icon={Camera} onClick={() => portaal(fk.snapshotsUrl)} title="Momentopname van de huidige instellingen: maak die vóór grote wijzigingen">Eerst snapshot</Btn>
-            <Btn s onClick={() => portaal(fk.ongoingUrl)}>Ongoing</Btn>
-            <Btn s onClick={() => portaal(fk.completedUrl)}>Completed</Btn>
+            <MeerMenu items={[
+              { icon: Camera, label: 'Eerst snapshot', title: 'Momentopname van de huidige instellingen: maak die vóór grote wijzigingen', onClick: () => portaal(fk.snapshotsUrl) },
+              { icon: ExternalLink, label: 'Ongoing', title: 'Lopende acties in Fortify', onClick: () => portaal(fk.ongoingUrl) },
+              { icon: ExternalLink, label: 'Completed', title: 'Afgeronde acties in Fortify', onClick: () => portaal(fk.completedUrl) },
+            ]} />
           </div>
         </div>
         <FortifyUitleg kort />

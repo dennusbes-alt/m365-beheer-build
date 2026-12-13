@@ -63,7 +63,7 @@ export function Queue({ level, rol, me, onAfronden }) {
   if (d.needSetup) return <Msg kind="info">De app vond in Autotask geen queue voor {level === 'l1' ? 'Level 1' : 'Level 2'} (gezocht op 'Level 1/2 Support', 'L1/L2', 'eerste/tweede lijn'). {rol.monitor ? 'Kies de queue onder Servicedesk > Instellingen > Inrichting servicedesk (bovenaan).' : 'Vraag de app-beheerder dit in te richten.'}</Msg>;
   const mijnId = me && me.id;
   const heeftMon = d.tickets.some((t) => t.monitoring);
-  const snel = (t, k) => (k === 'mon' ? t.monitoring : k === 'echt' ? !t.monitoring : k === 'triage' ? (t.isNew || t.unassigned || t.escalated) : k === 'mij' ? t.assignedId === mijnId
+  const snel = (t, k) => (k === 'mon' ? t.monitoring : k === 'echt' ? !t.monitoring : k === 'triage' ? ((t.isNew || t.unassigned || t.escalated) && !(level === 'l1' && t.longRunning)) : k === 'mij' ? t.assignedId === mijnId
     : k === 'laat' ? t.overdue : k === 'wacht' ? !!t.waiting : k === 'hoog' ? hoog(t.priority) : true);
   const zoekTekst = (t) => `${t.number} ${t.title} ${t.company} ${t.contact || ''} ${t.contactEmail || ''} ${t.assigned} ${t.assignedRole || ''} ${t.type || ''} ${t.status || ''}`.toLowerCase();
   const naZoeken = d.tickets.filter((t) => !q || zoekTekst(t).includes(q.toLowerCase()));
@@ -189,7 +189,7 @@ export function Queue({ level, rol, me, onAfronden }) {
         {!lijst.length && (d.tickets.length
           ? <Leeg icon={Filter} titel="Geen tickets in deze selectie" uitleg={`Er staan ${d.tickets.length} tickets in de queue, maar het filter of de zoekterm verbergt ze.`}>
               <Btn s onClick={() => { setQ(''); setF('alle'); setTf({ ...LEEG }); }}>Alle tickets tonen</Btn></Leeg>
-          : <Leeg icon={PartyPopper} titel="De queue is leeg. Mooi werk!" uitleg="Nieuwe tickets verschijnen hier vanzelf (elke 30 seconden bijgewerkt). Intussen: kijk bij Mijn tickets of To-do's of er nog iets op je wacht." />)}
+          : <Leeg icon={PartyPopper} titel="De queue is leeg. Mooi werk!" uitleg="Nieuwe tickets verschijnen hier vanzelf (elke 45 seconden bijgewerkt). Intussen: kijk bij Mijn tickets of To-do's of er nog iets op je wacht." />)}
       </div>
       <TicketZoekAlles q={q} bekend={d.tickets.map((t) => t.id)} />
     </>);

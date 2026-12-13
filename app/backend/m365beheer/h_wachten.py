@@ -124,15 +124,6 @@ def hervat(at, tid: int, notitie: str, ik: dict, inst: dict) -> str:
     return label
 
 
-@api('sd.wacht.opties')
-def sd_wacht_opties(c: Ctx, b: dict) -> dict:
-    from . import h_autotask as A
-    _zet_auth(c)
-    if A._sleutel() is None:
-        return {'statuses': {}, 'waiting': {}}
-    return {'statuses': statussen(A._at()), 'waiting': _stand(), 'names': {k: v[0] for k, v in SOORTEN.items()}}
-
-
 @api('sd.wacht')
 def sd_wacht(c: Ctx, b: dict) -> dict:
     """{id, soort: leverancier|derde, reden}: ticket laten wachten (SLA staat stil als dat in Autotask zo is ingesteld)."""

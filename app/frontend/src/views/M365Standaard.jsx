@@ -58,7 +58,11 @@ function Keuzes({ d, delen, close }) {
       {d.breakglass.length ? <div className="stdi-keus">{d.breakglass.map((x) => <Check key={x.id} checked={nood.includes(x.id)} onChange={(v) => setNood(v ? [...nood, x.id] : nood.filter((i) => i !== x.id))}>{x.name}<small> {x.upn}</small></Check>)}</div>
         : <Msg kind="warn">Er is geen noodaccount gevonden (naam met nood of breakglass). Maak er eerst een aan via Gebruikers, met een lang wachtwoord in de kluis, zodat niemand zichzelf kan buitensluiten.</Msg>}
       {!nood.length && <Check checked={geenNood} onChange={setGeenNood}>Ik begrijp het risico en ga toch verder zonder noodaccount</Check>}
-      <div className="hint">Beheerders van Justdata (via GDAP) zijn altijd uitgesloten.</div>
+      <div className="hint">Beheerders van Justdata (via GDAP) zijn altijd uitgesloten. Bestaat het beleid al, dan blijven de uitzonderingen en voorwaarden die erin staan gewoon staan; het noodaccount komt erbij.</div>
+      {(() => {
+        const bleef = d.parts.filter((p) => sel.includes(p.key)).flatMap((p) => p.actions).filter((a) => a.kept?.length);
+        return bleef.length > 0 && <Msg kind="info"><b>Bestaand beleid: dit blijft staan</b>{bleef.map((a) => <div key={a.key}>{a.title}: {a.kept.join('; ')}</div>)}</Msg>;
+      })()}
     </> : <Msg kind="info">Deze klant heeft geen Entra ID P1 (bijvoorbeeld in Business Premium). De app zet dan Security Defaults aan: MFA voor iedereen en oude aanmeldmethoden geblokkeerd.{d.otherCa ? '' : ''}</Msg>)}
     {sel.includes('delen') && <Check checked={openbaar} onChange={setOpenbaar}>Ook alle openbare groepen en Teams privé maken</Check>}
     {gekozen.length > 0 && <details className="stdi-merkt" open><summary>Wat merken de medewerkers hiervan?</summary><ul>{gekozen.map((p) => <li key={p.key}><b>{p.title}</b>{p.notice}</li>)}</ul></details>}

@@ -117,7 +117,7 @@ export default function DarkWeb() {
               <li>Dark Web ID vindt een gelekt e-mailadres (en soms een wachtwoord) van een klant en maakt een Autotask-ticket.</li>
               <li>Kies het lek: de app toont het risico en controleert in Microsoft 365 of het account bestaat en of het wachtwoord na het lek is gewijzigd.</li>
               <li>Wachtwoord gelekt en niet gewijzigd? Reset het wachtwoord en trek de sessies in (Gebruiker in Microsoft 365).</li>
-              <li><b>Snel afhandelen</b>: de gebruiker krijgt een nette uitleg per e-mail (servicedesk in kopie, antwoorden komen in het ticket), en het ticket wordt afgerond met tijd op jouw naam.</li>
+              <li><b>Snel afhandelen</b>: de gebruiker krijgt een nette uitleg per e-mail (namens jou; antwoorden komen in het ticket), en het ticket wordt afgerond met tijd op jouw naam.</li>
             </ol></div>}</div>
       </div>
     </div>);
@@ -186,6 +186,7 @@ function SnelAfhandelen({ e, close }) {
   const [sluit, setSluit] = useState(!e.imported);
   const [min, setMin] = useState(10);
   const [bezig, setBezig] = useState(false);
+  const [gemaild, setGemaild] = useState(false);   // D10: de mail is al verstuurd (bij opnieuw proberen niet nog eens)
   useEffect(() => {
     if (!e.email) return;
     api('dw.mailvoorbeeld', { id: e.ticketId, reset, firstName: m.firstName }, { quiet: true }).then((r) => setMail((o) => ({ ...r, to: o?.to || r.to })));
@@ -195,9 +196,16 @@ function SnelAfhandelen({ e, close }) {
   const uitvoeren = async () => {
     setBezig(true);
     try {
-      if (mailen && !await act('dw.informeren', { ids: [e.ticketId], to: mail.to, subject: mail.subject, greeting: mail.greeting, text: mail.text }, { msg: 'Gebruiker mailen...' })) return;
+      if (mailen && !gemaild) {
+        if (!await act('dw.informeren', { ids: [e.ticketId], to: mail.to, subject: mail.subject, greeting: mail.greeting, text: mail.text }, { msg: 'Gebruiker mailen...' })) return;
+        setGemaild(true);
+      }
       const r = await act('dw.afhandelen', { ids: [e.ticketId], outcome: uitkomst, note, close: sluit && !e.imported, minutes: min }, { msg: sluit ? 'Ticket afronden...' : 'Vastleggen...' });
-      if (r) { toast(`Afgehandeld${mailen ? ', gebruiker gemaild' : ''}${r.closed ? ', ticket afgerond' : ''}.`, 'g'); close(true); }
+      if (r) {
+        const mis = (r.failed || []).map((x) => x.error || `ticket ${x.number || x.id}`);
+        toast(`Afgehandeld${mailen ? ', gebruiker gemaild' : ''}${r.closed ? ', ticket afgerond' : ''}.${mis.length ? ` Ticket niet afgerond: ${mis.join('; ')}. Rond het ticket zelf af.` : ''}`, mis.length ? 'o' : 'g');
+        close(true);
+      }
     } finally { setBezig(false); }
   };
   return (
@@ -206,7 +214,7 @@ function SnelAfhandelen({ e, close }) {
       <div className="hint" style={{ marginTop: 0 }}>{e.company}{e.imported ? ' · uit een ingelezen export (de afhandeling wordt in de app vastgelegd)' : ` · ticket ${e.number}`}. Controleer de stappen en klik Uitvoeren.</div>
       {e.password && m.exists && !m.pwAfterLeak && <Msg kind="warn">Het wachtwoord is sinds het lek niet gewijzigd. Reset het eerst via <b>Gebruiker in Microsoft 365</b> (en trek de sessies in), en vink hieronder "wachtwoord gereset" aan.</Msg>}
       <div className="edr-blok">
-        <Check checked={mailen} disabled={!e.email} onChange={setMailen}><b>1. Gebruiker informeren per e-mail</b> (namens jou, servicedesk in kopie; antwoorden komen in het ticket)</Check>
+        <Check checked={mailen} disabled={!e.email || gemaild} onChange={setMailen}><b>1. Gebruiker informeren per e-mail</b> (namens jou; antwoorden komen in het ticket){gemaild ? ' · is verstuurd' : ''}</Check>
         {mailen && (!mail ? <Loading /> : <>
           <Check checked={reset} onChange={setReset}>Ik heb het Microsoft 365-wachtwoord gereset (zet een zin daarover in de e-mail)</Check>
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -251,7 +259,7 @@ function Afhandelen({ items, close }) {
       {sluit && metTicket && <div className="btns" style={{ alignItems: 'center' }}><span className="hint" style={{ margin: 0 }}>Tijd per ticket</span>
         <select value={min} onChange={(x) => setMin(+x.target.value)} style={{ width: 'auto' }}>{[0, 5, 10, 15, 30].map((n) => <option key={n} value={n}>{n ? `${n} min` : 'geen tijd'}</option>)}</select></div>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" onClick={async () => { const r = await act('dw.afhandelen', { ids: items.map((e) => e.ticketId), outcome: uitkomst, note, close: sluit, minutes: min }, { msg: 'Afhandelen...' }); if (r) { toast(`${r.ok} afgehandeld${r.closed ? `, ${r.closed} ticket(s) afgerond` : ''}.`, 'g'); close(true); } }}>Afhandelen</button></div>
+        <button className="btn p" onClick={async () => { const r = await act('dw.afhandelen', { ids: items.map((e) => e.ticketId), outcome: uitkomst, note, close: sluit, minutes: min }, { msg: 'Afhandelen...' }); if (r) { const mis = (r.failed || []).map((x) => x.error || `ticket ${x.number || x.id}`); toast(`${r.ok} afgehandeld${r.closed ? `, ${r.closed} ticket(s) afgerond` : ''}.${mis.length ? ` Niet afgerond: ${mis.join('; ')}` : ''}`, mis.length ? 'o' : 'g'); close(true); } }}>Afhandelen</button></div>
     </>);
 }
 

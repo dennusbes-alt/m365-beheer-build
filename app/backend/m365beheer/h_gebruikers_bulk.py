@@ -69,6 +69,7 @@ def bulk_create(c: Ctx, b: dict) -> dict:
         if not r.get('name'):
             r['name'] = f"{r.get('given', '')} {r.get('sur', '')}".strip() or r['alias']
         uit = user_create(sub, r)
+        C.gebruiker_gewijzigd(sub.t.id, uit.get('id'))   # M16: nieuw account meteen in Gebruikers, Uit dienst en Mappen (lijst van Microsoft loopt achter)
         return {'upn': uit['upn'], 'password': r['password'], 'problems': uit.get('problems', [])}
     k = klussen.start(c, f'{len(rijen)} gebruikers aanmaken', rijen, een, lambda r: f"{r['alias']}@{r['domain']}", tegelijk=3)
     c.t.weg('users', 'skus')
@@ -97,15 +98,40 @@ def bulk_license(c: Ctx, b: dict) -> dict:
     if not add and not rem:
         raise ApiFout('Kies minimaal één licentie om toe te voegen of te verwijderen.')
     alle = {u['id']: u for u in C.gebruikers(c)}
+    try:
+        namen = {x['id']: x['name'] for x in C.licenties(c)}
+    except ApiFout:
+        namen = {}
 
     def een(sub: Ctx, uid: str) -> dict:
         C.gebruikslocatie(sub, uid)
         heeft = set(alle.get(uid, {}).get('lic', []))
         weg = [s for s in rem if s in heeft]
+        groep: list[str] = []
+        if weg:   # M10: alleen direct toegewezen licenties weghalen; via een groep gaat via die groep (Microsoft weigert anders de hele aanroep)
+            st = sub.g.get(f'/users/{uid}?$select=licenseAssignmentStates').get('licenseAssignmentStates') or []
+            direct = {s['skuId'] for s in st if not s.get('assignedByGroup')}
+            groep = [s for s in weg if s not in direct]
+            weg = [s for s in weg if s in direct]
         erbij = [a for a in add if a['skuId'] not in heeft]
-        if erbij or weg:
-            sub.g.post(f'/users/{uid}/assignLicense', {'addLicenses': erbij, 'removeLicenses': weg})
-        return {'added': len(erbij), 'removed': len(weg)}
+        if weg:
+            sub.g.post(f'/users/{uid}/assignLicense', {'addLicenses': [], 'removeLicenses': weg})
+        problemen: list[str] = []
+        toegevoegd = 0
+        for a in erbij:   # M9: per licentie, zodat een licentie zonder vrije plek de andere niet tegenhoudt
+            try:
+                sub.g.post(f'/users/{uid}/assignLicense', {'addLicenses': [a], 'removeLicenses': []})
+                toegevoegd += 1
+            except ApiFout as e:
+                problemen.append(f"{namen.get(a['skuId'], a['skuId'])}: {e}")
+        if problemen and not toegevoegd and not weg:
+            raise ApiFout('; '.join(problemen))
+        uit = {'added': toegevoegd, 'removed': len(weg)}
+        if groep:
+            uit['viaGroep'] = len(groep)
+        if problemen:
+            uit['problems'] = problemen
+        return uit
     k = klussen.start(c, f'Licenties voor {len(ids)} gebruikers', ids, een, lambda i: alle.get(i, {}).get('name', i), tegelijk=6)
     c.t.weg('users', 'skus')
     return k
@@ -116,8 +142,8 @@ def bulk_password(c: Ctx, b: dict) -> dict:
     """Nieuw wachtwoord per gebruiker (willekeurig, of één opgegeven wachtwoord voor iedereen)."""
     ids = list(b.get('ids') or [])
     vast = str(b.get('password') or '')
-    if vast and len(vast) < 8:
-        raise ApiFout('Het wachtwoord moet minimaal 8 tekens hebben.')
+    if vast and (len(vast) < 8 or sum(bool(re.search(p, vast)) for p in (r'[a-z]', r'[A-Z]', r'[0-9]', r'[^A-Za-z0-9]')) < 3):   # M16: zoals Microsoft
+        raise ApiFout('Het wachtwoord moet minimaal 8 tekens hebben en 3 van de 4: kleine letter, hoofdletter, cijfer, leesteken.')
     forceer = bool(b.get('force', True))
     alle = {u['id']: u for u in C.gebruikers(c)}
 

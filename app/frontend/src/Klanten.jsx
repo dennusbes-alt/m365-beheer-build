@@ -159,7 +159,7 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
         <div className="headrow" style={{ marginBottom: 2 }}>
           <h3 className="m" style={{ margin: 0 }}>Wissel van klant</h3>
           {onOverzicht && <Btn s onClick={onOverzicht}>Volledig overzicht</Btn>}
-          <Btn s onClick={onClose} icon={X}>Sluiten</Btn>
+          <Btn s onClick={onClose} icon={X} title="Sluiten (Esc)" aria-label="Sluiten" />
         </div>
         {inhoud(null)}
       </div>

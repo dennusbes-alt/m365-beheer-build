@@ -185,14 +185,6 @@ def koppel_achter(staat) -> None:
     threading.Thread(target=doe, daemon=True, name='klantkoppeling').start()
 
 
-@api('koppel.klant')
-def koppel_klant(c: Ctx, b: dict) -> dict:
-    """{companyId? | tid? | pax8Id?, name?}: dezelfde klant in Autotask, Microsoft 365 en Pax8."""
-    _zet_auth(c)
-    _vul(c)
-    return klant(c.staat, b.get('companyId'), str(b.get('tid') or ''), str(b.get('pax8Id') or ''), str(b.get('name') or ''))
-
-
 @api('koppel.overzicht')
 def koppel_overzicht(c: Ctx, b: dict) -> dict:
     """Alle klanten met hun koppeling in de drie systemen (voor Instellingen > Klantkoppelingen)."""

@@ -77,7 +77,7 @@ MINUTEN: dict[str, tuple[str, int]] = {
 }
 STANDAARD = ('Wijziging uitgevoerd', 2)
 # Nooit registreren: app-instellingen, inloggen, koppelingen, administratie, back-up en Autotask zelf
-NIET = re.compile(r'^(un\.|wu\.|pf\.|dt\.|ob\.|mw\.|ak\.|wm\.|con\.|dc\.|sla\.|auth\.(login|logout|status)|tenant\.|prefs\.|open\.url|customers|gdap\.|adm\.|bk\.|at\.|dm\.|mg\.|sd\.|ig\.|adv\.|fa\.|ts\.|sa\.|pr\.|rmm\.|vr\.|sc\.|kennis\.|doc\.|lijst\.|mail\.|spm\.klant|spm\.app\.(status|start|stop)|lic\.|meld\.|omg\.|tl\.|app\.mail\.|bd\.|dash\.|kd\.|edr\.|siem\.|dw\.|bp\.|px\.|ks\.|abo\.|cap\.|oa\.|koppel\.|zk\.|tel\.|tg\.|mark\.|toegang\.|update\.|job\.|auto\.(opslaan|verwijderen)|ping)')
+NIET = re.compile(r'^(un\.|wu\.|pf\.|dt\.|ob\.|ik\.|mw\.|ak\.|wm\.|con\.|dc\.|sla\.|auth\.(login|logout|status)|tenant\.|prefs\.|open\.url|customers|gdap\.|adm\.|bk\.|at\.|dm\.|mg\.|sd\.|ig\.|adv\.|fa\.|ts\.|sa\.|pr\.|rmm\.|vr\.|sc\.|kennis\.|doc\.|lijst\.|mail\.|spm\.klant|spm\.app\.(status|start|stop)|lic\.|meld\.|omg\.|tl\.|app\.mail\.|bd\.|dash\.|kd\.|edr\.|siem\.|dw\.|bp\.|px\.|ks\.|abo\.|cap\.|oa\.|koppel\.|zk\.|tel\.|tg\.|mark\.|toegang\.|update\.|job\.|auto\.(opslaan|verwijderen)|ping)')
 
 STANDAARD_INSTELLINGEN = {
     'modus': 'vragen',          # vragen | auto | skip: wat de ticketbalk standaard doet bij de eerste actie bij een klant
@@ -688,6 +688,12 @@ def wijs_ticket_toe(at, tid: int, rid: int, extra: dict | None = None, rol=None)
         t = at.req('GET', f'Tickets/{int(tid)}').get('item') or {}
         eigen = [rol_van(t)] if t.get('assignedResourceID') == int(rid) else []
         met_rol(doe, eigen + [r for r in rollen_voor(at, rid, 'ticket', body.get('queueID') or t.get('queueID'))])
+    if ik.get('id') == int(rid):   # zelf opgepakt: geen melding 'staat op jouw naam' (audit T10)
+        try:
+            from .h_meldingen import zelf_opgepakt
+            zelf_opgepakt(tid)
+        except Exception as e:  # noqa: BLE001 - alleen voor de meldingen; het toewijzen zelf is gelukt
+            log.info('Zelf opgepakt onthouden: %s', str(e)[:120])
 
 
 # ---------------------------------------------------------------- Level 1 / Level 2 (twee petten voor Level 2-medewerkers)
@@ -993,10 +999,13 @@ def _iso(d: datetime) -> str:
 
 
 def _tijdregel(at: Autotask, ticket: dict, ik: dict, minuten: int, samenvatting: str, inst: dict, billing=None,
-               bestaand: dict | None = None, start: datetime | None = None, niveau: str | None = None, buiten=False) -> dict:
+               bestaand: dict | None = None, start: datetime | None = None, niveau: str | None = None, buiten=False, controle: bool = True) -> dict:
     """Tijdregel maken, of de tijdregel van deze werksessie bijwerken (zelfde start, nieuwe duur per kwartier). Geeft {id, start} terug.
     niveau 'l1' / 'l2': boeken met de rol (dus het tarief) Level 1 of Level 2; None = het standaardniveau van de medewerker
     (Level 2 -> Level 2, anders Level 1; nooit de rol van een collega op het ticket); 'eigen' = de gewone rol (oude werking)."""
+    if controle:   # audit B2: in elke boekroute (ook automatisch) geen tijd in een ingediende of goedgekeurde week
+        from .h_tijdgoedkeuring import eis_open_voor
+        eis_open_voor(ik, bestaand.get('start') if bestaand and bestaand.get('id') else (start or datetime.now(timezone.utc)))
     niveau, rol, gekozen = niveau_kies(at, ik, niveau)
     l2_rol = (niveau_rollen(at).get('l2') or {}).get('id')
     _m = mijn_niveau(at, ik)

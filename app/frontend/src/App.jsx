@@ -207,7 +207,7 @@ function Activiteit({ onClose }) {
   useEffect(() => { act('activity', {}, { nobusy: true }).then((d) => setItems(d ? d.items : [])); }, []);
   return (
     <div className="drawer" role="dialog">
-      <header><History size={18} /><h3>Activiteit in deze sessie</h3><Btn s onClick={onClose} icon={X}>Sluiten</Btn></header>
+      <header><History size={18} /><h3>Activiteit in deze sessie</h3><Btn s onClick={onClose} icon={X} title="Sluiten (Esc)" aria-label="Sluiten" /></header>
       <div className="items">
         {!items ? <Loading /> : !items.length ? <p className="hint">Nog geen acties uitgevoerd.</p> : items.map((a, i) => (
           <div key={i} className={'act' + (/^FOUT/.test(a.text) ? ' fout' : '')}>
@@ -474,9 +474,10 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
       const r = await api('omg.m365', { companyId: x.companyId, company: x.company || '', email: x.email || '' }, { quiet: true }).catch(() => ({}));
       const k = r.tid && (klanten || []).find((y) => y.id === r.tid);
       if (!k) { toast(`${x.company || 'Dit bedrijf'} staat niet in Microsoft 365 beheer, of is nog niet gekoppeld.`); return; }
-      if (x.view === 'uit') doorgeven.uitDienst = { ...x.user, ticket: x.ticket || null };
-      else doorgeven.nieuweGebruiker = { ...x.user, ticket: x.ticket || null, licId: x.licId || null };
       if (!await kies(k)) return;
+      const tot = Date.now() + 120000;   // M5: pas na het openen van de klant, alleen voor deze klant en 2 minuten geldig
+      if (x.view === 'uit') doorgeven.uitDienst = { ...x.user, ticket: x.ticket || null, tenant: k.id, tot };
+      else doorgeven.nieuweGebruiker = { ...x.user, ticket: x.ticket || null, licId: x.licId || null, tenant: k.id, tot };
       if (x.ticket) act('at.sessie.set', { mode: 'ticket', ticket: x.ticket }, { quiet: true, nobusy: true, tenant: k.id }).then(() => window.dispatchEvent(new CustomEvent('jd-klok')));
       setView(x.view === 'uit' ? 'uit' : 'nieuw'); setGen((g) => g + 1);
       setFase('app');

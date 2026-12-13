@@ -119,6 +119,8 @@ def _stand(c: Ctx, profiel: str, vers: bool) -> dict:
         users = _gebruikers(c)
     except ApiFout:
         users = []
+    from . import h_ca as CA
+    namen = {u['id']: u.get('displayName') or u.get('userPrincipalName') or '' for u in users}
     delen = []
     for k, titel, wat, merkt, ctrl, acties, hand in DELEN:
         punten = []
@@ -132,7 +134,8 @@ def _stand(c: Ctx, profiel: str, vers: bool) -> dict:
                 naam, uitleg = CA_BELEID[a]
                 p = eigen.get(naam)
                 act.append({'key': a, 'title': naam.replace(VOOR, ''), 'what': uitleg, 'impact': '', 'auto': beleid is not None,
-                            'state': 'ok' if p and p.get('state') == 'enabled' else 'report' if p and p.get('state') == 'enabledForReportingButNotEnforced' else 'off' if p else 'missing'})
+                            'state': 'ok' if p and p.get('state') == 'enabled' else 'report' if p and p.get('state') == 'enabledForReportingButNotEnforced' else 'off' if p else 'missing',
+                            'kept': _behouden(CA._model(p), namen) if p else []})
             elif a in R.FIXES:
                 fx = R.FIXES[a]
                 act.append({'key': a, 'title': fx['what'], 'what': fx['what'], 'impact': fx['impact'], 'auto': True, 'state': None})
@@ -184,12 +187,65 @@ def _ca_zet(c: Ctx, sleutel: str, mode: str, uitsluiten: list[str]) -> str:
     if bestaand:
         if bestaand.get('state') == 'enabled' and mode != 'on':
             m['state'] = 'enabled'   # staat al aan: nooit terug naar alleen rapporteren
+        oud = CA._model(bestaand)
+        _behoud(m, oud)   # M1: uitzonderingen en voorwaarden die er al in staan blijven staan
         body = CA._naar_graph(m, bestaand)
         _ca_post(c, bestaand['id'], body)
-        return f"{naam}: bijgewerkt ({CA.STATUS.get(body['state'], body['state'])})."
+        bleef = _behouden(oud)
+        return f"{naam}: bijgewerkt ({CA.STATUS.get(body['state'], body['state'])})" + (f"; bleef staan: {'; '.join(bleef)}" if bleef else '') + '.'
     body = CA._naar_graph(m)
     _ca_post(c, None, body)
     return f"{naam}: aangemaakt ({CA.STATUS.get(body['state'], body['state'])})."
+
+
+def _behoud(m: dict, oud: dict) -> None:
+    """M1: bij een bestaand Justdata-beleid de eigen uitzonderingen en voorwaarden van de beheerder overnemen in het nieuwe model
+    (uitgesloten gebruikers/groepen/rollen/gasten, uitgezonderde apps, locaties, platforms, risico en sessie). Het noodaccount komt erbij."""
+    ou = oud.get('users') or {}
+    m['users']['excludeUsers'] = list(dict.fromkeys([*(ou.get('excludeUsers') or []), *m['users']['excludeUsers']]))
+    for k in ('excludeGroups', 'excludeRoles'):
+        m['users'][k] = list(ou.get(k) or [])
+    m['users']['excludeGuests'] = bool(ou.get('excludeGuests'))
+    m['apps']['excludeApps'] = list((oud.get('apps') or {}).get('excludeApps') or [])
+    for k in ('platforms', 'locations'):
+        x = oud.get(k) or {}
+        if x.get('include') or x.get('exclude'):
+            m[k] = {'include': list(x.get('include') or []), 'exclude': list(x.get('exclude') or [])}
+    for k in ('signInRisk', 'userRisk'):
+        if oud.get(k):
+            m[k] = list(oud[k])
+    s = oud.get('session') or {}
+    if s.get('frequency') or s.get('everyTime') or s.get('persistentBrowser') or s.get('appEnforced'):
+        m['session'] = dict(s)
+
+
+def _behouden(oud: dict, namen: dict | None = None) -> list[str]:
+    """M1: wat er in een bestaand Justdata-beleid aan eigen uitzonderingen en voorwaarden staat (blijft bij bijwerken staan), in gewone taal."""
+    u, uit = oud.get('users') or {}, []
+    ids = [i for i in u.get('excludeUsers') or [] if i]
+    if ids:
+        bekend = [namen[i] for i in ids if namen and namen.get(i)]
+        rest = len(ids) - len(bekend)
+        uit.append('uitgesloten: ' + ', '.join(bekend + ([f'{rest} gebruiker(s)'] if rest else [])))
+    if u.get('excludeGroups'):
+        uit.append(f"{len(u['excludeGroups'])} uitgesloten groep(en)")
+    if u.get('excludeRoles'):
+        uit.append(f"{len(u['excludeRoles'])} uitgesloten rol(len)")
+    if u.get('excludeGuests'):
+        uit.append('gasten uitgesloten')
+    if (oud.get('apps') or {}).get('excludeApps'):
+        uit.append(f"{len(oud['apps']['excludeApps'])} uitgezonderde app(s)")
+    lo, pl = oud.get('locations') or {}, oud.get('platforms') or {}
+    if lo.get('include') or lo.get('exclude'):
+        uit.append('voorwaarde op locatie')
+    if pl.get('include') or pl.get('exclude'):
+        uit.append('voorwaarde op platform')
+    if oud.get('signInRisk') or oud.get('userRisk'):
+        uit.append('voorwaarde op risico')
+    s = oud.get('session') or {}
+    if s.get('frequency') or s.get('everyTime') or s.get('persistentBrowser') or s.get('appEnforced'):
+        uit.append('sessie-instellingen')
+    return uit
 
 
 def _ca_post(c: Ctx, pid: str | None, body: dict) -> None:

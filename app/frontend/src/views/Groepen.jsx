@@ -43,9 +43,14 @@ export default function Groepen() {
     const postvakken = gekozen.filter((x) => x.type === 'Gedeeld postvak').length;
     if (!await askType(`${gekozen.length} item(s) definitief verwijderen:\n\n${gekozen.slice(0, 15).map((x) => `${x.name} (${x.type})`).join('\n')}${gekozen.length > 15 ? `\n... en ${gekozen.length - 15} meer` : ''}`
       + (postvakken ? `\n\nLET OP: ${postvakken} gedeeld(e) postvak(ken), inclusief alle e-mail daarin.` : '') + '\n\nMicrosoft 365-groepen staan daarna 30 dagen in de prullenbak.', 'VERWIJDEREN')) return;
-    await toonKlus(await act('group.deletemany', { groups: gekozen.map((x) => ({ type: x.type, id: x.id, mail: x.mail, name: x.name })) }, { msg: 'Starten...' }));
-    const ids = gekozen.map((x) => x.id);
-    setVink([]); setSel(null); clearCache('shared'); verwijderd(ids);
+    const start = await act('group.deletemany', { groups: gekozen.map((x) => ({ type: x.type, id: x.id, mail: x.mail, name: x.name })) }, { msg: 'Starten...' });
+    if (!start) return;   // M12: starten mislukt: niets verbergen
+    const naKlaar = (k) => {   // M12: als de klus klaar is alleen verbergen wat echt verwijderd is; wat mislukte blijft gekozen
+      const weg = new Set((k?.resultaten || []).filter((r) => r.ok && r.gid).map((r) => r.gid));
+      const ids = gekozen.filter((x) => weg.has(x.id || x.mail)).map((x) => x.id);
+      setVink((v) => v.filter((i) => !ids.includes(i))); setSel((s) => (ids.includes(s) ? null : s)); clearCache('shared'); verwijderd(ids);
+    };
+    await toonKlus(start, { naKlaar });
   };
   return (
     <>

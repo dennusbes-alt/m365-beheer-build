@@ -253,6 +253,7 @@ def bouw(at, pid: int, door: str = 'automatisch') -> dict:
         eigen[soort] = r['id']
         uit.append({'soort': soort, 'url': r['url'], 'folder': r.get('folder', '')})
     stand = _docs_stand(True)
+    eigen.pop('_fout', None)   # gelukt: een eerdere fout geldt niet meer
     stand[str(pid)] = {**eigen, '_at': datetime.now().isoformat(timespec='minutes'), '_door': door, '_naam': g['naam'], '_klant': g['klant']}
     _docs_bewaar(stand)
     with IG._lock:
@@ -262,8 +263,47 @@ def bouw(at, pid: int, door: str = 'automatisch') -> dict:
     return {'project': g['naam'], 'company': g['klant'], 'docs': uit, 'ai': AD.beschikbaar() and len(teksten) > 1}
 
 
-def plan(pid: int, reden: str) -> None:
-    """Na een wijziging aan een project: over 5 minuten de documentatie bijwerken (wijzigingen samen één keer)."""
+GEPLAND = 'project-docs-gepland'   # gedeeld {projectId: {due, reason}}: geplande bijwerkingen, ook na een herstart (audit B11)
+
+
+def _gepland(vers: bool = False) -> dict:
+    w = GEDEELD.lees_raw(GEPLAND, 0 if vers else 60)
+    try:
+        return json.loads(w) if w else {}
+    except ValueError:
+        return {}
+
+
+def _gepland_zet(pid: int, due: float | None = None, reden: str = '') -> None:
+    """Geplande bijwerking vastleggen (due) of weghalen (None), zodat hij na een herstart van de app alsnog loopt."""
+    try:
+        g = _gepland(True)
+        if due is None:
+            if str(pid) not in g:
+                return
+            g.pop(str(pid), None)
+        else:
+            g[str(pid)] = {'due': int(due), 'reason': str(reden)[:80]}
+        GEDEELD.schrijf_raw(GEPLAND, json.dumps(g, separators=(',', ':')))
+    except Exception as e:  # noqa: BLE001
+        log.info('Projectdocumentatie %s: planning vastleggen niet gelukt: %s', pid, e)
+
+
+def _fout_vastleggen(pid: int, tekst: str) -> None:
+    """Laatste fout van het automatisch bijwerken bewaren: de projectbalk toont hem (audit B11)."""
+    try:
+        stand = _docs_stand(True)
+        e = stand.get(str(pid)) or {}
+        e['_fout'] = {'at': datetime.now().isoformat(timespec='minutes'), 'text': str(tekst)[:300]}
+        stand[str(pid)] = e
+        _docs_bewaar(stand)
+    except Exception as x:  # noqa: BLE001
+        log.info('Projectdocumentatie %s: fout vastleggen niet gelukt: %s', pid, x)
+
+
+def plan(pid: int, reden: str, wacht: int = 300) -> None:
+    """Na een wijziging aan een project: over 5 minuten de documentatie bijwerken (wijzigingen samen één keer).
+    De planning staat ook gedeeld vast, zodat hij na een herstart alsnog loopt (inhalen); een fout blijft zichtbaar in de balk."""
     from . import h_autotask as A
     from . import h_itglue as IG
     if IG._sleutel() is None:
@@ -279,11 +319,29 @@ def plan(pid: int, reden: str) -> None:
                 bouw(A._at(), int(pid), f'automatisch ({reden})')
             except Exception as e:  # noqa: BLE001
                 log.info('Projectdocumentatie %s automatisch: %s', pid, e)
-        t = threading.Timer(300, achtergrond_fn(werk))
+                _fout_vastleggen(int(pid), str(e))
+            finally:
+                _gepland_zet(int(pid))   # gelopen (gelukt of niet): niet nog eens na een herstart
+        t = threading.Timer(wacht, achtergrond_fn(werk))
         t.daemon = True
         _TIMERS[int(pid)] = t
         t.start()
+    if not oud:   # eerste wijziging in deze ronde: vastleggen (op de achtergrond; de actie zelf wacht er niet op)
+        from .clients import ACHTER_POOL
+        ACHTER_POOL.submit(_gepland_zet, int(pid), time.time() + wacht, reden)
     log.info('Projectdocumentatie %s ingepland (%s)', pid, reden)
+
+
+def inhalen() -> None:
+    """Na het inloggen: bijwerkingen die gepland stonden maar niet meer zijn gelopen (app binnen 5 minuten gesloten) alsnog doen.
+    Alleen wat al ruim over tijd is: een app die nog open staat, doet zijn eigen planning."""
+    from . import h_itglue as IG
+    if IG._sleutel() is None:
+        return
+    nu = time.time()
+    for k, v in _gepland(True).items():
+        if str(k).isdigit() and int((v or {}).get('due') or 0) < nu - 120 and int(k) not in _TIMERS:
+            plan(int(k), f"{(v or {}).get('reason') or 'gepland'}, ingehaald na herstart", 30)
 
 
 @api('doc.project')
@@ -298,8 +356,11 @@ def doc_project(c: Ctx, b: dict) -> dict:
 @api('doc.project.stand')
 def doc_project_stand(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
-    e = _docs_stand().get(str(int(b['projectId']))) or {}
-    return {'at': e.get('_at', ''), 'by': e.get('_door', ''), 'docs': [k for k in e if not k.startswith('_')], 'planned': int(b['projectId']) in _TIMERS}
+    pid = int(b['projectId'])
+    e = _docs_stand().get(str(pid)) or {}
+    f = e.get('_fout') or {}
+    return {'at': e.get('_at', ''), 'by': e.get('_door', ''), 'docs': [k for k in e if not k.startswith('_')],
+            'planned': pid in _TIMERS or str(pid) in _gepland(), 'error': f.get('text', ''), 'errorAt': f.get('at', '')}
 
 
 # ---------------------------------------------------------------- documentatie-overzicht en beheer
@@ -704,15 +765,6 @@ def _archiveer_een(d: dict) -> None:
     else:
         body = {'data': {'type': 'flexible-assets', 'attributes': {'archived': True}}}
         _probeer([('PATCH', f"/flexible_assets/{d['id']}", body), ('PATCH', f"/flexible_assets/{d['id']}/archive", None)], 'asset archiveren')
-
-
-@api('doc.verwijder')
-def doc_verwijder(c: Ctx, b: dict) -> dict:
-    r = doc_bulk(c, {'ids': [b.get('id')], 'actie': 'verwijder'})
-    fout = [x for x in r['results'] if not x['ok']]
-    if fout:
-        raise ApiFout(f"Verwijderen niet gelukt: {fout[0]['error']}")
-    return {}
 
 
 @api('doc.bulk')

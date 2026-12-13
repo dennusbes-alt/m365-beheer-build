@@ -327,6 +327,7 @@ function BijComputers() {
   if (!d) return <Loading text="Printers bij de computers ophalen..." />;
   if (d.error) return <Msg kind="err">{d.error}</Msg>;
   const siteKiezen = () => api('prt.sites', {}, { quiet: true }).then((r) => setSites(r.sites)).catch((e) => toast(e.message, 'e'));
+  const opnieuwBewaren = async (naam) => { const r = await act('prt.driver.bewaren', { driver: naam }, { msg: 'Driver opnieuw bewaren via Datto...' }); if (r) { toast(r.text, 'g'); laad(); } };
   const kiesSite = async (s) => { if (await act('prt.site.kies', { uid: s.uid, name: s.name }, { msg: 'Opslaan...' })) { setSites(null); laad(); } };
   const uitlezen = async (devices) => { const r = await act('prt.inventaris.start', devices ? { devices } : {}, { msg: 'Printers uitlezen via Datto...' }); if (r) { toast(`${r.started} computer(s) worden uitgelezen${r.offline ? `; ${r.offline} staan offline` : ''}.`, 'g'); laad(); } };
   if (!d.site) {
@@ -396,7 +397,7 @@ function BijComputers() {
         <td>{p.drivers.slice(0, 2).map((x) => <div key={x.name}>{x.name}{x.versions.length ? <small> ({x.versions.join(', ')}{x.versions.length > 1 ? ' - verschillende versies' : ''})</small> : ''}
           {x.own && <> <Chip k="g">driver van het merk</Chip></>}
           {p.kind !== 'share' && (d.stored?.[x.name] === 'bewaard' ? <> <Chip k="g" title="Het driverpakket staat in de SharePoint van Justdata en kan altijd naar andere computers">bewaard</Chip></>
-            : d.stored?.[x.name] === 'bezig' ? <> <Chip k="b">wordt bewaard</Chip></> : d.stored?.[x.name] ? <> <Chip k="o" title={d.stored[x.name]}>bewaren mislukt</Chip></> : x.url ? <> <Chip k="g" title={x.url}>downloadlink</Chip></> : null)}</div>)}
+            : d.stored?.[x.name] === 'bezig' ? <> <Chip k="b">wordt bewaard</Chip></> : d.stored?.[x.name] ? <> <Chip k="o" title={d.stored[x.name]}>bewaren mislukt</Chip> <button type="button" className="lnk" title="Het driverpakket opnieuw via Datto ophalen en in de SharePoint van Justdata bewaren" onClick={() => opnieuwBewaren(x.name)}>opnieuw</button></> : x.url ? <> <Chip k="g" title={x.url}>downloadlink</Chip></> : null)}</div>)}
           {p.genericDriver && <div className="prb-advies">Algemene Windows-driver. Beter: de driver van {p.brand || 'het merk'}{p.model ? ` voor de ${p.model}` : ''}.
             {p.vendorUrl && <> <button type="button" className="lnk" onClick={() => api('open.url', { url: p.vendorUrl }).catch(() => null)}>Drivers van {p.brand}</button></>}</div>}
           {p.kind !== 'share' && <button type="button" className="lnk" onClick={() => openModal((close) => <PrinterBewerken p={p} close={close} />).then((r) => r && laad())}>{p.drivers.some((x) => x.own) ? 'driver wijzigen' : 'driver van het merk instellen'}</button>}</td>

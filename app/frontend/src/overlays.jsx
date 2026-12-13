@@ -118,9 +118,16 @@ const icon = { e: XCircle, g: CheckCircle2, '': Info };
 export function Overlays() {
   const s = useStore();
   const ref = useRef(null);
+  // v2.159: de verborgen 'Sluiten' uit de voettekst (zie hieronder). Het kruisje en Esc klikken die knop, zodat het venster
+  // precies zo sluit als die knop deed (bijv. close(true) = de lijst erachter wordt bijgewerkt).
+  const voetSluit = useRef(null);
+  const sluitNu = () => {
+    const b = voetSluit.current;
+    if (b && b.isConnected && !b.disabled) b.click(); else if (s.modal) s.modal.close(undefined);
+  };
   useEffect(() => {
     if (!s.modal) return undefined;
-    const k = (e) => { if (e.key === 'Escape') s.modal.close(undefined); };
+    const k = (e) => { if (e.key === 'Escape') sluitNu(); };
     addEventListener('keydown', k);
     return () => removeEventListener('keydown', k);
   }, [s.modal]);
@@ -167,7 +174,19 @@ export function Overlays() {
         && (b.textContent.trim() === 'Sluiten' || /^Sluiten( \(Esc\))?$/.test(b.getAttribute('title') || '') && !b.textContent.trim()));
       const boven = knoppen.some((b) => !b.closest('.foot'));
       setEigenX(boven);
-      knoppen.forEach((b) => { const dubbel = !boven && b.closest('.foot') && b.textContent.trim() === 'Sluiten' && !b.dataset.bevestig && !b.classList.contains('p') && !b.classList.contains('d'); /* v2.123.4: een bevestigknop 'Sluiten' nooit verbergen */ b.style.display = dubbel ? 'none' : ''; });
+      // v2.159: ook een blauwe (primaire) 'Sluiten' onderin verdwijnt; het kruisje rechtsboven voert die knop uit (sluitNu).
+      // Nooit verborgen: een bevestigknop (data-bevestig) of een rode knop. Een voettekst die daardoor leeg is, verdwijnt ook.
+      let verborgen = null;
+      knoppen.forEach((b) => {
+        const dubbel = !boven && b.closest('.foot') && b.textContent.trim() === 'Sluiten' && !b.dataset.bevestig && !b.classList.contains('d'); /* v2.123.4: een bevestigknop 'Sluiten' nooit verbergen */
+        b.style.display = dubbel ? 'none' : '';
+        if (dubbel && !verborgen) verborgen = b;
+      });
+      voetSluit.current = verborgen;
+      el.querySelectorAll('.foot').forEach((f) => {
+        const leeg = f.children.length > 0 && [...f.children].every((c) => c.style.display === 'none') && !f.textContent.replace(/Sluiten/g, '').trim();
+        f.style.display = leeg ? 'none' : '';
+      });
     };
     kijk();
     const mo = new MutationObserver(kijk);
@@ -191,7 +210,7 @@ export function Overlays() {
       {s.modal && (
         <div className={'modal' + (s.modal.xl ? ' xl' : s.modal.wide ? ' wide' : '')}>{/* v2.104.11: klikken naast het venster sluit het niet meer (je raakte je invoer kwijt); sluiten = knop of Esc */}
           <div ref={ref} role="dialog" aria-modal="true">
-            {!eigenX && <button type="button" className="modal-x" onClick={() => s.modal.close(undefined)} title="Sluiten (Esc)"><X size={15} /> Sluiten</button>}
+            {!eigenX && <button type="button" className="modal-x" onClick={sluitNu} title="Sluiten (Esc)" aria-label="Sluiten"><X size={18} /></button>}
             {s.modal.render(s.modal.close)}</div>
         </div>
       )}

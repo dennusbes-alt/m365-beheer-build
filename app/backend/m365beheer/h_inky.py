@@ -496,12 +496,6 @@ def ik_gemeld(c: Ctx, b: dict) -> dict:
             'canAct': _mag('reported_mail', 'execute', 'remediate'), 'console': CONSOLE.get((_sleutels() or {}).get('region', 'eu'))}
 
 
-@api('ik.gemeld.detail')
-def ik_gemeld_detail(c: Ctx, b: dict) -> dict:
-    _zet_auth(c)
-    return {'record': _record(_req('GET', f"/beta/teams/{b['teamId']}/reported_mail/{b['id']}"))}
-
-
 def _vergeet_gemeld() -> None:
     with _lock:
         for k in [k for k in _CACHE if isinstance(k, tuple) and k[0] == 'gemeld']:

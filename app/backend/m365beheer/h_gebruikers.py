@@ -462,26 +462,52 @@ def user_create(c: Ctx, b: dict) -> dict:
     for k, v in (('title', 'jobTitle'), ('dept', 'department'), ('office', 'officeLocation'), ('mobile', 'mobilePhone')):
         if b.get(k):
             p[v] = b[k]
+    # M11: groepen ophalen vóór het aanmaken; mislukt dat, dan is er nog geen half account (opnieuw proberen gaf 'bestaat al')
+    gr = {g['id']: g for g in C.groepen(c, vers=not b.get('bulk'))} if b.get('groups') else {}   # bij bulk: groepenlijst uit de cache
+    skus = [s for s in (b.get('skus') or ([b['sku']] if b.get('sku') else [])) if s]
     nieuw = c.g.post('/users', p)
     c.L(f'Gebruiker {upn} aangemaakt.')
     from .h_inlog import nieuw_m365   # meteen op het ticket, niet pas na het wachten op het postvak
-    inlog = nieuw_m365(c, upn, b, len([s for s in (b.get('skus') or ([b['sku']] if b.get('sku') else [])) if s]))
+    inlog = nieuw_m365(c, upn, b, len(skus))
+    gedaan = {'account'}
+    try:   # M11: wat na het aanmaken misgaat komt als probleem in het resultaat; het account bestaat dan al
+        gedaan |= _na_aanmaken(c, b, upn, nieuw, gr, skus, problemen)
+    except Exception as e:  # noqa: BLE001
+        c.L(f'FOUT na het aanmaken: {e}')
+        problemen.append(f'Gestopt na het aanmaken van het account: {e}. Het account bestaat; maak de rest af via Gebruikers beheren.')
+    # M6: 'gedaan' = de stappen van de afvinklijst die helemaal gelukt zijn; licFout = de gekozen licentie(s) niet (allemaal) toegewezen
+    return {'upn': upn, 'id': nieuw['id'], 'problems': problemen, 'inlog': inlog, 'gedaan': sorted(gedaan), 'licFout': not skus or 'licentie' not in gedaan}
+
+
+def _na_aanmaken(c: Ctx, b: dict, upn: str, nieuw: dict, gr: dict, skus: list[str], problemen: list[str]) -> set:
+    """Licenties, groepen en gedeelde postvakken na het aanmaken van het account. Geeft de afvinklijst-sleutels van wat helemaal gelukt is."""
+    gedaan: set = set()
     u = {'id': nieuw['id'], 'userPrincipalName': upn}
-    heeft_lic = False
-    skus = [s for s in (b.get('skus') or ([b['sku']] if b.get('sku') else [])) if s]
+    gelukt: list[str] = []
     if skus:
         try:
-            c.g.post(f"/users/{nieuw['id']}/assignLicense", {'addLicenses': [{'skuId': s, 'disabledPlans': []} for s in skus], 'removeLicenses': []})
-            c.L(f'{len(skus)} licentie(s) toegewezen.')
-            heeft_lic = True
-        except ApiFout as e:
-            c.L(f'FOUT licentie: {e}')
-            problemen.append(f'Licentie: {e}')
-    gr = {g['id']: g for g in C.groepen(c, vers=not b.get('bulk'))}   # bij bulk: groepenlijst uit de cache
+            namen = {x['id']: x['name'] for x in C.licenties(c)}
+        except ApiFout:
+            namen = {}
+        for s in skus:   # M9: per licentie, zodat een licentie zonder vrije plek de andere niet tegenhoudt
+            try:
+                c.g.post(f"/users/{nieuw['id']}/assignLicense", {'addLicenses': [{'skuId': s, 'disabledPlans': []}], 'removeLicenses': []})
+                gelukt.append(s)
+            except ApiFout as e:
+                c.L(f'FOUT licentie {namen.get(s, s)}: {e}')
+                problemen.append(f'Licentie {namen.get(s, s)}: {e}')
+        if gelukt:
+            c.L(f'{len(gelukt)} licentie(s) toegewezen.')
+        if len(gelukt) == len(skus):
+            gedaan.add('licentie')
+    heeft_lic = bool(gelukt)
+    groep_fout = postvak_fout = False
     wacht = []
     for gid in b.get('groups') or []:
         g = gr.get(gid)
         if not g:
+            groep_fout = True
+            problemen.append('Een gekozen groep bestaat niet meer en is overgeslagen.')
             continue
         if g['type'] in ('M365', 'Beveiliging'):
             try:
@@ -490,18 +516,20 @@ def user_create(c: Ctx, b: dict) -> dict:
             except ApiFout as e:
                 c.L(f"FOUT groep {g['name']}: {e}")
                 problemen.append(f"Groep {g['name']}: {e}")
+                groep_fout = True
         else:
             wacht.append(g)
     smb = list(b.get('shared') or [])
     try:
         postvak = {x['id'] for x in C.licenties(c) if x.get('mailbox')}
-        heeft_mail = heeft_lic and any(s in postvak for s in skus)
+        heeft_mail = heeft_lic and any(s in postvak for s in gelukt)
     except ApiFout:
         heeft_mail = heeft_lic
     if (wacht or smb) and heeft_lic and not heeft_mail:   # bijv. alleen een Cloud PC- of Copilot-licentie: er komt nooit een postvak
         c.L('Geen postvak: de gekozen licentie bevat geen Exchange. Distributielijsten en gedeelde postvakken overgeslagen.')
         reden = 'overgeslagen, de gekozen licentie bevat geen Exchange-postvak (nodig: bijv. Exchange Online, Business Basic/Standard/Premium, E3/E5, A1/A3)'
         problemen += [f"{g['name']}: {reden}" for g in wacht] + [f'Gedeeld postvak {sm}: {reden}' for sm in smb]
+        groep_fout, postvak_fout = groep_fout or bool(wacht), postvak_fout or bool(smb)
         wacht, smb = [], []
     if wacht or smb:
         if heeft_lic and c.exo_ok:
@@ -514,6 +542,7 @@ def user_create(c: Ctx, b: dict) -> dict:
                     except ApiFout as e:
                         c.L(f"FOUT {g['name']}: {e}")
                         problemen.append(f"Groep {g['name']}: {e}")
+                        groep_fout = True
                 for sm in smb:
                     try:
                         rr = (b.get('sharedRights') or {}).get(sm) or {}   # per postvak (bij kopiëren van een medewerker)
@@ -523,12 +552,19 @@ def user_create(c: Ctx, b: dict) -> dict:
                     except ApiFout as e:
                         c.L(f'FOUT {sm}: {e}')
                         problemen.append(f'Gedeeld postvak {sm}: {e}')
+                        postvak_fout = True
             else:
                 c.L('Het postvak bestaat na 10 minuten nog niet; de gebruiker is wel aangemaakt.')
                 problemen += [f"{g['name']}: nog niet toegevoegd, het postvak bestond na 10 minuten nog niet (later toevoegen via Gebruikers beheren)" for g in wacht] + [f'Gedeeld postvak {sm}: nog niet toegevoegd, het postvak bestond na 10 minuten nog niet (later toevoegen via Gebruikers beheren)' for sm in smb]
+                groep_fout, postvak_fout = groep_fout or bool(wacht), postvak_fout or bool(smb)
         else:
             problemen += [f"Overgeslagen (geen mailbox/Exchange): {g['name']}" for g in wacht] + [f'Overgeslagen (geen mailbox/Exchange): {sm}' for sm in smb]
-    return {'upn': upn, 'id': nieuw['id'], 'problems': problemen, 'inlog': inlog}
+            groep_fout, postvak_fout = groep_fout or bool(wacht), postvak_fout or bool(smb)
+    if b.get('groups') and not groep_fout:
+        gedaan.add('groepen')
+    if b.get('shared') and not postvak_fout:
+        gedaan.add('postvakken')
+    return gedaan
 
 
 def _bytes(tekst: str) -> float:
@@ -541,61 +577,101 @@ def offboard(c: Ctx, b: dict) -> dict:
     u = c.g.get(f"/users/{b['id']}?$select=id,displayName,userPrincipalName,assignedLicenses,licenseAssignmentStates")
     upn = u['userPrincipalName']
     naam = u.get('displayName') or upn
-    if b.get('shared'):
-        x = c.x
-        if not b.get('force'):
-            try:
-                st = x.een('Get-MailboxStatistics', Identity=upn) or {}
-                if _bytes(str(st.get('TotalItemSize', ''))) > 50 * 1024 ** 3:
-                    return {'confirm': 'Het postvak is groter dan 50 GB. Een gedeeld postvak boven 50 GB heeft een licentie nodig. Toch doorgaan?'}
-            except ApiFout:
-                pass
-        x.run('Set-Mailbox', Identity=upn, Type='Shared')
-        c.L('Postvak is nu een gedeeld postvak.')
-        for a in b.get('access') or []:
-            try:
-                C.gedeeld_rechten(c, upn, str(a), bool(b.get('full')), bool(b.get('send')), bool(b.get('auto')))
-                c.L(f'Toegang gegeven aan {a}.')
-            except ApiFout as e:
-                c.L(f'FOUT toegang {a}: {e}')
-    if b.get('rename'):
-        voor = str(b['rename'])
-        if not naam.startswith(voor.strip()):
-            nieuw = (voor + naam).strip()
-            c.g.patch(f"/users/{u['id']}", {'displayName': nieuw})
-            c.L(f'Naam gewijzigd naar: {nieuw}')
-        else:
-            c.L('De naam heeft deze tekst al, niet opnieuw hernoemd.')
-    if b.get('block'):
-        c.g.patch(f"/users/{u['id']}", {'accountEnabled': False})
-        c.L('Aanmelden geblokkeerd.')
-    if b.get('block') or b.get('revoke'):
-        C.intrekken(c, u['id'])
-        c.L('Alle sessies afgemeld: de gebruiker moet opnieuw inloggen.')
-    if b.get('groups'):
-        gr = {g['id']: g for g in C.groepen(c, vers=True)}
-        for gid in _lid_van(c, u['id']):
-            g = gr.get(gid)
-            if not g:
-                continue
-            if not g['edit']:
-                c.L(f"Overgeslagen (niet wijzigbaar): {g['name']}")
-                continue
-            try:
-                C.lid_verwijderen(c, g['type'], g['id'], g['mail'], u)
-                c.L(f"Verwijderd uit {g['name']}.")
-            except ApiFout as e:
-                c.L(f"FOUT {g['name']}: {e}")
-    if b.get('licenses'):
-        alle = u.get('assignedLicenses') or []
-        direct = sorted({s['skuId'] for s in u.get('licenseAssignmentStates') or [] if not s.get('assignedByGroup')})
-        if direct:
-            c.g.post(f"/users/{u['id']}/assignLicense", {'addLicenses': [], 'removeLicenses': direct})
-            c.L(f'{len(direct)} licentie(s) verwijderd.')
-        rest = len(alle) - len(direct)
-        if rest > 0:
-            c.L(f'Let op: {rest} licentie(s) komen via een groep en vervallen zodra de gebruiker uit die groep is.')
-        if not alle:
-            c.L('De gebruiker had geen licenties.')
-    c.L(f'KLAAR: {naam} is uit dienst gemeld.')
-    return {}
+    problemen: list[str] = []   # M11: wat niet (helemaal) lukte, voor het scherm
+    gedaan: list[str] = []      # M11: wat al gedaan is, ook als een latere stap misgaat
+    sleutels: set = set()       # M6: afvinklijst-sleutels van wat helemaal gelukt is
+    afgemeld = False
+    stap = ''
+    try:
+        if b.get('shared'):
+            x = c.x
+            if not b.get('force'):
+                try:
+                    st = x.een('Get-MailboxStatistics', Identity=upn) or {}
+                    if _bytes(str(st.get('TotalItemSize', ''))) > 50 * 1024 ** 3:
+                        return {'confirm': 'Het postvak is groter dan 50 GB. Een gedeeld postvak boven 50 GB heeft een licentie nodig. Toch doorgaan?'}
+                except ApiFout:
+                    pass
+            stap = 'postvak omzetten naar gedeeld postvak'
+            x.run('Set-Mailbox', Identity=upn, Type='Shared')
+            c.L('Postvak is nu een gedeeld postvak.')
+            gedaan.append('postvak omgezet naar gedeeld postvak')
+            toegang_ok = True
+            for a in b.get('access') or []:
+                try:
+                    C.gedeeld_rechten(c, upn, str(a), bool(b.get('full')), bool(b.get('send')), bool(b.get('auto')))
+                    c.L(f'Toegang gegeven aan {a}.')
+                except ApiFout as e:
+                    c.L(f'FOUT toegang {a}: {e}')
+                    problemen.append(f'Toegang tot het postvak voor {a}: {e}')
+                    toegang_ok = False
+            if toegang_ok:
+                sleutels.add('postvak')
+        if b.get('rename'):
+            stap = 'naam wijzigen'
+            voor = str(b['rename'])
+            if not naam.startswith(voor.strip()):
+                nieuw = (voor + naam).strip()
+                c.g.patch(f"/users/{u['id']}", {'displayName': nieuw})
+                c.L(f'Naam gewijzigd naar: {nieuw}')
+                gedaan.append('naam gewijzigd')
+            else:
+                c.L('De naam heeft deze tekst al, niet opnieuw hernoemd.')
+        if b.get('block'):
+            stap = 'aanmelden blokkeren'
+            c.g.patch(f"/users/{u['id']}", {'accountEnabled': False})
+            c.L('Aanmelden geblokkeerd.')
+            gedaan.append('aanmelden geblokkeerd')
+            sleutels.add('blokkeren')
+        if b.get('block') or b.get('revoke'):
+            stap = 'sessies afmelden'
+            C.intrekken(c, u['id'])
+            c.L('Alle sessies afgemeld: de gebruiker moet opnieuw inloggen.')
+            gedaan.append('alle sessies afgemeld')
+            afgemeld = True   # M6: de stap 'sessies afgemeld en wachtwoord gewijzigd' is pas klaar na een nieuw wachtwoord (M16)
+        if b.get('groups'):
+            stap = 'uit groepen halen'
+            gr = {g['id']: g for g in C.groepen(c, vers=True)}
+            groep_ok = True
+            for gid in _lid_van(c, u['id']):
+                g = gr.get(gid)
+                if not g:
+                    continue
+                if not g['edit']:
+                    c.L(f"Overgeslagen (niet wijzigbaar): {g['name']}")
+                    problemen.append(f"Groep {g['name']}: niet te wijzigen vanuit de app (bijv. dynamisch of uit de lokale AD), nog lid")
+                    groep_ok = False
+                    continue
+                try:
+                    C.lid_verwijderen(c, g['type'], g['id'], g['mail'], u)
+                    c.L(f"Verwijderd uit {g['name']}.")
+                except ApiFout as e:
+                    c.L(f"FOUT {g['name']}: {e}")
+                    problemen.append(f"Groep {g['name']}: {e}")
+                    groep_ok = False
+            gedaan.append('uit groepen gehaald' + ('' if groep_ok else ' (niet allemaal)'))
+            if groep_ok:
+                sleutels.add('groepen')
+        if b.get('licenses'):
+            stap = 'licenties verwijderen'
+            alle = u.get('assignedLicenses') or []
+            direct = sorted({s['skuId'] for s in u.get('licenseAssignmentStates') or [] if not s.get('assignedByGroup')})
+            if direct:
+                c.g.post(f"/users/{u['id']}/assignLicense", {'addLicenses': [], 'removeLicenses': direct})
+                c.L(f'{len(direct)} licentie(s) verwijderd.')
+                gedaan.append(f'{len(direct)} licentie(s) verwijderd')
+            rest = len(alle) - len(direct)
+            if rest > 0:
+                c.L(f'Let op: {rest} licentie(s) komen via een groep en vervallen zodra de gebruiker uit die groep is.')
+                problemen.append(f'{rest} licentie(s) komen via een groep en vervallen pas als de gebruiker uit die groep is.')
+            if not alle:
+                c.L('De gebruiker had geen licenties.')
+    except ApiFout as e:
+        if not gedaan:
+            raise
+        # M11: halverwege mislukt: zeg wat al gedaan is en wat niet meer is uitgevoerd
+        c.L(f'FOUT bij {stap}: {e}')
+        raise ApiFout(f"{naam} is maar deels uit dienst gemeld. Al gedaan: {'; '.join(gedaan)}. Mislukt bij {stap}: {e}. De stappen daarna zijn niet "
+                      'uitgevoerd. Los de oorzaak op en voer Uit dienst opnieuw uit; wat al gedaan is gaat dan gewoon goed.') from e
+    c.L(f'KLAAR: {naam} is uit dienst gemeld.' + (f' Let op: {len(problemen)} punt(en) niet gelukt.' if problemen else ''))
+    return {'problems': problemen, 'done': gedaan, 'gedaan': sorted(sleutels), 'afgemeld': afgemeld}

@@ -83,7 +83,7 @@ export default function Servicedesk() {
   const actief = tabs.some(([k]) => k === tab) ? tab : standaard;
   return (
     <div className="klanten breed">
-      <Hero icon={Headset} titel="Servicedesk" acties={o.configured ? <Btn v={actief === 'nieuw' ? '' : 'p'} icon={Plus} onClick={() => setTab('nieuw')}>Nieuw ticket</Btn> : null} sub={`${o.me ? `Ingelogd in Autotask als ${o.me.name}` : 'Autotask'} · IT Glue ${o.itglue ? 'gekoppeld' : 'niet gekoppeld'}${rol.niveau ? ` · jij werkt als ${rol.niveau.toUpperCase()}` : ''}`} />
+      <Hero icon={Headset} titel="Servicedesk" acties={o.configured ? <Btn v={/* v2.159: een tabblad met een eigen hoofdknop (to-do, capaciteit, klantdashboard) houdt die als enige blauw */ ['nieuw', 'todo', 'capaciteit', 'klant'].includes(actief) ? '' : 'p'} icon={Plus} onClick={() => setTab('nieuw')}>Nieuw ticket</Btn> : null} sub={`${o.me ? `Ingelogd in Autotask als ${o.me.name}` : 'Autotask'} · IT Glue ${o.itglue ? 'gekoppeld' : 'niet gekoppeld'}${rol.niveau ? ` · jij werkt als ${rol.niveau.toUpperCase()}` : ''}`} />
       {!o.configured ? <Msg kind="info">Autotask is nog niet gekoppeld. De app-beheerder koppelt dit onder het tabblad Autotask.</Msg> : (
         <>
           {o.error && <Msg kind="warn">{o.error}</Msg>}
@@ -195,7 +195,7 @@ function NieuwTicket({ o, itglue }) {
               <label className="f">Beschrijving</label>
               <textarea rows={6} style={{ width: '100%' }} value={tekst} onChange={(e) => setTekst(e.target.value)} placeholder="Wat is de vraag of het probleem? Wie, wat, sinds wanneer?" />
               <div className="foot" style={{ justifyContent: 'space-between' }}>
-                <span className="hint" style={{ margin: 0, display: 'flex', gap: 6, alignItems: 'center' }}><Clock size={14} />Op jouw naam, met direct 15 minuten geboekt.</span>
+                <span className="hint" style={{ margin: 0, display: 'flex', gap: 6, alignItems: 'center' }}><Clock size={14} />Op jouw naam; de timer loopt vanaf nu. De tijd boek je bij afronden (minimaal een kwartier).</span>
                 <Btn v="p" icon={Ticket} disabled={!kan} onClick={maak}>Ticket aanmaken</Btn>
               </div>
             </>)}
@@ -219,28 +219,46 @@ export function afvinklijst(t) {
 }
 
 function Afvinklijst({ t, close }) {
+  // M7: meerdere medewerkers op een ticket = een afvinklijst per medewerker
   const [d, setD] = useState(null);
-  useEffect(() => { api('lijst.ticket', { ticketId: t.id }, { quiet: true }).then((r) => setD(r.list || { leeg: true })).catch((e) => setD({ error: e.message })); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const [welke, setWelke] = useState(0);
+  useEffect(() => {
+    api('lijst.ticket', { ticketId: t.id }, { quiet: true })
+      .then((r) => setD(r.lists?.length ? { lists: r.lists } : r.list ? { lists: [r.list] } : { leeg: true }))
+      .catch((e) => setD({ error: e.message }));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const l = d?.lists ? d.lists[Math.min(welke, d.lists.length - 1)] : null;
   const vink = async (i, done) => {
-    setD((x) => ({ ...x, items: x.items.map((y, j) => (j === i ? { ...y, done } : y)) }));
-    const r = await act('lijst.vink', { ticketId: t.id, index: i, done }, { nobusy: true, quiet: true });
-    if (r) { setD(r.list); if (r.errors?.length) toast(`Afgevinkt in Autotask; ${r.errors.join('; ')}`, 'e'); }
+    const key = l.key;
+    const zet = (lijst) => setD((x) => ({ ...x, lists: x.lists.map((y) => (y.key === key ? lijst(y) : y)) }));
+    zet((y) => ({ ...y, items: y.items.map((z, j) => (j === i ? { ...z, done } : z)) }));
+    const r = await act('lijst.vink', { ticketId: t.id, index: i, done, key }, { nobusy: true, quiet: true });
+    if (r) {
+      if (r.lists?.length) setD((x) => ({ ...x, lists: r.lists })); else zet(() => r.list);
+      if (r.errors?.length) toast(`Afgevinkt in Autotask; ${r.errors.join('; ')}`, 'e');
+    }
   };
-  const klaar = d?.items ? d.items.filter((x) => x.done).length : 0;
+  const klaar = l?.items ? l.items.filter((x) => x.done).length : 0;
   return (
     <>
-      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><ListChecks size={18} />Afvinklijst{d?.medewerker ? `: ${d.soort === 'nieuw' ? 'nieuwe medewerker' : 'uit dienst'} ${d.medewerker}` : ''}</h3>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><ListChecks size={18} />Afvinklijst{l?.medewerker ? `: ${l.soort === 'nieuw' ? 'nieuwe medewerker' : 'uit dienst'} ${l.medewerker}` : ''}</h3>
       <div className="hint" style={{ marginTop: 0 }}>Ticket {t.number} · {t.company}. Afvinken werkt de checklist in Autotask, de lijst in de ticketbeschrijving en IT Glue bij.</div>
       {!d ? <Loading text="Afvinklijst ophalen..." /> : d.error ? <Msg kind="warn">{d.error}</Msg> : d.leeg ? <div className="hint">Dit ticket heeft geen afvinklijst.</div> : <>
-        <div className="pr-balk" style={{ margin: '6px 0 10px' }}><i style={{ width: `${Math.round((klaar / d.items.length) * 100)}%` }} /></div>
-        <div className="hint" style={{ margin: '0 0 6px' }}>{klaar} van {d.items.length} gedaan</div>
-        {d.items.map((x, i) => (
+        {d.lists.length > 1 && (
+          <div className="btns" style={{ margin: '4px 0 8px' }}>
+            {d.lists.map((x, n) => (
+              <Kies key={x.key || n} on={x === l} onClick={() => setWelke(n)}>
+                {x.soort === 'nieuw' ? 'Nieuw' : 'Uit dienst'}: {x.medewerker} ({x.items.filter((y) => y.done).length}/{x.items.length})</Kies>))}
+          </div>)}
+        <div className="pr-balk" style={{ margin: '6px 0 10px' }}><i style={{ width: `${Math.round((klaar / l.items.length) * 100)}%` }} /></div>
+        <div className="hint" style={{ margin: '0 0 6px' }}>{klaar} van {l.items.length} gedaan</div>
+        {l.items.map((x, i) => (
           <label key={i} className="lv-item"><input type="checkbox" checked={x.done} onChange={(e) => vink(i, e.target.checked)} /><span className={x.done ? 'af' : ''}>{x.tekst}</span></label>))}
-        {d.igUrl && <div style={{ marginTop: 8 }}><button className="linkknop" onClick={() => open(d.igUrl)}><ExternalLink size={12} /> Afvinklijst in IT Glue</button></div>}
+        {l.igUrl && <div style={{ marginTop: 8 }}><button className="linkknop" onClick={() => open(l.igUrl)}><ExternalLink size={12} /> Afvinklijst in IT Glue</button></div>}
         <div className="btns" style={{ marginTop: 10 }}>
-          {d.soort === 'nieuw' ? <Btn s icon={KeyRound} onClick={() => licentieAanvragen(t, 1)}>Licentie aanvragen (Pax8)</Btn>
+          {l.soort === 'nieuw' ? <Btn s icon={KeyRound} onClick={() => licentieAanvragen(t, 1)}>Licentie aanvragen (Pax8)</Btn>
             : <Btn s icon={KeyRound} onClick={() => licentieAanvragen(t, -1)} title="Vraag de directie om de licentie(s) in Pax8 af te zeggen en het contract te minnen">Licentie -1 aanvragen (Pax8)</Btn>}
-          {d.soort === 'nieuw' ? <Btn s icon={Phone} onClick={() => telefonieAanvragen(t, 1)}>Telefonie aanvragen (IPOne)</Btn>
+          {l.soort === 'nieuw' ? <Btn s icon={Phone} onClick={() => telefonieAanvragen(t, 1)}>Telefonie aanvragen (IPOne)</Btn>
             : <Btn s icon={Phone} onClick={() => telefonieAanvragen(t, -1)} title="Vraag de directie om vaste telefonie of mobiel bij IPOne op te zeggen">Telefonie opzeggen (IPOne)</Btn>}
         </div>
       </>}
@@ -775,8 +793,8 @@ function MijnTickets({ itglue, ai, queue = 'l1' }) {
       {/* v2.157: niets op jouw naam = geen lege tegels en filters, maar een vervolgstap */}
       {!alle.length && !focus && !fout && <Leeg icon={PartyPopper} titel="Je hebt geen open tickets. Lekker bezig!"
         uitleg="Tickets die aan jou worden toegewezen verschijnen hier vanzelf. Tijd over? Pak er een op uit de queue.">
-        <Btn s v="p" onClick={() => window.dispatchEvent(new CustomEvent('jd-naar', { detail: { tab: queue } }))}>Naar de queue</Btn>
-        <Btn s icon={Plus} onClick={() => window.dispatchEvent(new CustomEvent('jd-naar', { detail: { tab: 'nieuw' } }))}>Nieuw ticket</Btn></Leeg>}
+        {/* v2.159: 'Nieuw ticket' staat al blauw in de kop */}
+        <Btn s onClick={() => window.dispatchEvent(new CustomEvent('jd-naar', { detail: { tab: queue } }))}>Naar de queue</Btn></Leeg>}
       {(alle.length > 0 || focus) && <>
       {/* Werkvoorraad: elk ticket staat in precies één bak, van boven naar beneden in de volgorde waarin je ze oppakt */}
       <div className="mt-bord">

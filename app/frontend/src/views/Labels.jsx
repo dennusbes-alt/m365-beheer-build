@@ -71,7 +71,7 @@ export default function Labels() {
       {((d && !d.error && d.labels.length > 0) || uit?.ok > 0) && <section className="lab-kaart">
         <h3 style={{ display: 'flex', gap: 6, alignItems: 'center' }}><Megaphone size={17} />Uitleg aan de medewerkers</h3>
         <div className="hint" style={{ marginTop: 0 }}>Labels veranderen het werk van iedereen. Stuur de medewerkers een aankondiging met een complete handleiding (PDF): per label wanneer je het gebruikt, met voorbeelden, wat je ziet in Word en Outlook, het standaardlabel, verplicht kiezen en wat versleuteling betekent. Met de labels die hier zijn ingesteld; je kunt hem ook inplannen op de dag dat de labels live gaan.</div>
-        <div className="btns" style={{ marginTop: 6 }}><Btn v="p" icon={Megaphone} onClick={async () => { const m = await import('../Aankondigen.jsx'); m.aankondigen({ product: 'u:labels', velden: uit?.plan ? { labelplan: uit.plan } : {} }); }}>Aankondiging met handleiding</Btn></div>
+        <div className="btns" style={{ marginTop: 6 }}><Btn icon={Megaphone} onClick={async () => { const m = await import('../Aankondigen.jsx'); m.aankondigen({ product: 'u:labels', velden: uit?.plan ? { labelplan: uit.plan } : {} }); }}>Aankondiging met handleiding</Btn></div>
       </section>}
     </div>);
 }

@@ -800,53 +800,11 @@ def lic_weg(c: Ctx, b: dict) -> dict:
 
 # ---------------------------------------------------------------- wijzigingen per maand (Ready to Invoice = de 'bak')
 # Bij Justdata is Ready to Invoice in Autotask geen facturatiestap: het is 'afgerond, met een licentie- of telefoniewijziging'.
-# Vroeger verzamelde die status de wijzigingen van de maand om ze handmatig na te lopen. In de app staat dat overzicht hier:
-# alle afgeronde licentie- en telefonieaanvragen van een maand per klant, plus de tickets die nog op Ready to Invoice staan.
+# Vroeger verzamelde die status de wijzigingen van de maand om ze handmatig na te lopen. Dat overzicht staat nu in
+# Wijzigingen (h_wijzigingen, lic.mw.*); hier blijft alleen het op Complete zetten van nagelopen tickets.
 # Facturatie verandert niet: dat blijft uurtje-factuurtje en producten (geen licenties of telefonie).
 
-def _maand(code: str | None) -> tuple[str, float, float]:
-    nu = datetime.now()
-    if code and len(str(code)) == 7 and str(code)[4] == '-':
-        j, m = int(str(code)[:4]), int(str(code)[5:7])
-    else:
-        j, m = nu.year, nu.month
-    van = datetime(j, m, 1)
-    tot = datetime(j + (m == 12), m % 12 + 1, 1)
-    return f'{j}-{m:02d}', van.timestamp(), tot.timestamp()
-
-
-@api('lic.wijzigingen')
-def lic_wijzigingen(c: Ctx, b: dict) -> dict:
-    """{month?: 'JJJJ-MM'}: afgeronde licentie- en telefoniewijzigingen van die maand per klant (+ en -), en de tickets op Ready to Invoice."""
-    from . import h_autotask as A
-    from .h_management import _in
-    _zet_auth(c)
-    code, van, tot = _maand(b.get('month'))
-    rijen = [x for x in _stand(bool(b.get('fresh'))) if x.get('status') == 'afgerond' and van <= (x.get('doneTs') or 0) < tot]
-    klanten: dict = {}
-    for x in sorted(rijen, key=lambda x: x.get('doneTs') or 0):
-        k = klanten.setdefault(x.get('companyId'), {'id': x.get('companyId'), 'name': x.get('company') or '', 'items': [], 'plus': 0, 'min': 0})
-        k['items'].append({k_: x.get(k_) for k_ in ('id', 'product', 'qty', 'soort', 'forWho', 'ticketId', 'ticketNumber', 'by', 'doneBy', 'doneAt', 'result', 'termLabel')})
-        k['plus' if (x.get('qty') or 0) > 0 else 'min'] += abs(x.get('qty') or 0)
-    rti, rti_fout = [], ''
-    try:
-        at = A._at()
-        st = A.eindstatussen(at).get('invoice')
-        if st is not None:
-            t = at.query('Tickets', [{'op': 'eq', 'field': 'status', 'value': st}], ['id', 'ticketNumber', 'title', 'companyID', 'lastActivityDate', 'completedDate'], 500)
-            namen = {y['id']: y.get('companyName') or '' for y in _in(at, 'Companies', {y.get('companyID') for y in t}, ['id', 'companyName'])}
-            from .h_servicedesk import _link
-            rti = sorted([{'id': y['id'], 'number': y.get('ticketNumber') or '', 'title': y.get('title') or '', 'company': namen.get(y.get('companyID'), ''),
-                           'date': str(y.get('completedDate') or y.get('lastActivityDate') or '')[:10], 'url': _link(at, y['id'])} for y in t],
-                         key=lambda y: (y['company'].lower(), y['date']))
-    except ApiFout as e:
-        rti_fout = str(e)[:200]
-    lijst = sorted(klanten.values(), key=lambda k: k['name'].lower())
-    return {'month': code, 'customers': lijst, 'readyToInvoice': rti, 'rtiError': rti_fout, 'canClose': is_directie(c.staat),
-            'totals': {'licenses': sum(1 for x in rijen if not is_tel(x)), 'phone': sum(1 for x in rijen if is_tel(x)), 'customers': len(lijst)}}
-
-
-@api('lic.rti.klaar')
+# Geen eigen actie meer (audit X2): Wijzigingen > 'Geen wijziging' (lic.mw.geen) roept dit aan.
 def lic_rti_klaar(c: Ctx, b: dict) -> dict:
     """{ids}: wijzigingen nagelopen: tickets van Ready to Invoice naar Complete (directie). Er wordt niets gefactureerd."""
     from . import h_autotask as A
@@ -856,15 +814,24 @@ def lic_rti_klaar(c: Ctx, b: dict) -> dict:
     st = A.eindstatussen(at).get('complete')
     if st is None:
         raise ApiFout('De status Complete is niet gevonden in Autotask.')
-    ok, fout = 0, []
-    for i in [int(x) for x in (b.get('ids') or []) if str(x).isdigit()][:200]:
+    from .h_facturatie import tickets_met_open_facturatie
+    ids = [int(x) for x in (b.get('ids') or []) if str(x).isdigit()][:200]
+    open_f = tickets_met_open_facturatie() if ids else set()   # audit C7: zelfde controle als bij Verwerkt in Exact, andersom
+    if open_f is None:
+        raise ApiFout('Facturatie kon niet worden nagekeken (staan er nog uren of producten open?). Probeer het zo opnieuw; er is niets gewijzigd.')
+    ok, fout, blijft = 0, [], []
+    for i in ids:
+        if i in open_f:
+            blijft.append(str(i))
+            continue
         try:
             at.req('PATCH', 'Tickets', {'id': i, 'status': st})
             ok += 1
         except ApiFout as e:
             fout.append(f'{i}: {str(e)[:120]}')
-    c.L(f"Wijzigingen nagelopen: {ok} ticket(s) van Ready to Invoice naar Complete" + (f", {len(fout)} niet gelukt" if fout else '') + '.')
-    return {'ok': ok, 'errors': fout}
+    c.L(f"Wijzigingen nagelopen: {ok} ticket(s) van Ready to Invoice naar Complete" + (f", {len(fout)} niet gelukt" if fout else '')
+        + (f", {len(blijft)} blijft op Ready to Invoice (nog open in Facturatie)" if blijft else '') + '.')
+    return {'ok': ok, 'errors': fout, 'kept': blijft}
 
 
 # ---------------------------------------------------------------- afronden als licentie-/telefoniewijziging (Ready to Invoice)

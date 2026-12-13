@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ClipboardCheck, LogOut, Mailbox, ListChecks, Ticket, UserMinus, UserRound } from 'lucide-react';
 import { act } from '../api.js';
 import { Msg, ask, toast } from '../overlays.jsx';
-import { clearCache, doorgeven, getUsers, naast, openTicket, useApp } from '../store.jsx';
+import { clearCache, doorgegeven, getUsers, naast, openTicket, useApp } from '../store.jsx';
 import { useProcedure, verderMetProcedure } from '../TelProc.jsx';
 import { Avatar, Btn, Card, Check, CheckList, Loading, Picker } from '../ui.jsx';
 import { MyGlueStap, useMyGlue } from '../NieuwAfronden.jsx';
@@ -19,7 +19,8 @@ export default function UitDienst() {
   const [acc, setAcc] = useState([]);
   const [r, setR] = useState({ full: true, send: true, auto: true });
   const [klaar, setKlaar] = useState('');
-  const [vooraf] = useState(() => { const x = doorgeven.uitDienst; delete doorgeven.uitDienst; return x || null; });   // vanuit een ticket
+  const [probleem, setProbleem] = useState([]);   // M11: wat niet (helemaal) lukte
+  const [vooraf] = useState(() => doorgegeven('uitDienst', info.tenantId));   // vanuit een ticket (M5: alleen bij deze klant)
   useEffect(() => { getUsers().then(setUsers).catch(() => setUsers([])); }, []);
   useEffect(() => {   // medewerker uit het ticket alvast kiezen (e-mailadres, anders een unieke naam)
     if (!users || !vooraf || sel) return;
@@ -68,6 +69,7 @@ export default function UitDienst() {
     }
     if (d) {
       clearCache('users', 'skus');
+      setProbleem(d.problems || []);
       setKlaar(sel.name);
       document.querySelector('main.main')?.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -79,7 +81,8 @@ export default function UitDienst() {
       <p className="sub">Kies de medewerker en wat er moet gebeuren. Alles gebeurt in de juiste volgorde: eerst het postvak omzetten, dan pas de licentie eraf.</p>
       {vooraf?.ticket && !klaar && <Msg kind="info">Vanuit ticket {vooraf.ticket.number}{vooraf.name ? ` (${vooraf.name})` : ''}: wat je hier doet komt met tijd op dat ticket.{!sel && vooraf.name ? ' Kies de medewerker in de lijst.' : ''}
         <div className="btns" style={{ marginTop: 6 }}>{terug}</div></Msg>}
-      {klaar && <Msg kind="ok"><b>{klaar}</b> is uit dienst gemeld. Bekijk de details in "Activiteit" rechtsboven.{vooraf?.ticket ? ` Alles staat met tijd in ticket ${vooraf.ticket.number}.` : ''}
+      {klaar && <Msg kind={probleem.length ? 'warn' : 'ok'}><b>{klaar}</b> is uit dienst gemeld{probleem.length ? ', maar niet alles is gelukt' : ''}. Bekijk de details in "Activiteit" rechtsboven.
+        {probleem.length > 0 && <div style={{ marginTop: 6 }}><b>Let op, dit is niet (helemaal) gelukt:</b>{probleem.map((p) => <div key={p}>{p}</div>)}</div>}{vooraf?.ticket ? ` Alles staat met tijd in ticket ${vooraf.ticket.number}.` : ''}
         {terug && <div className="btns" style={{ marginTop: 6 }}>{terug}</div>}
         {verder && (vooraf?.ticket ? <div style={{ marginTop: 8 }}><b>Je bent er nog niet: ga verder met {hierna}.</b><div className="btns" style={{ marginTop: 6 }}><Btn v="p" icon={ListChecks} onClick={() => verderMetProcedure(vooraf.ticket.id, vooraf.runId)}>Verder met {hierna}</Btn></div></div>
           : <div style={{ marginTop: 8 }}><b>Je bent er nog niet: maak de vaste procedure af.</b> De app zet de procedure klaar op het ticket van deze medewerker (onderwerp 'Uit dienst: {klaar}', of het ticket waar je aan werkt).</div>)}</Msg>}

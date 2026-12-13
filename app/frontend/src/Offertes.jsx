@@ -12,6 +12,9 @@ import { Verzendingen, loopt, offerteVersturen } from './OfferteVerzend.jsx';
 import { Levering } from './Pakbonnen.jsx';
 import { Avatar, Kpi, KpiRij } from './Rijk.jsx';
 
+// audit C10: 'wordt uitgevoerd' na 10 minuten nog niet klaar = vastgelopen (app gesloten of onverwachte fout); dan met de hand afronden
+const blijftHangen = (o) => !!(o.execution?.busy && Date.now() - new Date(String(o.execution.at || '').replace(' ', 'T')).getTime() > 600000);
+
 export const STAPPEN = [['aangevraagd', 'Aangevraagd'], ['in_behandeling', 'Sales maakt offerte'], ['verstuurd', 'Bij de klant'], ['afgerond', 'Akkoord: afgerond']];
 const KLEUR = { aangevraagd: 'o', in_behandeling: '', verstuurd: '', in_uitvoering: 'g', afgerond: 'mu', afgewezen: 'r', ingetrokken: 'mu' };
 const ONDERWERP = [['product', 'Producten / hardware'], ['licentie', 'Licenties'], ['abonnement', 'Abonnementen'], ['telefonie', 'Telefonie'],
@@ -377,8 +380,9 @@ export function OfferteDetail({ o, d, onWijzig, sluit }) {
         {d.canSales && o.status === 'verstuurd' && !o.signed && <>
           <Btn v="p" icon={ThumbsUp} onClick={() => setVraag({ label: 'Akkoord van de klant: wie gaf akkoord en hoe (optioneel)? Daarna regelt de app bestellen, contract en licentieaanvragen.', tekst: '', knop: 'Akkoord klant: uitvoeren', ok: (tk) => reactie(true, tk) })}>Klant akkoord</Btn>
           <Btn icon={Ban} onClick={() => setVraag({ label: 'Waarom ziet de klant ervan af?', tekst: '', knop: 'Klant heeft afgezien', gevaar: true, ok: (tk) => reactie(false, tk) })}>Klant ziet ervan af</Btn></>}
-        {o.status === 'in_uitvoering' && d.canSales && o.execution?.errors?.length > 0 && <Btn v="p" icon={CheckCircle2} onClick={() => doe('oa.afronden', {}, 'Afronden...', 'Offerte afgerond.')}
-          title="Controleer eerst wat er bij het in gang zetten misging (zie hieronder); het werk zelf rondt de medewerker af in het ticket of project">Gecontroleerd: offerte afronden</Btn>}
+        {o.status === 'in_uitvoering' && d.canSales && (o.execution?.errors?.length > 0 || blijftHangen(o)) && <Btn v="p" icon={CheckCircle2} onClick={() => doe('oa.afronden', {}, 'Afronden...', 'Offerte afgerond.')}
+          title={blijftHangen(o) ? 'Het in gang zetten is na 10 minuten nog niet klaar: controleer ticket/project, contract en bestellingen en rond dan af'
+            : 'Controleer eerst wat er bij het in gang zetten misging (zie hieronder); het werk zelf rondt de medewerker af in het ticket of project'}>Gecontroleerd: offerte afronden</Btn>}
         {o.ticketId && !o.projectId && (o.mine || d.canSales) && !['afgerond', 'afgewezen', 'ingetrokken'].includes(o.status) && (
           <Btn icon={FolderPlus} onClick={() => setVraag({ label: 'Project maken van dit ticket (langlopend of meerdere klussen). Naam van het project:', tekst: o.title, knop: 'Project maken', verplicht: true,
             ok: (tk) => { doe('oa.project', { name: tk }, 'Project maken...', 'Project gemaakt en gekoppeld.'); setVraag(null); } })}>Project van maken</Btn>)}

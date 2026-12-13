@@ -299,25 +299,32 @@ def uit_ticket(at, ids: list[int]) -> dict:
     return uit
 
 
-def _ticket_klaar(at, ids: set, items: list) -> tuple[int, list]:
-    """Tickets op Ready to Invoice waarvan alle wijzigingen in Exact staan en geen aanvraag meer openstaat -> Complete."""
+def _ticket_klaar(at, ids: set, items: list) -> tuple[int, list, list]:
+    """Tickets op Ready to Invoice waarvan alle wijzigingen in Exact staan, geen aanvraag meer openstaat en niets meer in Facturatie
+    openstaat (uren, producten, vaste prijs; audit C7) -> Complete. Geeft (aantal, fouten, tickets die op Ready to Invoice blijven)."""
     from . import h_autotask as A
+    from .h_facturatie import tickets_met_open_facturatie
     from .h_licenties import open_aanvragen
     st_c, st_i = A.eindstatussen(at).get('complete'), A.eindstatussen(at).get('invoice')
     open_t = {int(x['ticketId']) for x in open_aanvragen() if x.get('ticketId')}
-    ok, fout = 0, []
-    for tid in ids:
-        if tid in open_t or any(x.get('ticketId') == tid and not x.get('exact') for x in items):
-            continue
+    ok, fout, blijft = 0, [], []
+    vrij = [tid for tid in ids if not (tid in open_t or any(x.get('ticketId') == tid and not x.get('exact') for x in items))]
+    open_f = tickets_met_open_facturatie() if vrij else set()
+    if open_f is None and vrij:
+        fout.append('Facturatie kon niet worden nagekeken; de tickets blijven op Ready to Invoice (probeer het zo opnieuw)')
+    for tid in vrij:
         try:
             t = at.req('GET', f'Tickets/{tid}').get('item') or {}
             if str(t.get('status')) != str(st_i) or st_c is None:
+                continue
+            if open_f is None or int(tid) in open_f:   # uren/producten nog in Facturatie: 'Verwerkt in Exact' zet hem op Complete
+                blijft.append(str(t.get('ticketNumber') or tid))
                 continue
             at.req('PATCH', 'Tickets', {'id': tid, 'status': st_c})
             ok += 1
         except ApiFout as e:
             fout.append(f'{tid}: {str(e)[:120]}')
-    return ok, fout
+    return ok, fout, blijft
 
 
 HERSTEL_VERGELIJKING = ('2026-12-06 11:50', '2026-12-06 11:57')   # 'Alles gelijk aan Pax8' van v2.117.1 (zie herstel_vergelijking)
@@ -493,11 +500,12 @@ def lic_mw_exact(c: Ctx, b: dict) -> dict:
                 if x.get('ticketId'):
                     tickets.add(int(x['ticketId']))
         _schrijf(d)
-    ok, fout = (0, [])
+    ok, fout, blijft = (0, [], [])
     if b.get('done', True) and b.get('closeTickets', True) and tickets:
-        ok, fout = _ticket_klaar(at, tickets, d['items'])
-    c.L(f"Maandwijzigingen: {n} {'verwerkt in Exact' if b.get('done', True) else 'teruggezet'}" + (f'; {ok} ticket(s) van Ready to Invoice naar Complete' if ok else '') + '.')
-    return {'changed': n, 'closed': ok, 'errors': fout}
+        ok, fout, blijft = _ticket_klaar(at, tickets, d['items'])
+    c.L(f"Maandwijzigingen: {n} {'verwerkt in Exact' if b.get('done', True) else 'teruggezet'}" + (f'; {ok} ticket(s) van Ready to Invoice naar Complete' if ok else '')
+        + (f"; blijft op Ready to Invoice (nog open in Facturatie): {', '.join(blijft)}" if blijft else '') + '.')
+    return {'changed': n, 'closed': ok, 'errors': fout, 'kept': blijft}
 
 
 @api('lic.mw.nieuw')

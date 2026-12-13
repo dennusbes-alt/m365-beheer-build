@@ -188,7 +188,8 @@ function Klant({ g, site, setSite, naar, herlaad }) {
   const s = g.sites.find((x) => x.key === site) || g.sites[0];
   const rapport = async () => {
     const r = await openModal((close) => <RapportKeuze g={g} close={close} />);
-    if (r) await act('un.pdf', { keys: r.keys, clients: r.clients, company: g.name }, { msg: 'Netwerkrapport maken (alle details ophalen)...' });
+    const x = r && await act('un.pdf', { keys: r.keys, clients: r.clients, company: g.name }, { msg: 'Netwerkrapport maken (alle details ophalen)...' });
+    if (x) toast(`Netwerkrapport gemaakt en geopend${x.path ? `: ${x.path}` : ''}.`, 'g');
   };
   return <Site s={s} g={g} naar={naar} setSite={setSite} rapport={rapport} herlaad={herlaad} key={`${s.key}${naar?.tab || ''}${naar?.soort || ''}`} />;
 }
@@ -214,8 +215,8 @@ function Site({ s, g, naar, setSite, rapport, herlaad }) {
   useEffect(() => { laad(false); }, [s.key]);
   // details (poorten, radio's, belasting, adresbereik) vullen zich op de achtergrond aan: elke 2,5 s bijwerken zolang dat loopt
   useEffect(() => {
-    if (!d?.detailsBusy) return undefined;
-    const t = setTimeout(() => api('un.site.details', { key: s.key }, { quiet: true }).then((r) => setD((o) => (o ? { ...o, devices: r.devices.length ? r.devices : o.devices, networks: r.networks.length ? r.networks : o.networks, clients: r.clients?.length ? r.clients : o.clients, vlanError: r.vlanError, vlanPorts: r.vlanPorts, netconf: r.netconf, manage: r.manage, detailsBusy: r.detailsBusy, progress: r.progress } : o))).catch(() => {}), 2500);
+    if (!d?.detailsBusy || (d.detailsFout || 0) >= 5) return undefined;   // D11: na een fout opnieuw proberen; na 5 keer stoppen met een melding
+    const t = setTimeout(() => api('un.site.details', { key: s.key }, { quiet: true }).then((r) => setD((o) => (o ? { ...o, devices: r.devices.length ? r.devices : o.devices, networks: r.networks.length ? r.networks : o.networks, clients: r.clients?.length ? r.clients : o.clients, vlanError: r.vlanError, vlanPorts: r.vlanPorts, netconf: r.netconf, manage: r.manage, detailsBusy: r.detailsBusy, progress: r.progress, detailsFout: 0 } : o))).catch(() => setD((o) => (o ? { ...o, detailsFout: (o.detailsFout || 0) + 1 } : o))), 2500);
     return () => clearTimeout(t);
   }, [d, s.key]);
   const koppel = async () => {
@@ -241,6 +242,7 @@ function Site({ s, g, naar, setSite, rapport, herlaad }) {
     {!d ? <Loading text="Gegevens ophalen bij de console..." /> : d.error && d.connector !== false ? <Msg kind="warn">{d.error}</Msg> : <>
       {!d.connector && <Msg kind="info">{d.error || 'Van deze console zijn alleen de basisgegevens beschikbaar.'}</Msg>}
       <SubNav items={[['overzicht', 'Overzicht'], ['apparaten', `Apparaten (${d.devices.length})`], ...(d.connector ? [['clients', `Verbonden (${d.clients.length})`], ['wifi', `Wifi (${d.wifi.length})`], ['netwerken', `Netwerken (${d.networks.length})`]] : [])]} value={tab} onChange={(k) => ga(k)} />
+      {d.detailsFout >= 5 && <Msg kind="warn"><div className="dty-balk"><span>Details aanvullen (poorten, radio's en adresbereik) lukt nu niet.</span><Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Opnieuw</Btn></div></Msg>}
       {d.detailsBusy && d.progress?.todo > 0 && <div className="un-voortgang"><RefreshCw size={12} className="un-draai" /> Details aanvullen ({d.progress.stage === 'vlans' ? "VLAN's per poort" : d.progress.stage === 'netwerken' ? 'adresbereik van de netwerken' : d.progress.stage === 'apparaten' ? 'poorten en radio\'s' : 'belasting en uptime'}) · {Math.round((d.progress.done / d.progress.todo) * 100)}%<span style={{ width: `${Math.round((d.progress.done / d.progress.todo) * 100)}%` }} /></div>}
       {tab === 'overzicht' ? <Overzicht d={d} />
         : tab === 'apparaten' ? <Apparaten key={soort} d={d} s={s} laad={laad} let={soort === 'let'} />
@@ -561,7 +563,7 @@ function WifiLijst({ d, s, laad }) {
     if (r) setPw({ ...pw, [w.id]: r });
   };
   const wijzig = async (w) => {
-    const r = await act('un.wifi.lees', { key: s.key, id: w.id, localSiteId: d.localSiteId }, { msg: 'Wifi-instellingen ophalen...', quiet: true });
+    const r = await act('un.wifi.lees', { key: s.key, id: w.id, localSiteId: d.localSiteId, doel: 'wijzigen' }, { msg: 'Wifi-instellingen ophalen...', quiet: true });
     if (!r) return;
     const nieuw = await openModal((close) => <WifiVenster w={r} close={close} />);
     if (nieuw && await act('un.wifi.opslaan', { key: s.key, id: w.id, localSiteId: d.localSiteId, ...nieuw }, { msg: 'Wifi wijzigen...' })) {

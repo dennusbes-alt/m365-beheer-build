@@ -110,7 +110,7 @@ export function TeDoen({ titel = 'Wat moet er gebeuren', items, leeg = 'Niets te
             {x.tekst && <div className="tdn-tekst">{x.tekst}</div>}
             {x.actie && <div className="tdn-actie"><b>Te doen:</b> {x.actie}</div>}
           </div>
-          {x.knoppen?.length > 0 && <div className="tdn-knop">{x.knoppen.filter(Boolean).map((b) => <Btn key={b.l} s v={b.v || ''} icon={b.icon} onClick={b.onClick} title={b.title}>{b.l}</Btn>)}</div>}
+          {x.knoppen?.length > 0 && <div className="tdn-knop">{x.knoppen.filter(Boolean).map((b) => <Btn key={b.l} s v={b.v === 'd' ? 'd' : ''} icon={b.icon} onClick={b.onClick} title={b.title}>{b.l}</Btn>)}</div>}
         </div>))}
       {lijst.length > max && <button type="button" className="linkknop tdn-meer" onClick={() => setAlles(!alles)}>{alles ? 'Minder tonen' : `Alle ${lijst.length} tonen`}</button>}
     </div>);

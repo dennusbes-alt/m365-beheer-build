@@ -11,6 +11,7 @@ import { EIND, EindKeuze } from './Autotask.jsx';
 import { WijzigingInvoer, wijzigingOk, wijzigingVelden } from './Wijzigingen.jsx';
 import { doorgeven, naast, openTicket } from './store.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
+import { klokGeboekt, klokMinuten } from './Klok.jsx';
 
 // vanuit een tijdregel naar het ticket (ticketvenster) of het project
 const openBron = (e) => {
@@ -82,10 +83,12 @@ export default function Timesheet() {
   const nieuw = async (bron, start, minuten = 30) => {
     const r = await openModal((close) => <Blok bron={bron} start={start} minuten={minuten} close={close} />);
     if (!r) return;
-    const x = await act('ts.nieuw', { kind: bron.kind, refId: bron.id, start: r.start.toISOString(), end: r.end.toISOString(), notes: r.notes, outside: r.outside || false, niveau: r.niveau || null, close: r.close || '', changes: r.changes || [] }, { msg: r.close ? 'Tijd boeken en ticket afronden...' : 'Tijd boeken in Autotask...' });
+    const x = await act('ts.nieuw', { kind: bron.kind, refId: bron.id, start: r.start.toISOString(), end: r.end.toISOString(), notes: r.notes, outside: r.outside || false, niveau: r.niveau || null, close: r.close || '', changes: r.changes || [], klok: !!r.klok }, { msg: r.close ? 'Tijd boeken en ticket afronden...' : 'Tijd boeken in Autotask...' });
+    laad();   // altijd herladen, ook na een fout: wat al geboekt is staat dan in het schema (audit B5)
     if (x) {
-      toast(`Geboekt: ${hhmm(r.start)}-${hhmm(r.end)} ${bron.title}${x.closed === 'invoice' ? ' · ticket afgerond (licentie-/telefoniewijziging)' : x.closed ? ' · ticket afgerond' : ''}`, 'g');
-      laad();
+      if (r.klok || x.closed) klokGeboekt(bron.kind, bron.id);   // timer zat in dit blok of het ticket is afgerond: timer weg (audit B3)
+      const tekst = `Geboekt: ${hhmm(r.start)}-${hhmm(r.end)} ${bron.title}${x.closed === 'invoice' ? ' · ticket afgerond (licentie-/telefoniewijziging)' : x.closed ? ' · ticket afgerond' : ''}`;
+      toast(x.warning ? `${tekst}. ${x.warning}` : tekst, x.warning ? 'w' : 'g');
       if (x.closed) api('ts.bronnen', { fresh: true }, { quiet: true }).then(setBronnen).catch(() => {});
     }
   };
@@ -105,11 +108,11 @@ export default function Timesheet() {
     }
     // Het venster maakt het ticket zelf aan en blijft open bij een fout (anders was alles wat je invulde weg)
     const x = await openModal((close) => <SnelTicket start={s} close={close} />, { wide: true });
-    if (x) {
-      toast(`Ticket ${x.ticket.number} aangemaakt en geboekt${x.closed === 'invoice' ? ', afgerond als licentie-/telefoniewijziging' : x.closed ? ' en afgerond' : ''}.`, 'g');
-      laad();
-      api('ts.bronnen', { fresh: true }, { quiet: true }).then(setBronnen).catch(() => {});
-    }
+    laad();   // altijd herladen (audit B5): ook als het venster na een gedeeltelijke fout is gesloten
+    api('ts.bronnen', { fresh: true }, { quiet: true }).then(setBronnen).catch(() => {});
+    if (x?.alleenTicket) toast(`Ticket ${x.ticket.number} is aangemaakt; er is nog geen tijd op geboekt.`, 'w');
+    else if (x?.warning) toast(x.warning, 'w');
+    else if (x) toast(`Ticket ${x.ticket.number} aangemaakt en geboekt${x.closed === 'invoice' ? ', afgerond als licentie-/telefoniewijziging' : x.closed ? ' en afgerond' : ''}.`, 'g');
   };
   const bewerk = async (e) => {
     const r = await openModal((close) => <Blok bestaand={e} close={close} />);
@@ -388,6 +391,9 @@ function Blok({ bron, start, minuten, bestaand, close }) {
   const [wijz, setWijz] = useState(null);   // bij 'invoice': welke licentie/telefonie erbij of eraf ging
   const soort = bestaand ? bestaand.kind : bron.kind;
   const titel = bestaand ? bestaand.title : bron.title;
+  // loopt er een timer op dit ticket of deze taak? Dan zit die tijd meestal in dit blok: timer op nul, anders boek je dubbel (audit B3)
+  const timerMin = !bestaand && (soort === 'ticket' || soort === 'taak') ? klokMinuten(soort, bron.id) : null;
+  const [timerMee, setTimerMee] = useState(true);
   const zetTijd = (basis, t) => { const [h, m] = t.split(':').map(Number); const d = new Date(basis); d.setHours(h, m, 0, 0); return d; };
   const vs = zetTijd(s0, van), ve = zetTijd(s0, tot);
   const duur = (ve - vs) / 60000;
@@ -416,13 +422,15 @@ function Blok({ bron, start, minuten, bestaand, close }) {
         {sluit && <div className="hint" style={{ margin: '4px 0 0' }}>{(EIND.find(([k]) => k === sluit) || [])[2]} Wat je hierboven schrijft, komt ook als oplossing in het ticket.</div>}
         {sluit === 'invoice' && <WijzigingInvoer t={{ id: bron.id, companyId: bron.companyId, company: bron.company }} value={wijz} onChange={setWijz} />}
       </>}
+      {timerMin && <label className="chk" style={{ marginTop: 10 }}><input type="checkbox" checked={timerMee || !!sluit} disabled={!!sluit} onChange={(e) => setTimerMee(e.target.checked)} />
+        <span>De timer van {soort === 'taak' ? 'deze taak' : 'dit ticket'} ({timerMin} min) zit in deze tijd: timer op nul zetten{sluit ? ' (bij afronden altijd)' : ''}</span></label>}
       <div className="foot">
         {bestaand && !bestaand.locked && <button className="btn" style={{ marginRight: 'auto', color: 'var(--rd)' }} onClick={() => close({ verwijder: true })}><Trash2 size={15} /> Verwijderen</button>}
         {bestaand && bestaand.kind === 'ticket' && bestaand.refId && <button className="btn" {...naast('ticket', bestaand.refId)} onClick={() => { close(null); openTicket(bestaand.refId); }}><Ticket size={15} /> Ticket openen</button>}
         {bestaand && bestaand.kind === 'taak' && bestaand.projectId && <button className="btn" onClick={() => { close(null); openBron(bestaand); }}><FolderKanban size={15} /> Project openen</button>}
         {bestaand && bestaand.url && <button className="btn" onClick={() => act('open.url', { url: bestaand.url }, { nobusy: true, quiet: true })} title="Openen in Autotask"><ExternalLink size={15} /> Autotask</button>}
         <button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!ok || (bestaand && bestaand.locked)} onClick={() => close({ start: vs, end: ve, notes: tekst.trim(), outside: buiten, niveau, close: sluit, changes: sluit === 'invoice' ? wijzigingVelden(wijz) : [] })}>{bestaand ? 'Opslaan' : sluit ? 'Boeken en afronden' : 'Boeken'}</button>
+        <button className="btn p" disabled={!ok || (bestaand && bestaand.locked)} onClick={() => close({ start: vs, end: ve, notes: tekst.trim(), outside: buiten, niveau, close: sluit, changes: sluit === 'invoice' ? wijzigingVelden(wijz) : [], klok: !!timerMin && (timerMee || !!sluit) })}>{bestaand ? 'Opslaan' : sluit ? 'Boeken en afronden' : 'Boeken'}</button>
       </div>
     </>);
 }
@@ -450,21 +458,36 @@ function SnelTicket({ start, close }) {
   const lijst = zoek.trim().length >= 2 ? gevonden : (opties?.companies || []);
   const wijzigingNodig = v.done && v.end === 'invoice';
   const [bezig, setBezig] = useState(false);
+  const [gemaakt, setGemaakt] = useState(null);   // ticket bestaat al, de tijd nog niet: opnieuw proberen boekt alleen de tijd (audit B5)
   const aanmaken = async () => {
     const r = { companyId: klant.id, contactId: v.contactId ? +v.contactId : null, title: v.title.trim(), notes: v.notes.trim(),
       start: s.toISOString(), end: e.toISOString(), done: v.done, endStatus: v.end, resolution: v.resolution.trim(), changes: wijzigingNodig ? wijzigingVelden(v.wijz) : [] };
     setBezig(true);
+    if (gemaakt) {
+      const y = await act('ts.nieuw', { kind: 'ticket', refId: gemaakt.id, start: r.start, end: r.end, notes: r.notes, close: r.done ? r.endStatus : '', resolution: r.resolution, changes: r.changes },
+        { msg: `Tijd boeken op ticket ${gemaakt.number}...` });
+      setBezig(false);
+      if (y) close({ ticket: gemaakt, closed: y.closed, warning: y.warning });
+      return;
+    }
     const x = await act('ts.ticket', r, { msg: r.done ? 'Ticket aanmaken, tijd boeken en afronden...' : 'Ticket aanmaken en tijd boeken...' });
     setBezig(false);
-    if (x) close(x);
+    if (!x) return;
+    if (x.timeError) {   // ticket staat er, de tijd niet: venster wordt 'tijd boeken op ticket X'
+      setGemaakt(x.ticket);
+      toast(`Ticket ${x.ticket.number} is aangemaakt, maar de tijd boeken lukte niet: ${x.timeError}`, 'e');
+      return;
+    }
+    close(x);
   };
   const ok = klant && v.title.trim().length >= 3 && v.notes.trim().length >= 3 && duur > 0 && (!wijzigingNodig || wijzigingOk(v.wijz));
   return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Ticket size={18} />Snel ticket (achteraf)</h3>
       <div className="hint" style={{ marginTop: 0 }}>Vergeten een ticket aan te maken? Het ticket komt op jouw naam, de tijd staat direct in je timesheet.</div>
+      {gemaakt && <Msg kind="info">Ticket {gemaakt.number} is al aangemaakt. Pas zo nodig de tijd aan en klik op &apos;Tijd boeken op {gemaakt.number}&apos;: er komt geen tweede ticket.</Msg>}
       <label className="f">Klant</label>
-      {klant ? <div className="btns" style={{ alignItems: 'center' }}><b>{klant.name}</b><button className="linkknop" onClick={() => { setKlant(null); setContacten([]); setV({ ...v, contactId: '' }); }}>andere klant</button></div> : (
+      {klant ? <div className="btns" style={{ alignItems: 'center' }}><b>{klant.name}</b>{!gemaakt && <button className="linkknop" onClick={() => { setKlant(null); setContacten([]); setV({ ...v, contactId: '' }); }}>andere klant</button>}</div> : (
         <>
           <div className="ts-zoek"><Search size={14} /><input autoFocus value={zoek} onChange={(ev) => setZoek(ev.target.value)} placeholder="Zoek klant (of kies een gekoppelde klant hieronder)..." /></div>
           <div style={{ display: 'grid', gap: 4, marginTop: 6, maxHeight: 180, overflow: 'auto' }}>
@@ -493,8 +516,8 @@ function SnelTicket({ start, close }) {
           <><textarea rows={3} value={v.resolution} onChange={z('resolution')} placeholder="Leeg = zelfde als hierboven" /><Schrijfhulp tekst={v.resolution} soort={'oplossing'} titel={''} onVervang={(w) => setV({ ...v, resolution: w })} /></>
         </>}
       </>}
-      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+      <div className="foot"><button className="btn" onClick={() => close(gemaakt ? { ticket: gemaakt, alleenTicket: true } : null)}>{gemaakt ? 'Sluiten zonder tijd' : 'Annuleren'}</button>
         <button className="btn p" disabled={!ok || bezig} onClick={aanmaken}>
-          {v.done ? 'Aanmaken, boeken en afronden' : 'Aanmaken en boeken'}</button></div>
+          {gemaakt ? `Tijd boeken op ${gemaakt.number}` : v.done ? 'Aanmaken, boeken en afronden' : 'Aanmaken en boeken'}</button></div>
     </>);
 }

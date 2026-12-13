@@ -113,8 +113,9 @@ export function Vernieuw({ onClick, s: klein, label = 'Vernieuwen', title }) {
 }
 
 /** v2.158: minder knoppen tegelijk: de belangrijkste acties blijven zichtbaar, de rest staat onder 'Meer'.
- *  items = [{ icon, label, onClick, title, v: 'd' (rood), hidden }]; s = klein; label = tekst van de knop. */
-export function MeerMenu({ items, s: klein = true, label = 'Meer', title = 'Meer acties' }) {
+ *  items = [{ icon, label, onClick, title, v: 'd' (rood), hidden, disabled }]; s = klein; label = tekst van de knop;
+ *  disabled = het hele menu even niet (bijv. niets geselecteerd of een opdracht loopt). */
+export function MeerMenu({ items, s: klein = true, label = 'Meer', title = 'Meer acties', disabled }) {
   const [open, setOpen] = useState(false);
   const [links, setLinks] = useState(false);
   const ref = useRef(null);
@@ -132,12 +133,12 @@ export function MeerMenu({ items, s: klein = true, label = 'Meer', title = 'Meer
   if (!lijst.length) return null;
   return (
     <span className="meer-knop" ref={ref} onClick={(e) => e.stopPropagation()}>
-      <Btn s={klein} icon={MoreHorizontal} aria-haspopup="menu" aria-expanded={open} title={title}
+      <Btn s={klein} icon={MoreHorizontal} disabled={disabled} aria-haspopup="menu" aria-expanded={open} title={title}
         onClick={() => { const r = ref.current?.getBoundingClientRect(); setLinks(!!r && r.right < 260); setOpen(!open); }}>{label}</Btn>
       {open && (
         <div className={`meer-menu${links ? ' links' : ''}`} role="menu">
-          {lijst.map(({ icon: I, label: l, onClick, title: t, v }) => (
-            <button key={l} type="button" role="menuitem" className={v === 'd' ? 'd' : undefined} title={t}
+          {lijst.map(({ icon: I, label: l, onClick, title: t, v, disabled: uit }) => (
+            <button key={l} type="button" role="menuitem" disabled={uit} className={v === 'd' ? 'd' : undefined} title={t}
               onClick={() => { setOpen(false); if (onClick) onClick(); }}>{I && <I size={16} />}<span>{l}</span></button>))}
         </div>)}
     </span>);

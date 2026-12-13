@@ -223,24 +223,6 @@ def sa_definitief(c: Ctx, b: dict) -> dict:
     return {}
 
 
-@api('sa.verloren')
-def sa_verloren(c: Ctx, b: dict) -> dict:
-    from . import h_autotask as A
-    _zet_auth(c)
-    _eis_status(c)
-    at = A._at()
-    st = statussen(at)
-    if not st['lost']:
-        raise ApiFout("Autotask kent geen status 'Lost'.")
-    ids = [int(k) for k in (b.get('ids') or [b['id']])]
-    for kid in ids:
-        at.req('PATCH', 'Opportunities', {'id': kid, 'status': min(st['lost'])})
-    opgeruimd, niet = _opruimen_na_verlies(c, at, ids, st)
-    _CACHE.clear()
-    c.L('Saleskans(en) op verloren gezet.' + (f" Opgeruimd: {'; '.join(opgeruimd)}." if opgeruimd else ''))
-    return {'cleaned': opgeruimd, 'kept': niet}
-
-
 def _verborgen(vers: bool = False) -> set:
     try:
         return {int(x) for x in json.loads(GEDEELD.lees_raw('sales-verborgen', 0 if vers else 60) or '[]')}
@@ -265,9 +247,20 @@ def sa_status(c: Ctx, b: dict) -> dict:
     ids = [int(x) for x in b.get('ids') or []]
     if not ids:
         raise ApiFout('Kies minstens één kans.')
+    namen: dict = {}
+    try:
+        namen = {int(x['id']): str(x.get('title') or '') for x in at.query('Opportunities', [{'op': 'in', 'field': 'id', 'value': ids}], ['id', 'title'], len(ids) + 5)}
+    except ApiFout as e:
+        log.info('Kansnamen ophalen: %s', e)
+    naam = lambda kid: f"'{namen[kid]}'" if namen.get(kid) else f'kans {kid}'  # noqa: E731
+    gelukt, fouten = [], []   # audit C11: per kans verwerken; een fout houdt de rest niet tegen en wordt per kans gemeld
     if wat == 'final':
         for kid in ids:
-            maak_definitief(at, kid)
+            try:
+                maak_definitief(at, kid)
+                gelukt.append(kid)
+            except ApiFout as e:
+                fouten.append(f"{naam(kid)}: {str(e)[:150]}")
     else:
         if wat == 'delete':
             waarde = _waarde(_pl(at, 'status'), re.compile(r'inactive|inactief|niet actief', re.I))
@@ -279,29 +272,30 @@ def sa_status(c: Ctx, b: dict) -> dict:
             waarde = min(st['lost'])
         else:
             raise ApiFout('Onbekende actie.')
-        fouten = []
         for kid in ids:
             if wat == 'delete' and waarde is None:
-                break
+                gelukt.append(kid)   # Autotask kent geen Inactive/Lost: alleen in de app verborgen
+                continue
             try:
                 at.req('PATCH', 'Opportunities', {'id': kid, 'status': waarde, **({'probability': 0} if wat == 'delete' else {})})
+                gelukt.append(kid)
             except ApiFout as e:
                 if wat == 'delete':   # verwijderen lukt altijd: wat Autotask niet wijzigt, verbergt de app
                     log.info('Kans %s verwijderen in Autotask: %s', kid, e)
+                    gelukt.append(kid)
                     continue
-                fouten.append(str(e)[:150])
+                fouten.append(f"{naam(kid)}: {str(e)[:150]}")
         if wat == 'delete':
             _verberg(ids)
-        if fouten:
-            _CACHE.clear()
-            raise ApiFout('; '.join(fouten[:3]))
-    opgeruimd, niet = [], []
-    if wat == 'lost' and b.get('cleanup', True):
-        opgeruimd, niet = _opruimen_na_verlies(c, at, ids, st)
     _CACHE.clear()
-    c.L(f"{len(ids)} saleskans(en): {'definitief' if wat == 'final' else 'verloren' if wat == 'lost' else 'verwijderd'}."
-        + (f" Opgeruimd: {'; '.join(opgeruimd)}." if opgeruimd else ''))
-    return {'ok': len(ids), 'cleaned': opgeruimd, 'kept': niet}
+    if not gelukt and fouten:
+        raise ApiFout('; '.join(fouten[:3]))
+    opgeruimd, niet = [], []
+    if wat == 'lost' and b.get('cleanup', True) and gelukt:   # alleen de kansen die echt op verloren staan
+        opgeruimd, niet = _opruimen_na_verlies(c, at, gelukt, st)
+    c.L(f"{len(gelukt)} saleskans(en): {'definitief' if wat == 'final' else 'verloren' if wat == 'lost' else 'verwijderd'}."
+        + (f" Niet gelukt: {'; '.join(fouten)}." if fouten else '') + (f" Opgeruimd: {'; '.join(opgeruimd)}." if opgeruimd else ''))
+    return {'ok': len(gelukt), 'failed': len(fouten), 'errors': fouten, 'cleaned': opgeruimd, 'kept': niet}
 
 
 def _opruimen_na_verlies(c: Ctx, at, ids: list[int], st: dict) -> tuple[list[str], list[str]]:

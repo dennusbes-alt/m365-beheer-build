@@ -28,7 +28,7 @@ export function AanmeldBalk() {
   }, []);
   if (!toon) return null;
   return (
-    <div style={{ position: 'fixed', top: 64, left: '50%', transform: 'translateX(-50%)', zIndex: 900, background: '#fff8e1', border: '1px solid #f0c36d', borderRadius: 6,
+    <div style={{ position: 'fixed', top: 64, left: '50%', transform: 'translateX(-50%)', zIndex: 900, background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 6,
       boxShadow: 'var(--sh2)', padding: '10px 14px', display: 'flex', gap: 12, alignItems: 'center', maxWidth: 640 }}>
       <span style={{ fontSize: 13 }}><b>Je Microsoft-aanmelding is verlopen.</b> Het aanmeldbeleid vraagt om opnieuw aan te melden; tot die tijd lukt lezen en wijzigen bij klanten niet.</span>
       <Btn s v="p" icon={LogIn} onClick={() => aanmelden().catch(() => {})}>Opnieuw aanmelden</Btn>

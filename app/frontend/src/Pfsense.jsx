@@ -3,7 +3,7 @@
 // 30-90 seconden: het scherm toont direct de laatste stand en volgt lopende opdrachten in een balk bovenaan.
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Ban, CheckCircle2, Download, FileText, Laptop, Mail, FolderOpen, Key, KeyRound, Lock, Network, Plus, Power, RefreshCw, RotateCcw, Server, Shield,
-  ShieldCheck, Trash2, Unlock, UserPlus, Users } from 'lucide-react';
+  ShieldCheck, Trash2, Unlock, UserPlus, Users, X } from 'lucide-react';
 import { act, api } from './api.js';
 import { ask, askType, Msg, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Card, Chip, Loading, SearchBox, SubNav } from './ui.jsx';
@@ -39,18 +39,21 @@ function useOpdrachten(naKlaar) {
           if (r.state === 'klaar' && r.result?.next) return { ...x, job: r.result.next, seconds: r.seconds };
           if (r.state === 'klaar') { toast(`${x.label}: klaar.${r.result?.failed?.length ? ` Niet gelukt: ${r.result.failed.join('; ')}` : ''}`, r.result?.failed?.length ? 'o' : 'g'); x.klaar?.(r.result); naKlaar?.(x); }
           if (r.state === 'fout') toast(`${x.label}: ${r.error}`, 'r');
-          return { ...x, state: r.state === 'onbekend' ? 'fout' : r.state, error: r.error, seconds: r.seconds };
+          const fout = r.state === 'onbekend' ? 'De uitkomst is onbekend (de app is intussen herstart). Ververs en kijk of het gelukt is.' : r.error;
+          return { ...x, state: r.state === 'onbekend' ? 'fout' : r.state, error: fout, seconds: r.seconds };
         } catch { return x; }
       }));
-      setLijst(nieuw.filter((x) => x.state === 'wacht' || Date.now() - x.t < 20000));
+      // D11: een mislukte opdracht blijft staan tot je hem wegklikt (de melding verwijst bijv. naar 'Script kopiëren')
+      setLijst(nieuw.filter((x) => x.state === 'wacht' || x.state === 'fout' || Date.now() - x.t < 20000));
     }, 3000);
     return () => clearInterval(t);
   }, [lijst]);
   const volg = (job, label, klaar) => job && setLijst((l) => [...l, { job, label, klaar, state: 'wacht', t: Date.now() }]);
-  return [lijst, volg];
+  const weg = (job) => setLijst((l) => l.filter((x) => x.job !== job));
+  return [lijst, volg, weg];
 }
 
-function OpdrachtBalk({ lijst }) {
+function OpdrachtBalk({ lijst, weg }) {
   if (!lijst.length) return null;
   return (
     <div className="pf-opdrachten">{lijst.map((x) => (
@@ -58,7 +61,8 @@ function OpdrachtBalk({ lijst }) {
         {x.state === 'wacht' ? <RefreshCw size={13} className="spin-ic" /> : x.state === 'klaar' ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
         <b>{x.label}</b>
         <span>{x.state === 'wacht' ? `via Datto op de server van de klant${x.seconds ? ` · ${x.seconds} s` : ''} (meestal 30-90 s)` : x.state === 'klaar' ? 'klaar' : x.error}</span>
-        {x.state === 'fout' && /Script kopiëren/.test(x.error || '') && <Btn s v="p" onClick={kopieerScript}>Script kopiëren</Btn>}
+        {x.state === 'fout' && /Script kopiëren/.test(x.error || '') && <Btn s onClick={kopieerScript}>Script kopiëren</Btn>}
+        {x.state === 'fout' && weg && <Btn s icon={X} onClick={() => weg(x.job)} title="Melding sluiten" />}
       </div>))}
     </div>);
 }
@@ -79,7 +83,8 @@ export default function Pfsense({ wissel }) {
   if (d.error) return <div className="klanten breed"><Msg kind="warn">{d.error}</Msg></div>;
   const fws = d.firewalls.filter((f) => !q || `${f.companyName} ${f.name} ${f.address} ${f.deviceName}`.toLowerCase().includes(q.toLowerCase()));
   const gek = d.firewalls.find((f) => f.id === kies);
-  const aandacht = d.firewalls.filter((f) => f.summary?.gwDown || f.summary?.gwWarn || f.summary?.servicesDown || f.summary?.certsSoon || f.state !== 'gekoppeld');
+  const aandacht = d.firewalls.filter((f) => (f.nPunten != null ? f.nPunten > 0   // D12: dezelfde punten als de lijst achter de tegel
+    : f.summary?.gwDown || f.summary?.gwWarn || f.summary?.servicesDown || f.summary?.certsSoon || f.state !== 'gekoppeld'));
   const toon = (b) => setBlok(blok === b ? '' : b);
   const toevoegen = () => openModal((close) => <Toevoegen close={close} component={d.component} />, { wide: true }).then((r) => { if (r) { laad(true); setKies(r.id); } });
   return (
@@ -87,7 +92,7 @@ export default function Pfsense({ wissel }) {
       <Hero icon={Server} titel="Servernetwerken (pfSense)" sub="Firewalls van serveromgevingen, veilig via Datto op een server van de klant. Los van de klantnetwerken in UniFi."
         acties={<>{wissel}{d.directie && <Btn icon={Plus} onClick={toevoegen}>pfSense toevoegen</Btn>}<Btn icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn></>}>
         <Kpi icon={Server} n={d.firewalls.length} l="firewalls" s={`${d.firewalls.filter((f) => f.state === 'gekoppeld').length} gekoppeld`} k="b" on={blok === 'fw'} onClick={() => toon('fw')} />
-        <Kpi icon={AlertTriangle} n={aandacht.length} l="vragen aandacht" s="gateway, dienst, certificaat of koppeling" k={aandacht.length ? 'o' : 'g'} on={blok === 'punten'} onClick={() => toon('punten')} />
+        <Kpi icon={AlertTriangle} n={aandacht.length} l="vragen aandacht" s="gateway, dienst, certificaat, update of koppeling" k={aandacht.length ? 'o' : 'g'} on={blok === 'punten'} onClick={() => toon('punten')} />
         <Kpi icon={KeyRound} n={d.firewalls.reduce((n, f) => n + (f.summary?.certsSoon || 0), 0)} l="VPN-certificaten" s="verlopen of binnen 30 dagen" k={d.firewalls.some((f) => f.summary?.certsSoon) ? 'o' : 'g'} on={blok === 'certs'} onClick={() => toon('certs')} />
         <Kpi icon={Users} n={d.firewalls.reduce((n, f) => n + (f.summary?.vpn || 0), 0)} l="VPN-verbindingen" s="nu verbonden (OpenVPN)" k="c" on={blok === 'vpn'} onClick={() => toon('vpn')} />
       </Hero>
@@ -257,7 +262,7 @@ function Firewall({ begin, f, alle, directie, herlaad, weg }) {
   const [tab, setTab] = useState(begin || 'overzicht');
   const [pakketten, setPakketten] = useState([]);   // gemaakte VPN-pakketten (inline config alleen hier, tot je hem sluit)
   const laad = (vers) => api('pf.status', { id: f.id, vers }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
-  const [opdrachten, volg] = useOpdrachten(() => { laad(false); herlaad(); });
+  const [opdrachten, volg, wegOpdracht] = useOpdrachten(() => { laad(false); herlaad(); });
   const wasBezig = useRef(false);
   useEffect(() => { if (wasBezig.current && d && !bezig(d)) herlaad(); wasBezig.current = bezig(d); }, [d]);
   useEffect(() => { laad(false); }, [f.id]);
@@ -283,10 +288,10 @@ function Firewall({ begin, f, alle, directie, herlaad, weg }) {
         {fw.state === 'gekoppeld' && <Btn s icon={RefreshCw} disabled={d.busy} onClick={() => laad(true)}>Vernieuwen</Btn>}
       </div>
     </div>
-    <OpdrachtBalk lijst={opdrachten} />
+    <OpdrachtBalk lijst={opdrachten} weg={wegOpdracht} />
     {fw.update?.plan?.loopt && tab !== 'update' && <Msg kind="info"><div className="dty-balk"><span><b>{fw.update.plan.state === 'gepland' ? `Update naar ${fw.update.plan.versie} gepland op ${fw.update.plan.when}` : `Update naar ${fw.update.plan.versie} loopt`}</b>{fw.update.plan.state === 'gepland' ? '' : `: ${fw.update.plan.tekst}`}</span><Btn s onClick={() => setTab('update')}>Bekijken</Btn></div></Msg>}
     {pakketten.map((p) => <PakketKlaar key={p.id} p={p} weg={() => setPakketten((l) => l.filter((x) => x.id !== p.id))} />)}
-    {fw.scriptOud && fw.scheme === 'http' && <Msg kind="warn"><div className="dty-balk"><span><b>Back-up, bijwerken en wijzigen kunnen hier nog niet.</b> In Datto RMM staat nog het oude script. Kopieer het nieuwe, open in Datto het bestaande component Justdata pfSense (Edit), vervang het hele script en klik op Save. Maak daarna hier een back-up: lukt die, dan verdwijnt deze melding.</span><Btn s v="p" onClick={kopieerScript}>Script kopiëren</Btn></div></Msg>}
+    {fw.scriptOud && fw.scheme === 'http' && <Msg kind="warn"><div className="dty-balk"><span><b>Back-up, bijwerken en wijzigen kunnen hier nog niet.</b> In Datto RMM staat nog het oude script. Kopieer het nieuwe, open in Datto het bestaande component Justdata pfSense (Edit), vervang het hele script en klik op Save. Maak daarna hier een back-up: lukt die, dan verdwijnt deze melding.</span><Btn s onClick={kopieerScript}>Script kopiëren</Btn></div></Msg>}
     {!!fw.klokMarge && <Msg kind="warn">De klok van {fw.deviceName} loopt voor. De app houdt er rekening mee en werkt gewoon, maar zet de datum en tijd van die server goed (aanmelden en certificaten hebben daar ook last van).</Msg>}
     {d.job?.state === 'fout' && <Msg kind="warn">Laatste opvraging mislukt: {d.job.error}</Msg>}
     {fw.state !== 'gekoppeld' ? (directie ? <Koppelen f={fw} setup={d.setup} volg={volg} herlaad={() => { laad(false); herlaad(); }} /> : <Msg kind="info">Deze firewall is nog niet gekoppeld. De directie maakt de koppeling af.</Msg>) : !st ? <Loading text="Eerste stand ophalen via Datto (30-90 s)..." /> : (<>
@@ -630,7 +635,7 @@ function PakketKlaar({ p, weg }) {
     </Card></div>);
 }
 
-function Vpn({ f, st, doe, volg, setPakketten, exe }) {
+function Vpn({ f, st, doe, volg, setPakketten, exe, laad }) {
   const [q, setQ] = useState('');
   const [sel, setSel] = useState([]);
   const users = (st.users || []).filter((u) => u.name !== 'admin' && (!q || `${u.name} ${u.descr}`.toLowerCase().includes(q.toLowerCase())))
@@ -678,10 +683,11 @@ function Vpn({ f, st, doe, volg, setPakketten, exe }) {
     const v = await openModal((close) => <NieuwVpn f={f} st={st} exe={exe} close={close} />, { wide: true });
     if (!v) return;
     const { soorten, host, ...rest } = v;
-    doe({ soort: 'vpn.nieuw', ...rest }, `Nieuwe VPN-gebruiker ${v.name}`, { klaar: (r) => {
+    // D5: het pakket maakt de backend meteen na het aanmaken (vervolgstap), ook als je intussen van firewall of tabblad wisselt
+    doe({ soort: 'vpn.nieuw', ...rest, pakket: soorten.length ? { host, soorten } : undefined }, `Nieuwe VPN-gebruiker ${v.name}`, { klaar: (r) => {
       if (r?.failed?.length) return;
-      if (soorten.length) maak(v.name, { userName: v.name, host, serverId: v.serverId, soorten });
-      else toast(`${v.name} is aangemaakt. Kies 'Pakket' om het VPN-bestand te maken.`, 'g');
+      if (r?.files) { setPakketten((l) => [{ ...r, id: r.exportJob || `${v.name}-${Date.now()}` }, ...l]); toast(`VPN-bestand staat in Downloads: ${r.files.join(', ')}. Bovenaan kun je het ergens anders opslaan.`, 'g'); }
+      else if (!soorten.length) toast(`${v.name} is aangemaakt. Kies 'Pakket' om het VPN-bestand te maken.`, 'g');
     } });
   };
   return (<>

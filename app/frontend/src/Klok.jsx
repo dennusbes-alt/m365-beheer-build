@@ -207,7 +207,8 @@ export function useActiefKlok() {   // voor de blauwe balk: verbergen als het ge
 export async function boekTimer(t, klaar) {
   const { boekTicketTijd } = await import('./TicketVenster.jsx');
   const s = await api('tl.stand', { id: t.id }, { quiet: true }).then((r) => r.session).catch(() => null);
-  return boekTicketTijd(t, s, klokMinuten('ticket', t.id), klaar);
+  const m = klokMinuten('ticket', t.id);
+  return boekTicketTijd(t, s, m, klaar, m != null);   // er loopt een timer: die gaat na boeken altijd terug (audit B4)
 }
 
 export function KlokBalk({ strip = false }) {

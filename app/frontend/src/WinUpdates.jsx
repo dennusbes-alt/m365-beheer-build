@@ -294,7 +294,7 @@ export default function WinUpdates({ klanten }) {
     laad().then((x) => { if (!x || !leeft.current) return; if (x.busy || x.force.bezig || x.policy?.busy || x.measure?.busy) volg(); else if (!x.ready) ophalen(); });
     return () => { leeft.current = false; clearTimeout(timer.current); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const loopt = (d?.rounds || []).some((r) => r.n.bezig && !r.cleaned);
+  const loopt = (d?.rounds || []).some((r) => (r.lopend ?? r.n.bezig) && !r.cleaned);   // D6: alleen zolang er Datto-jobs lopen
   useEffect(() => {
     if (tab !== 'voortgang' || !loopt) return undefined;
     const bij = () => api('wu.voortgang', {}, { quiet: true }).then(() => leeft.current && laad()).catch(() => {});   // daarna ook het schema: uitkomst van de controle en nieuwe versies
@@ -370,10 +370,10 @@ export default function WinUpdates({ klanten }) {
         <Kpi icon={ShieldAlert} n={tel('behind')} l="loopt achter" s="hier moet iets gebeuren" k="r" on={tab === 'pc' && f.status === 'behind'} onClick={() => filter('pc', { status: 'behind' })} />
         <Kpi icon={RotateCcw} n={tel('reboot')} l="herstart nodig" s="update staat klaar" k="o" on={tab === 'pc' && f.status === 'reboot'} onClick={() => filter('pc', { status: 'reboot' })} />
         <Kpi icon={MonitorUp} n={n.w10} l="Windows 10" s={`${n.w11} geschikt voor 11`} k="p" on={w11} onClick={() => filter('w11', {})} />
-        <Kpi icon={Clock} n={pcs.filter((x) => x.away && x.status !== 'ok').length} l="lang niet online" s="langer dan 14 dagen" k="n" on={tab === 'pc' && f.weg === 'ja'} onClick={() => filter('pc', { weg: 'ja' })} />
-        <Kpi icon={ShieldOff} n={pcs.filter((x) => x.beheer === 'geen').length} l="geen patchbeheer" s="bekijk per klant" k="o" on={tab === 'klant'} onClick={() => wissel('klant')} />
+        <Kpi icon={Clock} n={pcs.filter((x) => x.away).length} l="lang niet online" s="langer dan 14 dagen" k="n" on={tab === 'pc' && f.weg === 'ja'} onClick={() => filter('pc', { weg: 'ja' })} />
+        <Kpi icon={ShieldOff} n={pcs.filter((x) => x.beheer === 'geen').length} l="geen patchbeheer" s="deze computers" k="o" on={tab === 'pc' && f.beheer === 'geen'} onClick={() => filter('pc', { beheer: 'geen' })} />
       </Hero>
-      <SubNav value={tab} onChange={wissel} items={[['pc', 'Computers', MonitorUp, alle.length || undefined], ['klant', 'Patchbeheer per klant', Building2, actie || undefined], ['w11', 'Windows 10 naar 11', CalendarClock, n.w10 || undefined], ['voortgang', 'Voortgang', ListChecks, d.rounds.filter((r) => !r.cleaned && r.n.klaar < r.devices.length).length || undefined]]} />
+      <SubNav value={tab} onChange={wissel} items={[['pc', 'Computers', MonitorUp, alle.length || undefined], ['klant', 'Patchbeheer per klant', Building2, actie || undefined], ['w11', 'Windows 10 naar 11', CalendarClock, n.w10 || undefined], ['voortgang', 'Voortgang', ListChecks, d.rounds.filter((r) => !r.cleaned && r.n.bezig + r.n.gepland + r.n.herstart > 0).length || undefined]]} />
       {st?.force?.bezig && <Msg kind="info"><span><b>Bezig met klaarzetten:</b> {st.force.klaar} van {st.force.totaal} {st.force.wat || 'computers'}{st.force.tekst ? ` (${st.force.tekst})` : ''}.</span></Msg>}
       {st?.force?.fout && <Msg kind="err">{st.force.fout}</Msg>}
       <DattoKlaarzetten d={d} opnieuw={laad} />

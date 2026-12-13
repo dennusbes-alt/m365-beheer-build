@@ -200,7 +200,7 @@ function Keuzes({ org, close }) {
     if (r) close(r);
   };
   if (!d) return <Loading text="Medewerkers ophalen uit Microsoft 365..." />;
-  if (d.error) return <><Msg kind="err">{d.error}</Msg><div className="ak-knoppen"><Btn onClick={() => close(null)}>Sluiten</Btn></div></>;
+  if (d.error) return <><Msg kind="err">{d.error}</Msg><div className="foot"><Btn onClick={() => close(null)}>Sluiten</Btn></div></>;
   if (bewerk !== null) {
     const a = afd[bewerk];
     const zet = (x) => setAfd(afd.map((y, i) => (i === bewerk ? { ...y, ...x } : y)));

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { Activity, AlertTriangle, Copy, Gauge, Laptop, Link2, Pencil, Plus, Power, RefreshCw, Router, Trash2, Users, Wifi } from 'lucide-react';
 import { act, api } from './api.js';
 import { ask, askType, Msg, openModal, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading, SearchBox, SubNav } from './ui.jsx';
+import { Btn, Card, Chip, Loading, SearchBox, SubNav, MeerMenu } from './ui.jsx';
 import { Hero, Kpi } from './Rijk.jsx';
 import { Kolommen, Meter } from './Grafiek.jsx';
 
@@ -78,7 +78,8 @@ function Uitleg({ directie }) {
 function Detail({ o, d, herlaad }) {
   const [x, setX] = useState(null);
   const [tab, setTab] = useState('overzicht');
-  useEffect(() => { let weg_ = false; api('ob.status', { id: o.id }, { quiet: true }).then((r) => { if (!weg_) setX(r); }).catch((e) => toast(e.message, 'e')); return () => { weg_ = true; }; }, [o.id, !!o.busy, o.readAt, o.today]);
+  const [tik, setTik] = useState(0);   // D11: Opnieuw na een fout
+  useEffect(() => { let weg_ = false; api('ob.status', { id: o.id }, { quiet: true }).then((r) => { if (!weg_) setX(r); }).catch((e) => { if (!weg_) setX({ fout: e.message }); }); return () => { weg_ = true; }; }, [o.id, !!o.busy, o.readAt, o.today, tik]);
   const doe = async (actie, body, msg) => { const r = await act(actie, { id: o.id, ...body }, { msg }); if (r) herlaad(); return r; };
   const vast = !!o.busy || o.state !== 'gekoppeld';
   const st = x?.stand;
@@ -92,8 +93,12 @@ function Detail({ o, d, herlaad }) {
       <div className="m"><h3>{o.companyName}</h3><div className="hint" style={{ margin: 0 }}>{[o.name, o.model, o.address, `via ${o.deviceName}`, o.readAt && `uitgelezen ${o.readAt}`].filter(Boolean).join(' · ')}</div></div>
       <div className="dty-knoppen">
         <Btn s icon={RefreshCw} disabled={vast} onClick={() => doe('ob.lezen', {}, 'Uitlezen starten...')}>Uitlezen</Btn>
-        <Btn s icon={Power} disabled={vast} onClick={herstart}>Herstarten</Btn>
-        {d.directie && <><Btn s icon={Pencil} disabled={!!o.busy} onClick={wijzig}>Gegevens</Btn><Btn s v="d" icon={Trash2} disabled={!!o.busy} onClick={verwijder}>Weghalen</Btn></>}
+        {/* v2.159: herstarten, gegevens en weghalen onder Meer (zoals bij DrayTek) */}
+        <MeerMenu items={[
+          { icon: Power, label: 'Herstarten', disabled: vast, onClick: herstart },
+          { icon: Pencil, label: 'Gegevens', hidden: !d.directie, disabled: !!o.busy, onClick: wijzig },
+          { icon: Trash2, label: 'Weghalen', v: 'd', hidden: !d.directie, disabled: !!o.busy, title: 'Uit de app halen', onClick: verwijder },
+        ]} />
       </div>
     </div>
     {o.busy && <div className="pf-opdrachten"><div className="pf-opdracht"><RefreshCw size={13} className="spin-ic" /><b>{o.busy.tekst}</b><span>{o.busy.seconds} s, duurt {{ herstart: 'ongeveer 6 minuten', meten: 'een paar minuten', koppelen: 'een paar minuten' }[o.busy.soort] || 'meestal 30 tot 90 seconden'}</span></div></div>}
@@ -101,7 +106,7 @@ function Detail({ o, d, herlaad }) {
     {o.points.map((p) => <Msg key={p.text} kind={p.level === 'err' ? 'err' : 'warn'}><div className="dty-balk"><span>{p.text}</span>
       {p.actie === 'meter' && <Btn s v="p" disabled={vast} onClick={() => doe('ob.meter', {}, 'Datameter aanzetten...')}>Datameter aanzetten</Btn>}</div></Msg>)}
     {o.state !== 'gekoppeld' ? (!o.busy && <Msg kind="info">Deze Orbi is nog niet gekoppeld. {d.directie ? 'Kies Gegevens, vul het wachtwoord in en kies Opslaan en koppelen.' : 'De directie kan hem koppelen.'}</Msg>)
-      : !x ? <Loading text="Gegevens ophalen..." /> : !st ? <Msg kind="info">Deze Orbi is gekoppeld, maar nog niet uitgelezen. Kies Uitlezen.</Msg> : <>
+      : !x ? <Loading text="Gegevens ophalen..." /> : x.fout ? <Msg kind="warn"><div className="dty-balk"><span>{x.fout}</span><Btn s icon={RefreshCw} onClick={() => { setX(null); setTik((n) => n + 1); }}>Opnieuw</Btn></div></Msg> : !st ? <Msg kind="info">Deze Orbi is gekoppeld, maar nog niet uitgelezen. Kies Uitlezen.</Msg> : <>
         <SubNav value={tab} onChange={setTab} items={[['overzicht', 'Data en Orbi\'s', Activity], ['waaraan', 'Waaraan gaat de data', Laptop], ['apparaten', 'Apparaten', Users, st?.clients?.length]]} />
         {tab === 'overzicht' ? <Overzicht x={x} st={st} /> : tab === 'waaraan' ? <Waaraan x={x} vast={vast} meet={() => doe('ob.meten', {}, 'Meten starten...')} /> : <Apparaten x={x} st={st} vast={vast} doe={doe} />}
       </>}

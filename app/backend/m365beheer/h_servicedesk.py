@@ -2,7 +2,7 @@
 en voor de eerste lijn: tickets van de tweede lijn die met bestaande kennis zelf op te pakken zijn.
 
 - Snel ticket: klant, contactpersoon (kiezen, aanmaken of geen), onderwerp, beschrijving. Het ticket staat op jouw naam
-  en er wordt direct een kwartier geboekt (ticket aanmaken = altijd 15 minuten).
+  en de ticketregistratie (timer) begint; de tijd komt in Autotask bij boeken of afronden (minimaal een kwartier).
 - Mijn tickets: open tickets op jouw naam, met per ticket de best passende kennisdocumenten uit IT Glue.
 - Eerste lijn: open tickets van de tweede lijn (instelbaar, alleen de app-beheerder) en tickets zonder behandelaar
   waarvoor IT Glue een passende oplossing heeft.
@@ -28,6 +28,17 @@ _TV = ['id', 'ticketNumber', 'title', 'description', 'status', 'priority', 'comp
        'createDate', 'lastActivityDate', 'dueDateTime', 'queueID', 'problemTicketID', 'assignedResourceRoleID', 'source']
 _CACHE: dict = {}
 VERS = 60
+
+
+def caches_legen() -> None:
+    """Na elke ticketwijziging beide lijsten legen: Mijn tickets (hier) en de queues/bel (h_sdniveau), zodat geen lijst nog even
+    het oude beeld toont en twee collega's niet hetzelfde ticket oppakken (audit T12)."""
+    _CACHE.clear()
+    try:
+        from .h_sdniveau import _CACHE as C2
+        C2.clear()
+    except ImportError:
+        pass
 
 
 def _tijd(v):
@@ -68,7 +79,7 @@ def sd_soort(c: Ctx, b: dict) -> dict:
             at.req('PATCH', 'Tickets', {'id': i, 'ticketType': w})
         except ApiFout as e:
             fout.append(f'{i}: {str(e)[:120]}')
-    _CACHE.clear()
+    caches_legen()
     naam = {'incident': 'Incident', 'service': 'Service Request', 'change': 'Wijziging', 'problem': 'Probleem'}[b['soort']]
     c.L(f'{len(ids) - len(fout)} ticket(s) op {naam} gezet.')
     return {'ok': len(ids) - len(fout), 'errors': fout}
@@ -97,13 +108,34 @@ def _rolnamen(at, ids: set) -> dict:
     return dict(_ROLLEN['n'])
 
 
+def afgerond_statussen(at) -> set:
+    """Eén definitie van 'afgerond' voor alle lijsten, tellers en meldingen (v2.159, audit T1/T2): Complete (picklist en de instelling
+    statusKlaar) plus de statussen voor de administratie (bijv. 'Ready to Invoice', 'Te factureren'): daar heeft de servicedesk niets
+    meer mee te maken. Waarden zoals de picklist ze geeft."""
+    from . import h_autotask as A
+    inst = A._instellingen()
+    klaar = set(A._klaar(at, 'Tickets')) | ({inst['statusKlaar']} if inst.get('statusKlaar') else set())
+    klaar |= {p['value'] for p in at.picklists('Tickets').get('status', []) if re.search(r'invoic|factur|billing|bill\b', str(p.get('label') or ''), re.I)}
+    return klaar
+
+
+def is_afgerond(at, status) -> bool:
+    """Is deze status afgerond (zie afgerond_statussen)? Getal of tekst, zoals Autotask het geeft."""
+    return status not in (None, '') and str(status) in {str(x) for x in afgerond_statussen(at)}
+
+
+def weiger_eindstatus(at, status) -> None:
+    """Audit T1: een ticket gaat alleen via de afrondstap naar Afgerond of Ready to Invoice (oplossing, tijd en bij Ready to Invoice
+    welke licentie of telefonie wijzigde). Een losse statuskeuze met een eindstatus wordt geweigerd; er wordt dan niets gewijzigd."""
+    if is_afgerond(at, status):
+        raise ApiFout("Afronden gaat via de afrondstap (knop Afronden, of 'Is het ticket klaar?' bij Tijd boeken): daar vul je de oplossing in "
+                      'en bij Ready to Invoice welke licentie of telefonie wijzigde. Er is niets gewijzigd.')
+
+
 def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
     """Open tickets (status niet afgerond) met namen erbij."""
     from . import h_autotask as A
-    inst = A._instellingen()
-    klaar = A._klaar(at, 'Tickets') | ({inst['statusKlaar']} if inst.get('statusKlaar') else set())
-    # Statussen voor de administratie (bijv. 'Ready to Invoice', 'Te factureren'): daar heeft de servicedesk niets meer mee te maken
-    klaar |= {p['value'] for p in at.picklists('Tickets').get('status', []) if re.search(r'invoic|factur|billing|bill\b', str(p.get('label') or ''), re.I)}
+    klaar = afgerond_statussen(at)
     r = at.query('Tickets', filters + [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar], _TV, max_, max_)
     from .h_management import _in
     with ThreadPoolExecutor(max_workers=4) as ex:   # bedrijven, medewerkers, contactpersonen en rollen tegelijk (v2.87: contact erbij, zoeken op contactpersoon)
@@ -279,7 +311,7 @@ def sd_zoek(c: Ctx, b: dict) -> dict:
 
 @api('sd.ticket')
 def sd_ticket(c: Ctx, b: dict) -> dict:
-    """Snel ticket: aanmaken op jouw naam en direct een kwartier boeken."""
+    """Snel ticket: aanmaken op jouw naam en de ticketregistratie starten (de tijd wordt geboekt bij boeken of afronden)."""
     from . import h_autotask as A
     _zet_auth(c)
     from .h_autotask import _heeft_bedrijf
@@ -299,19 +331,21 @@ def sd_ticket(c: Ctx, b: dict) -> dict:
                 at.req('PATCH', 'Tickets', {'id': t['id'], 'ticketType': w})
         except ApiFout as e:
             log.info('Tickettype bij nieuw ticket: %s', e)
-    geboekt = True
-    try:   # begin van de ticketregistratie (kwartier; latere acties binnen 20 minuten komen in dezelfde tijdregel)
+    # audit T5: hier wordt nog niets in Autotask geboekt; de registratie (concept) begint en wordt bij boeken of afronden één tijdregel
+    gestart = True
+    try:   # begin van de ticketregistratie (latere acties binnen 20 minuten komen in dezelfde tijdregel)
         from .h_ticketlog import geopend, voeg
         if b.get('started'):
             geopend(t['id'])
         voeg(t['id'], f'Ticket aangemaakt en de vraag vastgelegd: {titel}'[:500], nummer=t.get('number') or '', wacht=True)
     except Exception as e:  # noqa: BLE001
-        geboekt = False
-        log.info('Kwartier boeken bij nieuw ticket: %s', e)
-        c.L(f'Let op: het kwartier kon niet worden geboekt ({e}).')
+        gestart = False
+        log.info('Ticketregistratie starten bij nieuw ticket: %s', e)
+        c.L(f'Let op: de ticketregistratie kon niet worden gestart ({e}); boek de tijd zelf bij het ticket.')
     _CACHE.pop(('mijn', ik.get('key') or ik['id']), None)
-    c.L(f"Ticket {t['number']} aangemaakt bij {b.get('companyName') or 'de klant'}: {titel}" + (' (15 minuten geboekt).' if geboekt else '.'))
-    return {'ticket': {**t, 'url': _link(at, t['id'])}, 'booked': geboekt}
+    c.L(f"Ticket {t['number']} aangemaakt bij {b.get('companyName') or 'de klant'}: {titel}" + (' (registratie gestart; de tijd boek je bij afronden).' if gestart else '.'))
+    # 'booked' blijft bestaan voor oudere schermen, maar betekent nu: registratie gestart (er staat nog geen tijd in Autotask)
+    return {'ticket': {**t, 'url': _link(at, t['id'])}, 'booked': gestart, 'registration': gestart}
 
 
 def _mijn(at, ik: dict) -> list[dict]:
@@ -422,9 +456,9 @@ def sd_statussen(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
     _zet_auth(c)
     at = A._at()
-    klaar = A._klaar(at, 'Tickets')
+    klaar = {str(x) for x in afgerond_statussen(at)}   # ook Ready to Invoice: afronden gaat via de afrondstap (audit T1)
     pl = at.picklists('Tickets')
-    return {'statuses': [{'value': p['value'], 'label': p['label'], 'done': p['value'] in klaar} for p in pl.get('status', [])],
+    return {'statuses': [{'value': p['value'], 'label': p['label'], 'done': str(p['value']) in klaar} for p in pl.get('status', [])],
             'priorities': [{'value': p['value'], 'label': p['label']} for p in pl.get('priority', [])], 'end': A.eindstatussen(at)}
 
 
@@ -487,6 +521,9 @@ def sd_afsluiten(c: Ctx, b: dict) -> dict:
             if len(tekst) < 5:
                 tekst = al_beschreven(at, t)
             niv = x.get('niveau') if x.get('niveau') in ('l1', 'l2') else None
+            if int(x.get('minutes') or 0):   # audit B2: eerst de week controleren (vóór opnemen, boeken en afronden)
+                from .h_tijdgoedkeuring import eis_open_voor
+                eis_open_voor(ik, x.get('_start') or datetime.now(timezone.utc))
             if not int(x.get('minutes') or 0):   # geen tijd: alleen afronden; een concept-registratie vervalt
                 from .h_ticketlog import los as _los
                 _los(str(int(t['id'])), True)
@@ -496,8 +533,9 @@ def sd_afsluiten(c: Ctx, b: dict) -> dict:
             else:
                 _handmatig(at, t, ik, int(x['minutes']), tekst, inst, niv, buiten=buiten_keuze(x.get('outside')))
             at.req('PATCH', 'Tickets', {'id': t['id'], 'status': eind[x['end']], 'resolution': tekst[:7900]})
-            from .h_ticketlog import los
+            from .h_ticketlog import los, klok_reset
             los(str(int(t['id'])), True)   # afgerond: nergens meer 'je werkt aan'
+            klok_reset('ticket', t['id'])   # en de timer weg, ook bij afronden zonder tijd of met tijd achteraf (audit T3)
             wijz = []
             if x.get('_changes'):
                 from .h_licenties import afronden_vastleggen
@@ -507,7 +545,7 @@ def sd_afsluiten(c: Ctx, b: dict) -> dict:
             return {'id': x['id'], 'ok': False, 'error': str(e)[:300]}
     with ThreadPoolExecutor(max_workers=4) as ex:
         res = list(ex.map(een, items))
-    _CACHE.clear()
+    caches_legen()
     goed = [r for r in res if r['ok']]
     if goed:
         n_inv = sum(1 for r in goed if r['end'] == 'invoice')
@@ -529,6 +567,8 @@ def sd_tijd(c: Ctx, b: dict) -> dict:
     at = A._at()
     ik, inst = A._ik(at), A._instellingen()
     t = _ticket(at, b['id'])
+    from .h_tijdgoedkeuring import eis_open_voor
+    eis_open_voor(ik, start or datetime.now(timezone.utc))   # audit B2: geen tijd in een ingediende/goedgekeurde week (vóór opnemen en boeken)
     eind_keuze = b.get('end') if b.get('end') in ('complete', 'invoice') else None
     st = None
     if eind_keuze:   # eerst controleren, zodat er bij een ontbrekende status ook geen tijd geboekt wordt
@@ -537,6 +577,8 @@ def sd_tijd(c: Ctx, b: dict) -> dict:
         st = A.eindstatussen(at, inst).get(eind_keuze)
         if st is None:
             raise ApiFout("De status 'Ready to Invoice' bestaat niet in Autotask; er is niets geboekt." if eind_keuze == 'invoice' else 'Er is geen afgeronde status gevonden in Autotask; er is niets geboekt.')
+    elif b.get('status') not in (None, ''):   # 'Status daarna' mag geen eindstatus zijn (audit T1); controleren vóór het boeken
+        weiger_eindstatus(at, b['status'])
     wijz = []
     if eind_keuze == 'invoice':   # welke licentie/telefonie is er gewijzigd? (vóór het boeken)
         from .h_licenties import afronden_controleren
@@ -552,7 +594,7 @@ def sd_tijd(c: Ctx, b: dict) -> dict:
         samen = _handmatig(at, t, ik, minuten, tekst, inst, niv, buiten=buiten_keuze(b.get('outside')))
     wanneer = f" op {start.astimezone().strftime('%d-%m-%Y %H:%M')}" if start is not None else ''
     gedaan = [f'{minuten} minuten geboekt{wanneer}' + buiten_label(b.get('outside')) + (' als Level 1' if niv == 'l1' else ' als Level 2' if niv == 'l2' else '') + (f' (inclusief de lopende registratie van {samen} min)' if samen else '')]
-    if b.get('klok') or start is None:   # geboekt: de timer van dit ticket begint opnieuw
+    if b.get('klok') or start is None or eind_keuze:   # geboekt (of afgerond, ook achteraf: audit T3): de timer van dit ticket begint opnieuw
         from .h_ticketlog import klok_reset
         klok_reset('ticket', t['id'])
     if b.get('note'):
@@ -572,7 +614,7 @@ def sd_tijd(c: Ctx, b: dict) -> dict:
         if wijz:
             from .h_licenties import afronden_vastleggen
             gedaan.append('wijziging vastgelegd: ' + '; '.join(afronden_vastleggen(c, at, t['id'], wijz)))
-    _CACHE.clear()
+    caches_legen()
     c.L(f"Ticket {t.get('ticketNumber')}: {', '.join(gedaan)}.")
     return {'done': gedaan}
 
@@ -706,10 +748,9 @@ def sd_status(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     at = A._at()
     t = _ticket(at, b['id'])
-    from .h_telproc import eis_klaar_status
-    eis_klaar_status(at, t['id'], b['status'])
+    weiger_eindstatus(at, b['status'])   # afronden via de afrondstap (audit T1)
     at.req('PATCH', 'Tickets', {'id': t['id'], 'status': int(b['status'])})
-    _CACHE.clear()
+    caches_legen()
     lab = {str(p['value']): p['label'] for p in at.picklists('Tickets').get('status', [])}
     c.L(f"Status gewijzigd: {lab.get(str(t.get('status')), '-')} -> {lab.get(str(b['status']), b['status'])}.")
     return {}

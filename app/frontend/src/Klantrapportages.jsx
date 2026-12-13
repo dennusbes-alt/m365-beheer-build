@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CalendarClock, CheckCircle2, Copy, FileText, Layers, Mail, Pause, Pencil, Play, Plus, RefreshCw, Search, Send, Trash2 } from 'lucide-react';
 import { act, api } from './api.js';
 import { ask, openModal, toast } from './overlays.jsx';
-import { Btn, Check, Chip, Loading } from './ui.jsx';
+import { Btn, Check, Chip, Loading, MeerMenu } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
 
@@ -157,8 +157,10 @@ function Maken({ opties, setOpties, naarPlan }) {
         <div className="btns" style={{ marginTop: 12 }}>
           <Btn v="p" icon={FileText} disabled={!bedrijf || !delen.length || laden} onClick={() => laad(false)}>{laden ? 'Ophalen...' : 'Rapport bekijken'}</Btn>
           <Btn icon={FileText} disabled={!bedrijf || !delen.length} onClick={() => pdf(delen, titel)}>Direct als PDF</Btn>
-          <Btn icon={Layers} disabled={!delen.length || !!bundel} onClick={alsBundel}>Als bundel opslaan</Btn>
-          <Btn icon={CalendarClock} disabled={!bedrijf || !delen.length} onClick={() => naarPlan({ companyId: bedrijf.id, company: bedrijf.name, kind: soort, bundleId: bundel, parts: bundel ? [] : delen, day: 3, active: true, sender: 'servicedesk' })}>Automatisch versturen</Btn>
+          <MeerMenu s={false} items={[
+            { icon: Layers, label: 'Als bundel opslaan', disabled: !delen.length || !!bundel, onClick: alsBundel },
+            { icon: CalendarClock, label: 'Automatisch versturen', disabled: !bedrijf || !delen.length, onClick: () => naarPlan({ companyId: bedrijf.id, company: bedrijf.name, kind: soort, bundleId: bundel, parts: bundel ? [] : delen, day: 3, active: true, sender: 'servicedesk' }) },
+          ]} />
         </div>
       </div>
       {!bedrijf ? <div className="mg-kaart mg-leeg"><FileText size={42} /><div>Kies hierboven een klant, een periode en de onderdelen.</div></div>
@@ -333,8 +335,8 @@ function PlanForm({ opties, start, klaar }) {
       <div className="modal-body">
         <h3>Voorbeeld e-mail</h3>
         <div className="hint" style={{ margin: '0 0 8px' }}>Onderwerp: <b>{r.subject}</b> · met het rapport als PDF-bijlage</div>
-        <iframe title="Voorbeeld e-mail" srcDoc={r.html} sandbox="" style={{ width: '100%', height: 520, border: '1px solid var(--bd)', borderRadius: 6, background: '#eef2f5' }} />
-        <div className="btns" style={{ marginTop: 12 }}><Btn onClick={() => close()}>Sluiten</Btn></div>
+        <iframe title="Voorbeeld e-mail" srcDoc={r.html} sandbox="" style={{ width: '100%', height: 520, border: '1px solid var(--bd)', borderRadius: 6, background: '#f1f5f9' }} />
+        <div className="foot"><Btn onClick={() => close()}>Sluiten</Btn></div>
       </div>), { wide: true });
   };
   const klopt = v.companyId != null && v.to.trim() && (v.bundleId || (v.parts || []).length);

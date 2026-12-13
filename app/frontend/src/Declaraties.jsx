@@ -134,6 +134,7 @@ function Declareren({ close, begin = null }) {
         <div className="dc-mijn">{mijn.map((x) => (
           <div key={x.id}><Chip k={STATUS[x.status]?.[1]}>{STATUS[x.status]?.[0]}</Chip> <span className="hint" style={{ margin: 0 }}>{x.date?.split('-').reverse().join('-')}</span> {x.text.slice(0, 70)}{x.amount != null ? ` · ${eur(x.amount)}` : ''}
             {x.status === 'afgewezen' && x.reason && <div className="hint" style={{ margin: '2px 0 0', color: 'var(--rd)' }}>Reden: {x.reason}</div>}
+            <Tegenstrijdig x={x} />
             <InAutotask x={x} klaar={verversMijn} /><DoorBelast x={x} klaar={verversMijn} /></div>))}</div></>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={bezig || tekst.trim().length < 3 || !!groot || !bedragOk(bedrag) || !extraOk(o, v)}
@@ -164,10 +165,14 @@ export default function Declaraties() {
     toast(`${ids.length} declaratie(s) afgehandeld.`, 'g'); setSel([]); laad(true);
   };
   const afwijzen = async (x) => {
-    const reden = await openModal((close) => <Reden titel={`Afwijzen: ${x.text.slice(0, 60)}`} label={`Reden (${x.byName} krijgt deze tekst per e-mail)`} knop="Afwijzen" close={close} />);
-    if (!reden) return;
-    const r = await act('dc.afwijzen', { id: x.id, reason: reden }, { msg: 'Afwijzen...' });
-    if (r) { toast(r.mailError ? `Afgewezen. Let op: e-mail niet verstuurd (${r.mailError}).` : `Afgewezen; ${x.byName} heeft een e-mail met de reden gekregen.`, r.mailError ? 'e' : 'g'); laad(true); }
+    const k = await openModal((close) => <Afwijzen x={x} close={close} />);
+    if (!k) return;
+    if (k.weg && !await act('dc.product.weg', { id: x.id }, { msg: 'Van het ticket halen...' })) return;   // audit C5: klant betaalt het dan niet
+    const r = await act('dc.afwijzen', { id: x.id, reason: k.reden }, { msg: 'Afwijzen...' });
+    if (!r) { if (k.weg) laad(true); return; }
+    const rest = [atNietAfgewezen(x) && `wijs onkostenrapport ${x.autotask.reportId} ook in Autotask af`, x.charged && !k.weg && `de kosten staan nog op ticket ${x.charged.number}`].filter(Boolean);
+    toast(`Afgewezen${r.mailError ? `; let op: e-mail niet verstuurd (${r.mailError})` : `; ${x.byName} heeft een e-mail met de reden gekregen`}.${rest.length ? ` Nog doen: ${rest.join(' en ')}.` : ''}`, r.mailError ? 'e' : rest.length ? 'w' : 'g');
+    laad(true);
   };
   const open = (x, f) => act('dc.bijlage', { id: x.id, idx: f.idx }, { msg: 'Bijlage openen...' });
   const som = lijst.reduce((n, x) => n + (Number(x.amount) || 0), 0);
@@ -205,6 +210,7 @@ export default function Declaraties() {
                 {x.status !== 'open' && <div className="hint" style={{ margin: '3px 0 0', color: x.status === 'afgewezen' ? 'var(--rd)' : undefined }}>
                   {x.status === 'afgewezen' ? 'Afgewezen' : 'Afgehandeld'} door {x.doneBy} · {x.doneAt}{x.via === 'e-mail' ? ' (via e-mail)' : ''}{x.reason ? ` · reden: ${x.reason}` : ''}{x.note ? ` · ${x.note}` : ''}</div>}
                 {x.mailError && <div className="hint" style={{ margin: '3px 0 0', color: 'var(--or)' }}>E-mail niet verstuurd: {x.mailError}</div>}
+                <Tegenstrijdig x={x} />
                 <InAutotask x={x} klaar={() => laad(true)} /><DoorBelast x={x} klaar={() => laad(true)} /></td>
               <td style={{ whiteSpace: 'nowrap' }}><b>{eur(x.amount)}</b></td>
               <td>{x.files.map((f) => <button key={f.idx} type="button" className="dc-bijl" onClick={() => open(x, f)} title="Openen"><Paperclip size={12} />{f.name}</button>)}</td>
@@ -215,6 +221,33 @@ export default function Declaraties() {
         {!lijst.length && <div className="hint" style={{ padding: 10 }}>{st === 'open' ? 'Geen open declaraties.' : 'Niets gevonden.'}</div>}
       </Card>
     </div>);
+}
+
+// audit C5: afwijzen in de app verandert het onkostenrapport in Autotask niet en haalt de kosten niet van het ticket
+const atNietAfgewezen = (x) => !!(x.autotask?.reportId && !/reject|afgewez|declin/i.test(x.autotask.statusLabel || ''));
+
+function Tegenstrijdig({ x }) {
+  if (x.status !== 'afgewezen') return null;
+  const w = [x.charged && `staat nog als kosten op ticket ${x.charged.number}`, atNietAfgewezen(x) && `onkostenrapport ${x.autotask.reportId} in Autotask is niet afgewezen${x.autotask.statusLabel ? ` (${x.autotask.statusLabel})` : ''}`].filter(Boolean);
+  if (!w.length) return null;
+  return <div className="hint" style={{ margin: '3px 0 0', color: 'var(--or)' }}><AlertTriangle size={12} style={{ verticalAlign: -2 }} /> Afgewezen, maar {w.join(' en ')}.</div>;
+}
+
+function Afwijzen({ x, close }) {
+  const [t, setT] = useState('');
+  const [weg, setWeg] = useState(true);
+  return (
+    <>
+      <h3>Afwijzen: {x.text.slice(0, 60)}</h3>
+      {atNietAfgewezen(x) && <Msg kind="warn">Deze declaratie staat in Autotask in onkostenrapport {x.autotask.reportId}{x.autotask.statusLabel ? ` (${x.autotask.statusLabel})` : ''}. Afwijzen in de app verandert dat rapport niet: wijs het daarna ook in Autotask af, anders kan het toch worden uitbetaald.</Msg>}
+      {x.charged && <>
+        <Msg kind="warn">De kosten staan als product op ticket {x.charged.number} ({eur(x.charged.amount)} aan de klant).</Msg>
+        <label style={{ display: 'flex', gap: 6, alignItems: 'center', margin: '6px 0' }}><input type="checkbox" checked={weg} onChange={(e) => setWeg(e.target.checked)} /> Ook van het ticket halen (de klant betaalt het dan niet)</label></>}
+      <label className="f">Reden ({x.byName} krijgt deze tekst per e-mail)</label>
+      <textarea rows={4} autoFocus value={t} onChange={(e) => setT(e.target.value)} style={{ width: '100%' }} />
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn d" disabled={t.trim().length < 3} onClick={() => close({ reden: t.trim(), weg: !!x.charged && weg })}>Afwijzen</button></div>
+    </>);
 }
 
 function Reden({ titel, label, knop, close, verplicht = true }) {

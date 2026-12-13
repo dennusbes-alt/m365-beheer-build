@@ -149,8 +149,12 @@ def b_at_ticket(c: Ctx, p: dict) -> dict:
     from . import h_autotask as A
     at = A._at()
     ik, inst = A._ik(at), A._instellingen()
-    t = A._nieuw_ticket(at, _bedrijf(c), p['titel'][:250], p.get('omschrijving') or p['titel'], ik, inst)
     m = int(float(p.get('minuten') or 0))
+    if m > 0:   # audit B2: eerst de week controleren, dan pas het ticket aanmaken
+        from datetime import datetime, timezone
+        from .h_tijdgoedkeuring import eis_open_voor
+        eis_open_voor(ik, datetime.now(timezone.utc))
+    t = A._nieuw_ticket(at, _bedrijf(c), p['titel'][:250], p.get('omschrijving') or p['titel'], ik, inst)
     if m > 0:
         A._tijdregel(at, {'id': t['id'], 'assignedResourceroleID': t.get('assignedResourceroleID')}, ik, m, p.get('omschrijving') or p['titel'], inst)
     c.L(f"Autotask-ticket {t['number']} aangemaakt" + (f' ({m} minuten geboekt).' if m > 0 else '.'))

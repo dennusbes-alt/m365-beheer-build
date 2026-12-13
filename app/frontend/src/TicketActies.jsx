@@ -56,7 +56,7 @@ function JobStatus({ jobs }) {
               <pre style={{ whiteSpace: 'pre-wrap', fontSize: 11.5, maxHeight: 180, overflow: 'auto', margin: '4px 0 0' }}>{s.output}</pre></details>}
           </div>);
       })}
-      <div className="hint" style={{ margin: 0 }}>De uitkomst komt ook als notitie op het ticket. Je kunt dit venster sluiten; de job loopt door in Datto.</div>
+      <div className="hint" style={{ margin: 0 }}>De uitkomst komt ook als notitie op het ticket, ook als je dit venster sluit (zolang de app openstaat, tot 4 uur). De job loopt door in Datto.</div>
     </div>);
 }
 

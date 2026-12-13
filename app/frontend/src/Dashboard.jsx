@@ -83,7 +83,7 @@ function KlantBlok({ k }) {
         <span style={{ marginLeft: 'auto' }}><button className="linkknop" onClick={() => naarKlant(k.id)}>hele dashboard openen</button></span></div>
       <div className="db-tegels" style={{ marginBottom: 6 }}>
         <Tegel icon={Ticket} n={c.new || 0} label="Nieuwe tickets" onClick={() => naarKlant(k.id)} />
-        <Tegel icon={Ticket} n={c.open || 0} label="Lopend (binnen SLA)" sub={c.late ? `${c.late} te laat` : ''} rood={c.late > 0} onClick={() => naarKlant(k.id)} />
+        <Tegel icon={Ticket} n={c.open || 0} label="Lopend (binnen SLA)" sub={c.late ? `${c.late} te laat${c.lateNew ? ` (waarvan ${c.lateNew} nieuw)` : ''}` : ''} rood={c.late > 0} onClick={() => naarKlant(k.id)} />
         <Tegel icon={Hourglass} n={c.long || 0} label="Langlopend (buiten SLA)" onClick={() => naarKlant(k.id)} />
         {(k.blocks || []).map((b) => <Tegel key={b.id} icon={Clock} n={uren(b.left)} label={`Blokuren beschikbaar (${b.pct ?? 0}% gebruikt)`} sub={`${uren(b.used)} van ${uren(b.bought)}`} rood={b.left < 0} onClick={() => naarKlant(k.id)} />)}
       </div>

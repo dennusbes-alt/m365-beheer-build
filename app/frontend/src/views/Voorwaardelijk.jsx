@@ -297,7 +297,7 @@ function Locaties({ d, laad }) {
     <Card>
       <div className="btns" style={{ marginBottom: 10 }}>
         <Btn v="p" icon={Plus} onClick={() => bewerk({ type: 'ip', name: '', trusted: true, ranges: [], countries: [], unknown: false, method: 'clientIpAddress' })}>IP-adressen</Btn>
-        <Btn v="p" icon={Globe} onClick={() => bewerk({ type: 'country', name: '', trusted: false, ranges: [], countries: ['NL'], unknown: false, method: 'clientIpAddress' })}>Landen</Btn>
+        <Btn icon={Globe} onClick={() => bewerk({ type: 'country', name: '', trusted: false, ranges: [], countries: ['NL'], unknown: false, method: 'clientIpAddress' })}>Landen</Btn>
       </div>
       {!d.locations.length && <Msg kind="info">Nog geen benoemde locaties. Voeg bijvoorbeeld het kantoor-IP toe (vertrouwd), of een lijst met toegestane landen.</Msg>}
       <table>

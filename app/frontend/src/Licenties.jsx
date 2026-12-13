@@ -416,7 +416,26 @@ export function licentieGroepen(diensten) {
   return uit.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+// audit C9: is het contract bij het bestellen in Pax8 al aangepast, dan alleen afronden (geen keuzes die toch niets doen);
+// 'Toch contract aanpassen' opent de gewone keuze en past het contract wel aan (forceContract).
 function Afronden({ x, close }) {
+  const [toch, setToch] = useState(false);
+  const [note, setNote] = useState('');
+  if (!x.pax8Contract || toch) return <AfrondenKeuze x={x} close={close} force={toch} />;
+  return (
+    <>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><CheckCircle2 size={18} />Licentie besteld: afronden</h3>
+      <div className="hint" style={{ marginTop: 0 }}>{wat(x)} voor <b>{x.company}</b>{x.ticketNumber ? ` · ticket ${x.ticketNumber}` : ''} · aangevraagd door {x.by}</div>
+      <Msg kind="info">Het contract is bij het bestellen in Pax8 al aangepast{x.pax8Order?.by ? ` (door ${x.pax8Order.by}, ${x.pax8Order.at})` : ''}: {x.pax8Contract} Afronden past het contract niet nog eens aan.</Msg>
+      <label className="f">Notitie (optioneel)</label>
+      <textarea rows={2} value={note} onChange={(ev) => setNote(ev.target.value)} style={{ width: '100%' }} />
+      <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
+        <button className="btn" onClick={() => setToch(true)} title="Alleen als het contract bij het bestellen niet goed is aangepast">Toch contract aanpassen</button>
+        <button className="btn p" onClick={() => close({ id: x.id, contractId: null, qty: x.qty, items: [], note: note.trim() })}>Afronden</button></div>
+    </>);
+}
+
+function AfrondenKeuze({ x, close, force = false }) {
   const [o, setO] = useState(null);
   const [cid, setCid] = useState(null);           // contract-id of 'nieuw-tm'
   const [lics, setLics] = useState([{ dienst: '', qty: x.qty, nieuw: { name: x.product, price: '', cost: '' } }]);   // losse licenties
@@ -544,7 +563,7 @@ function Afronden({ x, close }) {
       <input value={note} onChange={(ev) => setNote(ev.target.value)} placeholder="Bijv. besteld met jaarcontract" style={{ width: '100%' }} />
       <div className="hint">{items.length ? '' : 'Geen contractwijziging. '}Afronden: notitie op het ticket op jouw naam, het ticket gaat verder en {x.by} krijgt een melding.</div>
       <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
-        <button className="btn p" disabled={!kan} onClick={() => close({ id: x.id, contractId: items.length ? cid : null, qty: x.qty, items, note: note.trim() })}>Afronden</button></div>
+        <button className="btn p" disabled={!kan} onClick={() => close({ id: x.id, contractId: items.length ? cid : null, qty: x.qty, items, note: note.trim(), ...(force ? { forceContract: true } : {}) })}>Afronden</button></div>
     </>);
 }
 
@@ -569,7 +588,7 @@ function Rij({ x, d, laad, focus }) {
   };
   const weg = async () => { if (await ask(`Aanvraag ${wat(x)} intrekken?`, 'Intrekken') && await act('lic.weg', { id: x.id }, { msg: 'Intrekken...' })) laad(); };
   return (
-    <div className="li" id={`lic-${x.id}`} style={{ cursor: 'default', alignItems: 'flex-start', ...(focus ? { outline: '2px solid var(--cy)', background: '#eef7fc' } : {}) }}>
+    <div className="li" id={`lic-${x.id}`} style={{ cursor: 'default', alignItems: 'flex-start', ...(focus ? { outline: '2px solid var(--cy)', background: '#f0f9ff' } : {}) }}>
       <span className="m">{soortChip} <b>{wat(x)}</b> · {x.company}{x.newUser ? ` · nieuwe medewerker ${x.newUser.given} ${x.newUser.sur}` : ''}
         <div className="hint" style={{ margin: '3px 0 0' }}>{x.ticketNumber ? `Ticket ${x.ticketNumber} · ` : ''}aangevraagd door {x.by} op {x.at}{x.note ? ` · ${x.note}` : ''}</div>
         {x.result && <div className="hint" style={{ margin: '3px 0 0' }}>{x.result}</div>}</span>
@@ -581,6 +600,7 @@ function Rij({ x, d, laad, focus }) {
         {d.pax8Inkoop && !isTel(x) && x.status !== 'afgerond' && (x.qty || 0) > 0 && !x.pax8Order && !lopend && <Btn s icon={ShoppingCart} title="Naar Pax8 > Bestellen, klant en product al ingevuld" onClick={() => {
           doorgeven.pax8 = { autotaskId: x.companyId, productId: x.productId || '', qty: x.qty, what: wat(x), requestId: x.id };
           window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'pax8' } })); setTimeout(() => window.dispatchEvent(new CustomEvent('jd-naar', { detail: { pax8: 'bestellen' } })), 50); }}>Bestellen in Pax8</Btn>}
+        {!x.pax8Order && x.pax8Busy && Date.now() / 1000 - (x.pax8Busy.ts || 0) < 600 && <Chip k="o" title="Even wachten; daarna staat hij op besteld">Wordt besteld in Pax8{x.pax8Busy.by ? ` door ${x.pax8Busy.by}` : ''}</Chip>}
         {x.pax8Order && <Chip k="g" title={`Door ${x.pax8Order.by} op ${x.pax8Order.at}: ${x.pax8Order.what || ''}`}>Verwerkt in Pax8</Chip>}
         {d.canOrder && x.status !== 'afgerond' && <Btn s v={x.status === 'opgepakt' ? 'p' : ''} icon={CheckCircle2} onClick={afronden}>{isTel(x) ? 'Besteld bij IPOne' : 'Licentie besteld'}</Btn>}
         {x.status !== 'afgerond' && (x.byMail === d.me || d.canOrder) && <Btn s icon={Trash2} onClick={weg} title="Intrekken" />}

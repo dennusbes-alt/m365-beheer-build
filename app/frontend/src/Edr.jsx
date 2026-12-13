@@ -52,8 +52,11 @@ export async function responsActie(hostname, extensie, args = {}, ticketId = nul
   return true;
 }
 
+// D3: afronden van het ticket is een deelresultaat: de meldingen zijn wel afgehandeld, het ticket niet
+const ticketFout = (x) => (x?.tickets?.failed ? ` Ticket niet afgerond: ${(x.tickets.errors || []).join('; ') || `${x.tickets.failed} ticket(s)`}. Rond het ticket zelf af.` : '');
+
 function volgTaak(id, wat, n = 0) {
-  if (n > 30) return;
+  if (n > 30) { toast(`${wat}: na 3 minuten nog geen uitkomst. De taak loopt door in Datto EDR; de uitkomst zie je bij Acties en isolatie.`, 'o'); return; }   // D15
   setTimeout(() => api('edr.taak', { id }, { quiet: true, achter: true }).then((t) => {
     if (t.done) toast(`${wat}: ${t.status || t.state}${t.message ? ` (${t.message})` : ''}`, t.state === 'mislukt' ? 'e' : 'g');
     else volgTaak(id, wat, n + 1);
@@ -101,6 +104,9 @@ function samenvatting(lijst) {
 
 function Meldingen({ kop, openApparaat }) {
   const [d, setD] = useState(null);
+  const [bulkOpties, setBulkOpties] = useState(null);   // D15: alleen de bulkacties die deze Datto EDR-omgeving kan
+  useEffect(() => { api('edr.bulk.opties', {}, { quiet: true }).then((r) => setBulkOpties(r.actions || {})).catch(() => {}); }, []);
+  const kan = (k) => !bulkOpties || !!(bulkOpties[k]?.extension || bulkOpties[k]?.quarantine);
   const [archief, setArchief] = useState(false);
   const [wissel, setWissel] = useState(false);   // v2.157.1: open/afgehandeld wisselen: oude lijst gedimd
   const [ernst, setErnst] = useState('');
@@ -164,7 +170,7 @@ function Meldingen({ kop, openApparaat }) {
     if (!r) return;
     const x = await act('edr.afhandelen', { ids, undo, ...r }, { msg: undo ? 'Terugzetten...' : 'Meldingen afhandelen in Datto EDR...' });
     if (x) {
-      toast(`${x.ok} melding(en) ${undo ? 'weer open' : 'afgehandeld'}.${x.restored ? ` Terugzetten van ${x.restored} bestand(en) uit quarantaine aangevraagd (gebeurt bij de volgende check-in van de agent).` : ''}${x.errors.length ? ` Niet gelukt: ${x.errors.join('; ')}` : ''}`, x.errors.length ? 'e' : 'g');
+      toast(`${x.ok} melding(en) ${undo ? 'weer open' : 'afgehandeld'}.${x.restored ? ` Terugzetten van ${x.restored} bestand(en) uit quarantaine aangevraagd (gebeurt bij de volgende check-in van de agent).` : ''}${x.errors.length ? ` Niet gelukt: ${x.errors.join('; ')}` : ''}${ticketFout(x)}`, x.errors.length ? 'e' : x.tickets?.failed ? 'o' : 'g');
       setSel([]); if (ids.includes(open)) setOpen(null); laad(true);
       if (r.exclusion && gekozen[0]) openModal((close) => <ExclusieMaken hostname={gekozen[0].hostname} alert={gekozen[0]} close={close} />, { wide: true });
     }
@@ -248,11 +254,11 @@ function Meldingen({ kop, openApparaat }) {
               {archief ? <Btn s icon={RotateCcw} onClick={() => afhandelen(sel, true)}>Weer openzetten</Btn>
                 : <><Btn s v="p" icon={CheckCircle2} onClick={() => afhandelen(sel)}>Afhandelen</Btn>
                   <Btn s icon={UserCheck} onClick={() => oppakken(sel)}>Ik pak dit op</Btn>
-                  <span className="edr-bulk-sep" />
-                  <Btn s icon={Archive} onClick={() => bulk('quarantaine')} title="Bestand van elke gekozen melding in quarantaine zetten">In quarantaine</Btn>
-                  <Btn s icon={RotateCcw} onClick={() => bulk('terugzetten')} title="Bestand van elke gekozen melding terugzetten uit quarantaine (vals alarm)">Terugzetten</Btn>
-                  <Btn s v="d" icon={Trash2} onClick={() => bulk('verwijderen')} title="Bestand van elke gekozen melding definitief verwijderen (uit quarantaine of van het apparaat)">Bestand verwijderen</Btn>
-                  <Btn s icon={XCircle} onClick={() => bulk('stoppen')} title="Proces van elke gekozen melding stoppen">Proces stoppen</Btn>
+                  {['quarantaine', 'terugzetten', 'verwijderen', 'stoppen'].some(kan) && <span className="edr-bulk-sep" />}
+                  {kan('quarantaine') && <Btn s icon={Archive} onClick={() => bulk('quarantaine')} title="Bestand van elke gekozen melding in quarantaine zetten">In quarantaine</Btn>}
+                  {kan('terugzetten') && <Btn s icon={RotateCcw} onClick={() => bulk('terugzetten')} title="Bestand van elke gekozen melding terugzetten uit quarantaine (vals alarm)">Terugzetten</Btn>}
+                  {kan('verwijderen') && <Btn s v="d" icon={Trash2} onClick={() => bulk('verwijderen')} title="Bestand van elke gekozen melding definitief verwijderen (uit quarantaine of van het apparaat)">Bestand verwijderen</Btn>}
+                  {kan('stoppen') && <Btn s icon={XCircle} onClick={() => bulk('stoppen')} title="Proces van elke gekozen melding stoppen">Proces stoppen</Btn>}
                   <Btn s icon={MessageSquare} onClick={async () => { const t = await openModal((close) => <NotitieVenster n={sel.length} close={close} />); if (t && await act('edr.notitie', { ids: sel, text: t }, { msg: 'Notitie opslaan...' })) { toast('Notitie opgeslagen.', 'g'); laad(true); } }}>Notitie</Btn></>}</>}
           </div>
           <div className="sdq-lijst">
@@ -471,7 +477,7 @@ function AlertDetail({ id, onKlaar, onWijzig, openApparaat }) {
     if (!r) return;
     const x = await act('edr.afhandelen', { ids: [a.id], ...r, ticketId }, { msg: 'Melding afhandelen...' });
     if (x && !x.errors.length) {
-      toast(`Melding afgehandeld${x.restored ? `, terugzetten van ${x.restored} bestand(en) uit quarantaine aangevraagd` : ''}${x.tickets?.ok ? ` en ${x.tickets.ok} ticket(s) afgerond` : ''}.`, 'g');
+      toast(`Melding afgehandeld${x.restored ? `, terugzetten van ${x.restored} bestand(en) uit quarantaine aangevraagd` : ''}${x.tickets?.ok ? ` en ${x.tickets.ok} ticket(s) afgerond` : ''}.${ticketFout(x)}`, x.tickets?.failed ? 'o' : 'g');
       if (r.exclusion) await openModal((close) => <ExclusieMaken hostname={a.hostname} alert={a} close={close} />, { wide: true });
       onKlaar();
     } else if (x) toast(x.errors.join('; '), 'e');
@@ -740,7 +746,7 @@ function ApparaatDetail({ hostname, naarMelding, onWijzig }) {
     if (!r) return;
     const x = await act('edr.afhandelen', { ids, ...r }, { msg: ids.length > 1 ? `${ids.length} meldingen afhandelen...` : 'Melding afhandelen...' });
     if (x && !x.errors.length) {
-      toast(`${ids.length > 1 ? `${ids.length} meldingen` : 'Melding'} afgehandeld${x.restored ? `, ${x.restored} bestand(en) teruggezet` : ''}${x.tickets?.ok ? ` en ${x.tickets.ok} ticket(s) afgerond` : ''}.`, 'g');
+      toast(`${ids.length > 1 ? `${ids.length} meldingen` : 'Melding'} afgehandeld${x.restored ? `, ${x.restored} bestand(en) teruggezet` : ''}${x.tickets?.ok ? ` en ${x.tickets.ok} ticket(s) afgerond` : ''}.${ticketFout(x)}`, x.tickets?.failed ? 'o' : 'g');
       if (r.exclusion && gekozen[0]) await openModal((close) => <ExclusieMaken hostname={naam} alert={gekozen[0]} close={close} />, { wide: true });
       laad(); onWijzig();
     } else if (x) toast(x.errors.join('; '), 'e');

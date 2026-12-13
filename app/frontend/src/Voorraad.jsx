@@ -97,7 +97,11 @@ export default function Voorraad() {
     const r = await openModal((close) => <BinnenVenster o={o} producten={d.products} close={close} uitVoorraad={uitVoorraad} />, { wide: true });
     if (!r) return;
     const x = await act('vr.binnen', { id: o.id, ...r, ...(uitVoorraad ? { fromStock: true } : {}) }, { msg: uitVoorraad ? 'Uit de voorraad leveren...' : 'Op voorraad zetten...' });
-    if (x) { toast((x.ticket ? `Binnen en op ticket ${o.ticketNumber} gezet.` : x.project ? `Binnen en op project ${o.projectName || ''} gezet${o.taskTitle ? ` (taak ${o.taskTitle})` : ''}.` : 'Binnen en op voorraad gezet.') + (x.resumed ? ` Ticket hervat (${x.resumed}).` : ''), 'g'); laad(true); }
+    if (x) {
+      if (x.chargeError) toast(`Binnen en op voorraad gezet, maar ${x.chargeError}. De bestelling staat bij 'Jij bent aan zet' met 'Alsnog op ticket zetten'.`, 'w');   // audit C2
+      else toast((x.ticket ? `Binnen en op ticket ${o.ticketNumber} gezet.` : x.project ? `Binnen en op project ${o.projectName || ''} gezet${o.taskTitle ? ` (taak ${o.taskTitle})` : ''}.` : 'Binnen en op voorraad gezet.') + (x.resumed ? ` Ticket hervat (${x.resumed}).` : ''), 'g');
+      laad(true);
+    }
   };
   const bulkNieuw = async () => {
     const r = await openModal((close) => <BulkNieuw close={close} />, { wide: true });

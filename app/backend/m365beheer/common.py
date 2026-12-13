@@ -168,10 +168,13 @@ def gebruikers(c: Ctx, vers: bool = False) -> list[dict]:
 def _licenties_ophalen(g) -> list[dict]:
     l = []
     for s in g.all('/subscribedSkus'):
-        tot = int((s.get('prepaidUnits') or {}).get('enabled') or 0)
+        pu = s.get('prepaidUnits') or {}
+        tot = int(pu.get('enabled') or 0)
         geb = int(s.get('consumedUnits') or 0)
+        # M15: eenheden van een aflopend (warning) of geschorst abonnement tellen niet als 'ingekocht', maar zijn er nog wel: apart tonen
         l.append({'id': s['skuId'], 'part': s.get('skuPartNumber') or '', **sku_info(s.get('skuPartNumber') or '', tot),
                   'total': tot, 'used': geb, 'free': tot - geb, 'status': s.get('capabilityStatus') or '',
+                  'warning': int(pu.get('warning') or 0), 'suspended': int(pu.get('suspended') or 0), 'lockedOut': int(pu.get('lockedOut') or 0),
                   'mailbox': heeft_postvak(s.get('skuPartNumber') or '', s.get('servicePlans'))})
     return sorted(l, key=lambda x: x['name'].lower())
 

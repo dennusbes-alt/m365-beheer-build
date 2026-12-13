@@ -267,7 +267,9 @@ def _bereken(c: Ctx, d: dict, vers: bool = False) -> dict:
         p['long'] += 1 if t.get('longRunning') else 0
     uit = {'name': d.get('name'), 'companies': delen, 'new': nieuw, 'open': sorted(lopend, key=lambda t: (not t['overdue'], -(t['age'] or 0))),
            'long': sorted(lang, key=lambda t: -(t['age'] or 0)), 'blocks': blok, 'perCompany': sorted(per_school.values(), key=lambda x: -x['open']),
-           'counts': {'new': len(nieuw), 'open': len(lopend), 'late': sum(1 for t in lopend if t['overdue']), 'long': len(lang)},
+           # audit B13: te laat = nieuw + lopend over de deadline, net als per onderdeel en op Mijn dag (langlopend telt nooit als te laat)
+           'counts': {'new': len(nieuw), 'open': len(lopend), 'late': sum(1 for t in nieuw + lopend if t['overdue']),
+                      'lateNew': sum(1 for t in nieuw if t['overdue']), 'long': len(lang)},
            'at': datetime.now().strftime('%H:%M')}
     _CACHE[d['id']] = (time.time(), uit)
     log.info('Klantdashboard %s: %.1f s (onderdelen %.1f, tickets %.1f, blokuren %.1f; %d bedrijven, %d tickets)', d.get('name'), time.time() - begin, t_delen,
@@ -285,7 +287,7 @@ def op_mijn_dag(c: Ctx) -> list[dict]:
             try:
                 x = kd_data(c, {'id': d['id']})
                 uit.append({'id': d['id'], 'name': x['name'], 'counts': x['counts'], 'blocks': x['blocks'],
-                            'late': [t for t in x['open'] if t.get('overdue')][:5], 'new': x['new'][:5]})
+                            'late': [t for t in x['new'] + x['open'] if t.get('overdue')][:5], 'new': x['new'][:5]})   # te laat: nieuw + lopend (B13)
             except ApiFout as e:
                 uit.append({'id': d['id'], 'name': d.get('name') or '', 'error': str(e)[:160]})
     return uit

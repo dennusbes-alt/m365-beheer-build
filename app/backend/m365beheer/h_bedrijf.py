@@ -504,6 +504,38 @@ def bd_contracten_opruimen(c: Ctx, b: dict) -> dict:
     return {'results': res, 'ok': ok, 'failed': len(res) - ok}
 
 
+def _contract_inactief(at):
+    """Statuswaarde 'Inactive' van contracten (picklist), anders 0."""
+    return next((p['value'] for p in at.picklists('Contracts').get('status', []) if re.fullmatch(r'\s*(inactive|inactief)\s*', str(p.get('label') or ''), re.I)), 0)
+
+
+def _open_werk(at, cid: int) -> dict:
+    """Open tickets en actieve contracten van een bedrijf: dezelfde controle als bij opruimen (bd.verwijderen). None = niet te lezen."""
+    from .h_servicedesk import _tickets
+    try:
+        t = len(_tickets(at, [{'op': 'eq', 'field': 'companyID', 'value': cid}], 50))
+    except ApiFout:
+        t = None
+    try:
+        inactief = _contract_inactief(at)
+        k = sum(1 for x in at.query('Contracts', [{'op': 'eq', 'field': 'companyID', 'value': cid}], ['id', 'status'], 300) if str(x.get('status')) != str(inactief))
+    except ApiFout:
+        k = None
+    return {'tickets': t, 'contracts': k}
+
+
+@api('bd.inactief.controle')
+def bd_inactief_controle(c: Ctx, b: dict) -> dict:
+    """{ids}: per bedrijf het aantal open tickets en actieve contracten, voor de bevestiging bij 'op inactief' (audit B12).
+    Alleen lezen; het bedrijf op inactief zetten blijft gewoon mogelijk."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    at = A._at()
+    ids = [int(i) for i in (b.get('ids') or []) if str(i).isdigit()][:50]
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        return {'items': list(ex.map(lambda i: {'id': i, **_open_werk(at, i)}, ids))}
+
+
 @api('bd.verwijderen')
 def bd_verwijderen(c: Ctx, b: dict) -> dict:
     """{id, datto: bool}: bedrijf opruimen (alleen de directie). Autotask kan bedrijven niet verwijderen via de API: contracten en
@@ -527,7 +559,7 @@ def bd_verwijderen(c: Ctx, b: dict) -> dict:
         pass
     if open_t and not b.get('force'):
         raise ApiFout(f'{naam} heeft nog {len(open_t)} open ticket(s). Rond die eerst af (of bevestig dat het toch moet).')
-    inactief = next((p['value'] for p in at.picklists('Contracts').get('status', []) if re.fullmatch(r'\s*(inactive|inactief)\s*', str(p.get('label') or ''), re.I)), 0)
+    inactief = _contract_inactief(at)
     k = at.query('Contracts', [{'op': 'eq', 'field': 'companyID', 'value': cid}], ['id', 'status'], 300)
     n_k = 0
     for x in k:

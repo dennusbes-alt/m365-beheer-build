@@ -138,6 +138,7 @@ function Bestellen({ naar, d, laad, nieuw, offer = null }) {
   const [klant, setKlant] = useState(null);
   const [q, setQ] = useState('');
   const [mand, setMand] = useState([]);
+  const [aanvraagKlaar, setAanvraagKlaar] = useState(false);   // audit C4: aanvraag is besteld; een volgende bestelling hier hoort er niet meer bij
   const [vooraf] = useState(() => { if (offer) return { pax8Id: offer.pax8.id }; const x = doorgeven.pax8; delete doorgeven.pax8; if (x?.ticketId) zetPxTicket({ id: x.ticketId, number: x.ticketNumber, title: x.ticketTitle }); return x || null; });
   const [check, setCheck] = useState(null);   // {ok, error} van de proefbestelling
   useEffect(() => {   // voorinvulling (licentieaanvraag, bedrijfsvenster, klantenoverzicht)
@@ -148,13 +149,13 @@ function Bestellen({ naar, d, laad, nieuw, offer = null }) {
   const [lopend, setLopend] = useState([]);   // abonnementen die al lopen: ophogen gaat voor een tweede abonnement
   const laadLopend = () => { if (klant && !offer) lopendeAbonnementen(klant.id, true).then(setLopend).catch(() => setLopend([])); };
   useEffect(() => { setLopend([]); laadLopend(); }, [klant?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const hoogOp = async (s) => { if (await ophogen({ pax8Id: klant.id, company: klant.name, subId: s?.id, aantal: vooraf?.qty, requestId: vooraf?.requestId, ...tk() })) { laadLopend(); if (laad) laad(true); } };
+  const hoogOp = async (s) => { if (await ophogen({ pax8Id: klant.id, company: klant.name, subId: s?.id, aantal: vooraf?.qty, requestId: aanvraagKlaar ? undefined : vooraf?.requestId, ...tk() })) { laadLopend(); if (laad) laad(true); } };
   useEffect(() => { setCheck(null); }, [mand, klant]);
   if (!d) return <Loading text="Pax8-klanten ophalen..." />;
   if (d.error) return null;
   const regels = mand.map((x, i) => ({ ...x, lineItemNumber: i + 1 }));
   const totaal = regels.reduce((s, x) => ({ buy: s.buy + (Number(x.option.buy) || 0) * x.quantity, sell: s.sell + (Number(x.option.sell) || 0) * x.quantity }), { buy: 0, sell: 0 });
-  const body = () => ({ companyId: klant.id, companyName: klant.name, requestId: vooraf?.requestId || '', ...tk(), ...(offer ? { offerte: { companyId: offer.autotaskId, opportunityId: offer.opportunityId || null } } : {}),
+  const body = () => ({ companyId: klant.id, companyName: klant.name, requestId: (!aanvraagKlaar && vooraf?.requestId) || '', ...tk(), ...(offer ? { offerte: { companyId: offer.autotaskId, opportunityId: offer.opportunityId || null } } : {}),
     lines: regels.map((x) => ({ productId: x.productId, name: x.name, quantity: x.quantity, billingTerm: x.option.billingTerm, commitmentTermId: x.option.commitmentTermId, provisioning: x.provisioning, termLabel: x.option.label })) });
   const controleer = async () => { const r = await act('px.inkoop.controleer', body(), { msg: 'Pax8 controleert de bestelling...' }); if (r) setCheck(r); };
   const bestel = async () => {
@@ -163,8 +164,10 @@ function Bestellen({ naar, d, laad, nieuw, offer = null }) {
     const r = await act('px.inkoop.bestel', { ...body(), confirm: true }, { msg: 'Bestellen bij Pax8...' });
     if (r) {
       setMand([]); setCheck(null);
+      if (r.request) setAanvraagKlaar(true);
       openModal((close) => <><h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><CheckCircle2 size={18} color="var(--ok, #16a34a)" />Besteld bij Pax8</h3>
-        <div className="pre">{r.what}{r.orderId ? `\n\nBestelnummer: ${r.orderId}` : ''}{r.request ? '\n\nDe licentieaanvraag is bijgewerkt (besteld). Rond hem af in Servicedesk > Licenties: dan wordt het contract in Autotask aangepast.' : ''}</div>
+        <div className="pre">{r.what}{r.orderId ? `\n\nBestelnummer: ${r.orderId}` : ''}{r.request ? (r.contractDone ? '\n\nDe licentieaanvraag staat op besteld en het contract in Autotask is al aangepast. Rond de aanvraag af in Servicedesk > Licenties; daar wordt het contract niet nog eens aangepast.'
+          : '\n\nDe licentieaanvraag staat op besteld. Rond hem af in Servicedesk > Licenties: dan wordt het contract in Autotask aangepast.') : ''}</div>
         {r.contract && <div className="hint">{r.contract}</div>}
         {offer ? null : PX_TICKET.t ? <div className="hint">Staat met tijd en notitie op ticket {PX_TICKET.t.number || PX_TICKET.t.id}.</div> : <KoppelRegel wat="De bestelling" />}
         <div className="foot"><button className="btn" onClick={() => { close(true); naar('historie'); }}>Naar bestelhistorie</button>
@@ -178,7 +181,8 @@ function Bestellen({ naar, d, laad, nieuw, offer = null }) {
           ['Controleren bij Pax8', mand.length ? (check?.ok ? 'klaar' : 'nu') : '', ClipboardCheck], ['Bestellen', check?.ok ? 'nu' : '', ShoppingCart]].map(([l, st, I], i) => (
           <div key={l} className={`px-stap ${st}`}><span className="px-stap-nr">{st === 'klaar' ? <CheckCircle2 size={16} /> : i + 1}</span><span className="px-stap-l"><I size={14} />{l}</span></div>))}
       </div>
-      {vooraf?.requestId && <Msg kind="info">Bestelling voor een licentieaanvraag{vooraf.what ? `: ${vooraf.what}` : ''}. Na het bestellen staat de aanvraag op besteld.</Msg>}
+      {vooraf?.requestId && aanvraagKlaar && <Msg kind="info">De licentieaanvraag{vooraf.what ? ` (${vooraf.what})` : ''} is besteld. Een volgende bestelling in dit scherm telt niet meer voor die aanvraag.</Msg>}
+      {vooraf?.requestId && !aanvraagKlaar && <Msg kind="info">Bestelling voor een licentieaanvraag{vooraf.what ? `: ${vooraf.what}` : ''}. Na het bestellen staat de aanvraag op besteld.</Msg>}
       {!klant ? <KlantKiezen d={d} q={q} setQ={setQ} kies={setKlant} nieuw={nieuw} ververs={() => laad(true)} />
         : <>
           <div className="px-klantbalk">

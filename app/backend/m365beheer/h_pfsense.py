@@ -748,6 +748,7 @@ def pf_lijst(c: Ctx, b: dict) -> dict:
     for fw in d.get('firewalls') or []:
         x = _naar_buiten(fw)
         x['summary'] = _samenvatting((_STAND.get(fw['id']) or (0, None))[1])
+        x['nPunten'] = len(_punten(fw, (_STAND.get(fw['id']) or (0, None))[1]))   # D12: zelfde punten als de lijst achter de tegel
         x['busy'] = bool(_BEZIG.get(fw['id']))
         x['setup'] = _inrichting(fw['id'])
         uit.append(x)
@@ -1225,6 +1226,14 @@ def pf_actie(c: Ctx, b: dict) -> dict:
             if not goed and not n_fout:
                 fout.append('de gekozen plek in de lijst is intussen verschoven; controleer de volgorde')
         job['uitkomst'] = {'ok': n_doen - len([f for f in fout[:n_fout] if not f.startswith('toepassen')]), 'failed': fout[:10]}
+        if soort == 'vpn.nieuw' and isinstance(b.get('pakket'), dict) and not fout:
+            # D5: het VPN-pakket meteen als vervolgstap in de backend (gaat ook door als je intussen van firewall of tabblad wisselt)
+            pk = b['pakket']
+            try:
+                job['uitkomst']['next'] = vpn_config(c, {'id': fw['id'], 'userName': str(b.get('name') or '').strip().lower(), 'host': pk.get('host'),
+                                                         'serverId': b.get('serverId'), 'soorten': pk.get('soorten')})
+            except ApiFout as e:
+                job['uitkomst']['failed'] = [f'VPN-pakket maken: {e}'[:300]]
         log.info('%s: %s door %s (%d gelukt, %d fout)', label, wat, wie or '?', job['uitkomst']['ok'], len(fout))
         if n_fout and n_fout >= n_doen:
             raise ApiFout(fout[0])

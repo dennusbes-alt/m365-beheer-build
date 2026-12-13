@@ -4,8 +4,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ContactBewerken } from './Contact.jsx';
 import { Network, Copy, AppWindow, Clock, UserCheck, Activity, Moon, Sparkles, MapPin, Phone, Globe, ChevronRight, SearchX } from 'lucide-react';
-import { Archive, ArrowLeft, LayoutDashboard, Building2, RotateCcw, Tags, Download, CheckCircle2, ExternalLink, FileText, Lock, Minus, Pencil, Plus, RefreshCw, Save, Search, Server, Ticket, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { Archive, LayoutDashboard, Building2, RotateCcw, Tags, Download, CheckCircle2, ExternalLink, FileText, Lock, Minus, Pencil, Plus, RefreshCw, Save, Search, Server, Ticket, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { act, api, nieuwVenster, lees } from './api.js';
+
+// Bij 'op inactief': open tickets en actieve contracten noemen (zelfde controle als bij opruimen, audit B12). Leeg = niets open.
+async function openWerkTekst(bedrijven) {
+  const r = await act('bd.inactief.controle', { ids: bedrijven.map((x) => x.id) }, { msg: 'Open tickets en contracten controleren...' });
+  if (!r) return '';
+  const naam = Object.fromEntries(bedrijven.map((x) => [x.id, x.name]));
+  const regels = r.items.filter((x) => x.tickets || x.contracts).map((x) => `${naam[x.id] || x.id}: ${[x.tickets ? `${x.tickets}${x.tickets >= 50 ? '+' : ''} open ticket(s)` : '', x.contracts ? `${x.contracts} actief contract(en)` : ''].filter(Boolean).join(', ')}`);
+  if (!regels.length) return '';
+  return `\n\nLet op, hier loopt nog werk:\n${regels.slice(0, 10).join('\n')}${regels.length > 10 ? `\nen ${regels.length - 10} meer` : ''}\nDie blijven hangen bij een bedrijf dat daarna niet meer te kiezen is. Rond ze eerst af of zet ze over.`;
+}
 import { Msg, ask, askType, openModal, toast } from './overlays.jsx';
 import { openAgent } from './Agent.jsx';
 import { AllesVink, Avatar, Btn, Card, Chip, Loading, csv, Leeg, MeerMenu, Tabs } from './ui.jsx';
@@ -137,7 +147,7 @@ export default function Bedrijven() {
     const n = gekozen.length;
     const namen = gekozen.slice(0, 8).map((b) => b.name).join(', ') + (n > 8 ? ` en ${n - 8} meer` : '');
     let opts = extra;
-    if (actie === 'inactief' && !await ask(`${n} bedrijf/bedrijven op inactief zetten?\n\n${namen}\n\nAlleen het bedrijf: contracten en contactpersonen blijven staan. Weer actief maken kan altijd (filter Inactief).`, 'Inactief maken')) return;
+    if (actie === 'inactief' && !await ask(`${n} bedrijf/bedrijven op inactief zetten?\n\n${namen}\n\nAlleen het bedrijf: contracten en contactpersonen blijven staan. Weer actief maken kan altijd (filter Inactief).${await openWerkTekst(gekozen)}`, 'Inactief maken')) return;
     if (actie === 'actief' && !await ask(`${n} bedrijf/bedrijven weer actief maken?\n\n${namen}`, 'Actief maken')) return;
     if (actie === 'type') {
       const t = await openModal((close) => <TypeKiezen types={d.types} n={n} close={close} />);
@@ -295,20 +305,19 @@ export function BedrijfVenster({ id, tab: tab0, onClose, onMin, onInfo }) {
   useEffect(() => { laad(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (onMin) return undefined; const esc = (e) => { if (e.key === 'Escape' && !document.querySelector('.modal')) onClose(); }; window.addEventListener('keydown', esc); return () => window.removeEventListener('keydown', esc); }, [onClose, onMin]);
   useEffect(() => { if (d?.company && onInfo) onInfo({ number: '', title: d.company.companyName }); }, [d?.company?.companyName]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!d) return <div className="tv" style={{ zIndex: 67 }}><div className="tv-balk"><button className="btn" onClick={onClose}><ArrowLeft size={15} /> Terug</button></div><div className="tv-body">{fout ? <Msg kind="warn">{fout}</Msg> : <Loading text="Bedrijf openen..." />}</div></div>;
+  if (!d) return <div className="tv" style={{ zIndex: 67 }}><div className="tv-balk"><span style={{ flex: 1 }} />{!onMin && <Btn s icon={X} onClick={onClose} title="Sluiten (Esc)" aria-label="Sluiten" />}</div><div className="tv-body">{fout ? <Msg kind="warn">{fout}</Msg> : <Loading text="Bedrijf openen..." />}</div></div>;
   const b = d.company;
   const oud = d.contracts.filter((k) => k.old);
   return (
     <div className="tv" style={{ zIndex: 67 }}>
-      {/* v2.158: zelfde opbouw als het ticketvenster: blauwe balk met de vensterknoppen, daaronder een witte kop met naam en acties */}
+      {/* v2.158: zelfde opbouw als het ticketvenster: blauwe balk met de vensterknoppen, daaronder een witte kop met naam en acties.
+          v2.159: in een venster doet de titelbalk minimaliseren en sluiten; hier dan geen Terug/Minimaliseren/Sluiten meer. Schermvullend één kruisje. */}
       <div className="tv-balk">
-        <button className="btn" onClick={onClose}><ArrowLeft size={15} /> Terug</button>
         <div className="tv-nr">{b.type || 'Bedrijf'}{b.city ? ` · ${b.city}` : ''}{!d.canEdit && <> · <Lock size={11} /> alleen inzien (bedrijf en contracten bewerkt de directie)</>}</div>
         <span style={{ flex: 1 }} />
         <Btn s icon={RefreshCw} onClick={laad} title="Vernieuwen" aria-label="Vernieuwen" />
-        <Btn s icon={AppWindow} onClick={() => nieuwVenster(`bedrijf:${b.id}:${tab}`)} title="Deze klantkaart in een nieuw venster (naast je ticket); zelfde login">Nieuw venster</Btn>
-        {onMin && <Btn s icon={Minus} onClick={onMin} title="Minimaliseren (Esc): de klantkaart blijft onderin staan">Minimaliseren</Btn>}
-        <Btn s icon={X} onClick={onClose} title="Sluiten">Sluiten</Btn>
+        <Btn s icon={AppWindow} onClick={() => nieuwVenster(`bedrijf:${b.id}:${tab}`)} title="Deze klantkaart in een nieuw venster (naast je ticket); zelfde login" aria-label="In een nieuw venster" />
+        {!onMin && <Btn s icon={X} onClick={onClose} title="Sluiten (Esc)" aria-label="Sluiten" />}
       </div>
       <div className="tv-kop">
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -357,7 +366,7 @@ function Gegevens({ d, laad }) {
   const [typ, setTyp] = useState(b.typeId ?? '');
   const gewijzigd = VELDEN.some(([k]) => (v[k] || '') !== (b[k] || '')) || String(typ) !== String(b.typeId ?? '');
   const bewaar = async () => { const r = await act('bd.opslaan', { id: b.id, fields: v, typeId: typ }, { msg: 'Opslaan in Autotask...' }); if (r) { toast(r.changed ? 'Bedrijf bijgewerkt.' : 'Niets gewijzigd.', 'g'); laad(); } };
-  const actief = async () => { if (await ask(b.active ? `${b.companyName} op inactief zetten?` : `${b.companyName} weer actief maken?`) && await act('bd.opslaan', { id: b.id, active: !b.active }, { msg: 'Opslaan...' })) laad(); };
+  const actief = async () => { const extra = b.active ? await openWerkTekst([{ id: b.id, name: b.companyName }]) : ''; if (await ask(b.active ? `${b.companyName} op inactief zetten?${extra}` : `${b.companyName} weer actief maken?`) && await act('bd.opslaan', { id: b.id, active: !b.active }, { msg: 'Opslaan...' })) laad(); };
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(260px, 340px)', gap: 16, alignItems: 'start', minWidth: 0 }}>
       <Card title="Bedrijfsgegevens" icon={Building2} right={!d.canEdit && <Chip k="mu"><Lock size={11} /> alleen inzien</Chip>}>

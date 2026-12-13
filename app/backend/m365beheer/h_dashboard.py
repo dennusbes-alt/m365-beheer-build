@@ -98,7 +98,7 @@ def _servicecalls(at, ik):
 
 
 def _taken(at, ik):
-    from .h_projecten import KLAAR
+    from .h_projecten import KLAAR, _klaar_projecten
     from .h_management import _in
     from .h_autotask import mijn_varianten
     per = {}
@@ -108,6 +108,9 @@ def _taken(at, ik):
             per.setdefault(x.get('id'), x)
     r = list(per.values())
     pr = {x['id']: x for x in _in(at, 'Projects', {x.get('projectID') for x in r} - {None}, ['id', 'projectName', 'projectNumber', 'companyID', 'status'])}
+    # audit B9: open taken van afgesloten (of 'ten onrechte' weggehaalde) projecten tellen niet meer, zoals in Capaciteit
+    dicht = {str(v) for v in _klaar_projecten(at)}
+    r = [x for x in r if str((pr.get(x.get('projectID')) or {}).get('status')) not in dicht]
     bd = {x['id']: x.get('companyName') or '' for x in _in(at, 'Companies', {p.get('companyID') for p in pr.values()} - {None}, ['id', 'companyName'])}
     st = {str(p['value']): p['label'] for p in at.picklists('Tasks').get('status', [])}
     nu = datetime.now(timezone.utc)
@@ -248,7 +251,8 @@ def dash_mijn(c: Ctx, b: dict) -> dict:
     if not job['pending'] and sleutel in _CACHE and _CACHE[sleutel][0] >= job['started']:
         return _CACHE[sleutel][1]
     uit = {'me': ik['name'], 'at': oud.get('at') or datetime.now().strftime('%H:%M'), 'errors': dict(job['errors'])}
-    for k in ('tickets', 'todos', 'calls', 'tasks', 'licenses', 'orders', 'klant', 'offers', 'sales'):
+    # audit T11: 'today' (geboekt vandaag) hoort er ook bij, anders stond het tijdens verversen even op 0 u
+    for k in ('tickets', 'todos', 'calls', 'tasks', 'licenses', 'today', 'orders', 'klant', 'offers', 'sales'):
         if k in job['parts']:
             uit[k] = job['parts'][k]
         elif k in oud:

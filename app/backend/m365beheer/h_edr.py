@@ -640,17 +640,24 @@ def edr_afhandelen(c: Ctx, b: dict) -> dict:
         tekst = f'Weer opengezet door {wie}.' if terug else (f"Afgehandeld door {wie}: {REDEN.get(reden, reden) if reden else 'afgehandeld'}." + (f' {notitie}' if notitie else ''))
         for aid in ok[:25]:   # ook zichtbaar in Datto EDR zelf (opmerking bij de melding)
             _opmerking(aid, tekst)
-    tickets = {}
+    tickets, dicht = {}, []
     sluit = [int(t) for t in (b.get('closeTickets') or []) if str(t).isdigit()]
     if sluit and not terug and ok:
         tekst = notitie or 'Melding van Datto EDR beoordeeld en afgehandeld.'
-        r = API['sd.afsluiten'](c, {'items': [{'id': t, 'text': tekst, 'minutes': int(b.get('minutes') or 15), 'end': b.get('end') or 'complete'} for t in sluit]})
-        tickets = {'ok': sum(1 for x in r.get('results', []) if x.get('ok')), 'failed': sum(1 for x in r.get('results', []) if not x.get('ok'))}
+        try:
+            r = API['sd.afsluiten'](c, {'items': [{'id': t, 'text': tekst, 'minutes': int(b.get('minutes') or 15), 'end': b.get('end') or 'complete'} for t in sluit]})
+        except ApiFout as e:   # D3: de meldingen zijn al afgehandeld; het ticket is dan een deelresultaat (melden), geen fout van het geheel
+            r = {'results': [{'id': t, 'ok': False, 'error': str(e)[:200]} for t in sluit]}
+        res = r.get('results') or []
+        dicht = [x.get('id') for x in res if x.get('ok')]
+        tickets = {'ok': len(dicht), 'failed': sum(1 for x in res if not x.get('ok')),
+                   'errors': [f"Ticket {x.get('number') or x.get('id')}: {x.get('error') or 'niet afgerond'}" for x in res if not x.get('ok')][:10]}
     wat = 'teruggezet (weer open)' if terug else 'afgehandeld'
     c.L(f'Datto EDR: {len(ok)} melding(en) {wat}' + (f" ({REDEN.get(reden, reden)})" if reden else '')
         + (f', terugzetten van {teruggezet} bestand(en) uit quarantaine aangevraagd' if teruggezet else '') + (f', {len(fouten)} niet' if fouten else '')
         + (f". Notitie: {notitie[:300].rstrip('.')}" if notitie else '') + '.')
-    return {'ok': len(ok), 'errors': fouten, 'tickets': tickets, 'ticketId': b.get('ticketId'), 'restored': teruggezet}
+    return {'ok': len(ok), 'errors': fouten, 'tickets': tickets, 'ticketId': b.get('ticketId'), 'restored': teruggezet,
+            'closedTickets': dicht}   # D3: deze tickets zijn net afgerond: geen nieuwe timer of registratie erop (h_ticketlog.na_actie)
 
 
 # ---------------------------------------------------------------- dossier: status, notities en gevolgde acties (v2.155)

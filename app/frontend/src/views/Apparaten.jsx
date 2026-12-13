@@ -33,6 +33,13 @@ export default function Apparaten() {
   const oss = useMemo(() => [...new Set((devs || []).map((x) => x.os).filter(Boolean))].sort(), [devs]);
   const shown = useFilter(devs || [], q, (x) => [x.name, x.upn, x.user, x.serial, x.model]).filter((x) => (!os || x.os === os)
     && (!comp || (comp === 'other' ? !['compliant', 'noncompliant'].includes(x.comp.toLowerCase()) : x.comp.toLowerCase() === comp)));
+  // M3: bij acties op meerdere apparaten de namen noemen en zeggen wat niet in de huidige lijst staat
+  const devNamen = () => {
+    const g = (devs || []).filter((x) => vink.includes(x.id));
+    const zicht = new Set(shown.map((x) => x.id));
+    const weg = g.filter((x) => !zicht.has(x.id)).length;
+    return `\n\n${g.slice(0, 10).map((x) => x.name).join('\n')}${g.length > 10 ? `\n... en ${g.length - 10} meer` : ''}${weg ? `\n\nLet op: ${weg} hiervan staan niet in de huidige lijst (ander filter of zoekopdracht).` : ''}`;
+  };
   if (!devs) return <Loading text="Apparaten ophalen..." />;
   return (
     <>
@@ -67,9 +74,9 @@ export default function Apparaten() {
           <div className="row" style={{ marginTop: 8, alignItems: 'center' }}>
             <div className="count" style={{ flex: 1, margin: 0 }}>{shown.length} apparaten</div>
             <div className="n btns">
-              <Btn s v="p" icon={RefreshCw} disabled={!vink.length} onClick={async () => { if (await ask(`${vink.length} apparaten laten synchroniseren met Intune?`, 'Synchroniseren')) act('dev.sync', { ids: vink }, { msg: 'Synchronisatie starten...' }); }}>
+              <Btn s v="p" icon={RefreshCw} disabled={!vink.length} onClick={async () => { if (await ask(`${vink.length} apparaten laten synchroniseren met Intune?${devNamen()}`, 'Synchroniseren')) act('dev.sync', { ids: vink }, { msg: 'Synchronisatie starten...' }); }}>
                 Synchroniseer{vink.length ? ` (${vink.length})` : ''}</Btn>
-              {vink.length > 0 && <Btn s icon={Power} onClick={async () => { if (await ask(`${vink.length} apparaten nu laten herstarten? Gebruikers krijgen een melding en het apparaat start binnen enkele minuten opnieuw op.`, 'Herstarten')) act('dev.restartmany', { ids: vink }, { msg: 'Herstart sturen...' }); }}>Herstart ({vink.length})</Btn>}
+              {vink.length > 0 && <Btn s icon={Power} onClick={async () => { if (await ask(`${vink.length} apparaten nu laten herstarten? Gebruikers krijgen een melding en het apparaat start binnen enkele minuten opnieuw op.${devNamen()}`, 'Herstarten')) act('dev.restartmany', { ids: vink }, { msg: 'Herstart sturen...' }); }}>Herstart ({vink.length})</Btn>}
               {vink.length > 0 && <Btn s v="d" icon={Trash2} onClick={async () => {
                 const k = await openModal((close) => <WisMeer n={vink.length} namen={(devs || []).filter((x) => vink.includes(x.id)).map((x) => x.name)} close={close} />);
                 if (k && await act('dev.deletemany', { ids: vink, ...k }, { msg: `${vink.length} apparaten verwijderen...` })) { setVink([]); setSel(null); laad(true); }
@@ -310,7 +317,7 @@ function BitlockerZoeken({ onOpen }) {
       <div className="row">
         <input type="text" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && q.trim().length >= 4 && zoek()}
           placeholder="Sleutel-ID van het herstelscherm, bijv. 6F1C2A9B" style={{ fontFamily: 'ui-monospace, Menlo, Consolas, monospace' }} />
-        <div className="n"><Btn v="p" icon={Search} disabled={q.trim().length < 4 || bezig} onClick={zoek}>Zoeken</Btn></div>
+        <div className="n"><Btn icon={Search} disabled={q.trim().length < 4 || bezig} onClick={zoek}>Zoeken</Btn></div>
       </div>
       {bezig && <Loading text="Alle herstelsleutels doorzoeken..." />}
       {r && (

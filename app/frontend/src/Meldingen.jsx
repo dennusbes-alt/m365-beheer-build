@@ -86,10 +86,10 @@ export function MeldingenKnop({ centrum, naar }) {
             const nieuw = !gezien.has(x.id);
             return (
               <button key={x.id} type="button" onClick={() => ga(x)} title="Openen"
-                style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'flex-start', gap: 10, padding: '8px 10px', borderRadius: 6, background: nieuw ? '#eef7fc' : '#fff', color: '#323841', cursor: 'pointer', border: 0, marginBottom: 2 }}>
+                style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'flex-start', gap: 10, padding: '8px 10px', borderRadius: 6, background: nieuw ? '#f0f9ff' : '#fff', color: '#323841', cursor: 'pointer', border: 0, marginBottom: 2 }}>
                 <I size={16} style={{ flex: 'none', marginTop: 2, color: x.urgent ? 'var(--r, #b42318)' : 'var(--hd, #1b7ea9)' }} />
-                <span style={{ flex: 1, minWidth: 0 }}><b style={{ display: 'block', color: '#003f6b', fontSize: 13.5 }}>{x.title}</b>{x.text && <small style={{ display: 'block', whiteSpace: 'normal', color: '#5b6672', fontSize: 12.5 }}>{x.text}</small>}</span>
-                {x.at && <small style={{ flex: 'none', color: '#8a97a5' }}>{x.at}</small>}
+                <span style={{ flex: 1, minWidth: 0 }}><b style={{ display: 'block', color: '#003f6b', fontSize: 13.5 }}>{x.title}</b>{x.text && <small style={{ display: 'block', whiteSpace: 'normal', color: 'var(--mu)', fontSize: 12.5 }}>{x.text}</small>}</span>
+                {x.at && <small style={{ flex: 'none', color: 'var(--mu2)' }}>{x.at}</small>}
               </button>);
           })}
           {items.length > ongezien.length && <button className="linkknop" style={{ marginTop: 6 }} onClick={() => setOud(!oud)}>{oud ? 'Alleen nieuwe meldingen' : `Gelezen meldingen tonen (${items.length - ongezien.length})`}</button>}

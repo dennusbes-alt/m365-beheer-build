@@ -451,8 +451,8 @@ def _past(r: dict, e: dict) -> bool:
     """Valt melding e onder onderdrukking r (zelfde platform/klant, gebruiker, soort, land/stad/IP, binnen de periode)?"""
     if r.get('platform') != e['platform'] or (r.get('customerId') and r['customerId'] != e['customerId']):
         return False
-    nu = datetime.now().strftime('%Y-%m-%d')
-    if (r.get('from') and nu < r['from']) or (r.get('until') and nu > r['until']):
+    dag = str(e.get('time') or '')[:10] or datetime.now().strftime('%Y-%m-%d')   # D9: de (lokale) dag van de melding telt, niet vandaag
+    if (r.get('from') and dag < r['from']) or (r.get('until') and dag > r['until']):
         return False
     if r.get('user') and r['user'].lower() not in (e['user'] or '').lower():
         return False
@@ -635,8 +635,13 @@ def siem_afhandelen(c: Ctx, b: dict) -> dict:
             tickets['noteError'] = str(e)[:200]
     sluit = [int(t) for t in (b.get('closeTickets') or []) if str(t).isdigit()]
     if sluit:
-        r = API['sd.afsluiten'](c, {'items': [{'id': t, 'text': notitie or tekst, 'minutes': int(b.get('minutes') or 15), 'end': b.get('end') or 'complete'} for t in sluit]})
-        tickets.update({'ok': sum(1 for x in r.get('results', []) if x.get('ok')), 'failed': sum(1 for x in r.get('results', []) if not x.get('ok'))})
+        try:
+            r = API['sd.afsluiten'](c, {'items': [{'id': t, 'text': notitie or tekst, 'minutes': int(b.get('minutes') or 15), 'end': b.get('end') or 'complete'} for t in sluit]})
+        except ApiFout as e:   # D10: de meldingen zijn wel afgehandeld; het afronden is dan een deelresultaat (oranje in het scherm)
+            r = {'results': [{'id': t, 'ok': False, 'error': str(e)[:200]} for t in sluit]}
+        res = r.get('results') or []
+        tickets.update({'ok': sum(1 for x in res if x.get('ok')), 'failed': sum(1 for x in res if not x.get('ok')),
+                        'errors': [f"Ticket {x.get('number') or x.get('id')}: {x.get('error') or 'niet afgerond'}" for x in res if not x.get('ok')][:10]})
     c.L(f'Kaseya SIEM: {len(sleutels)} melding(en) afgehandeld ({UITKOMST[uitkomst]})' + (f'. {notitie[:300]}' if notitie else '') + '.')
     return {'ok': len(sleutels), 'tickets': tickets}
 

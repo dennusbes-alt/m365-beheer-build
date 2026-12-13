@@ -326,6 +326,7 @@ def ap_sync(c: Ctx, b: dict) -> dict:
     return {}
 
 
+# Bewust bewaard (audit X2): handmatig hardware-hashes importeren in Autopilot. Heeft nog geen scherm.
 @api('ap.import')
 def ap_import(c: Ctx, b: dict) -> dict:
     ids: dict[str, str] = {}

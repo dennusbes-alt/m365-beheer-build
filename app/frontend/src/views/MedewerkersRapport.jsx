@@ -57,7 +57,7 @@ export default function MedewerkersRapport({ close }) {
       [kop, ...gekozen.map((r) => [r.name, r.given, r.surname, ...KOLOMMEN.filter(([k]) => kol[k]).map(([k]) => veld(r, k))])]);
   };
 
-  if (fout) return <><h3>Rapport actieve medewerkers</h3><Msg kind="err">{fout}</Msg><div className="btns"><Btn onClick={laad} icon={RefreshCw}>Opnieuw</Btn><Btn onClick={() => close()}>Sluiten</Btn></div></>;
+  if (fout) return <><h3>Rapport actieve medewerkers</h3><Msg kind="err">{fout}</Msg><div className="foot"><Btn onClick={laad} icon={RefreshCw}>Opnieuw</Btn><Btn onClick={() => close()}>Sluiten</Btn></div></>;
   if (!d) return <><h3>Rapport actieve medewerkers</h3><Loading text="Medewerkers met licentie ophalen..." /></>;
   const twijfel = rows.filter((r) => r.reasons.length).length;
 
@@ -103,7 +103,7 @@ export default function MedewerkersRapport({ close }) {
         {KOLOMMEN.map(([k, l]) => <Check key={k} checked={!!kol[k]} onChange={(v) => setKol({ ...kol, [k]: v })}>{l}</Check>)}
       </div>
       <input className="mwr-noot" value={noot} onChange={(e) => setNoot(e.target.value)} placeholder="Optionele opmerking bovenaan het rapport (bijv. 'Overzicht op verzoek van de directie')" />
-      <div className="btns">
+      <div className="foot">
         <Btn onClick={() => close()}>Sluiten</Btn>
         <Btn icon={Save} onClick={() => bewaar(false)}>Keuze bewaren</Btn>
         <Btn icon={FileSpreadsheet} disabled={!gekozen.length} onClick={excel}>Excel (CSV)</Btn>

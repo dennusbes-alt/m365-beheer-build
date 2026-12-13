@@ -7,7 +7,7 @@ import {
 import { act } from '../api.js';
 import { Msg, ask, toast } from '../overlays.jsx';
 import { useApp } from '../store.jsx';
-import { Btn, Card, Check, Chip, Loading, SearchBox, Tabs, csv } from '../ui.jsx';
+import { Btn, Card, Check, Chip, Loading, SearchBox, Tabs, csv, MeerMenu } from '../ui.jsx';
 
 const GROEPEN = {
   Logica: { kleur: '#6b4fd8', icoon: GitBranch },
@@ -98,10 +98,12 @@ function Bibliotheek({ meta, lijst, opslag, onOpen, onVernieuw }) {
       <div className="btns">
         <Btn s icon={Play} onClick={() => onOpen(sjabloon ? { ...kopie(p), id: undefined } : p, 'uitvoeren')}>Uitvoeren</Btn>
         <Btn s icon={sjabloon ? Copy : Workflow} onClick={() => onOpen(sjabloon ? { ...kopie(p), id: undefined, template: undefined, scope: gedeeld ? soort : 'team', name: `${p.name} (aangepast)` } : p, 'bouwer')}>{sjabloon ? 'Kopiëren en aanpassen' : 'Bewerken'}</Btn>
-        {!sjabloon && <Btn s icon={Copy} onClick={() => onOpen({ ...kopie(p), id: undefined, mine: true, owner: undefined, name: `${p.name} (kopie)` }, 'bouwer')} title="Dupliceren" />}
-        {!sjabloon && gedeeld && p.mine && <Btn s icon={p.scope === 'eigen' ? UsersRound : Lock} onClick={() => verplaats(p)}
-          title={p.scope === 'eigen' ? 'Delen met het team' : 'Terugzetten naar mijn processen'}>{p.scope === 'eigen' ? 'Delen met team' : null}</Btn>}
-        {!sjabloon && <Btn s v="dl" icon={Trash2} onClick={() => weg(p)} title="Verwijderen" />}
+        {/* v2.159: dupliceren, delen en verwijderen onder Meer */}
+        {!sjabloon && <MeerMenu items={[
+          { icon: Copy, label: 'Dupliceren', onClick: () => onOpen({ ...kopie(p), id: undefined, mine: true, owner: undefined, name: `${p.name} (kopie)` }, 'bouwer') },
+          { icon: p.scope === 'eigen' ? UsersRound : Lock, label: p.scope === 'eigen' ? 'Delen met het team' : 'Terugzetten naar mijn processen', hidden: !(gedeeld && p.mine), onClick: () => verplaats(p) },
+          { icon: Trash2, label: 'Verwijderen', v: 'd', onClick: () => weg(p) },
+        ]} />}
       </div>
     </div>
   );
@@ -448,7 +450,9 @@ function Uitvoeren({ meta, proces, onTerug, onBewerken }) {
     if (!lijst.length) return toast('Kies minimaal één klant.', 'e');
     const r = rijen.filter((x) => inputs.length === 0 || Object.values(x).some((v) => String(v || '').trim()));
     const aantal = lijst.length * Math.max(1, r.length);
+    const namen = lijst.map((k) => k.name);   // M2: noem de klanten, ook die buiten de zoekresultaten vallen
     if (!await ask(`Proces '${proces.name || 'Nieuw proces'}' uitvoeren?\n\n${lijst.length} klant(en)${inputs.length ? ` x ${r.length} regel(s)` : ''} = ${aantal} uitvoering(en), elk ${proces.steps.length} stappen.`
+      + `\n\nKlanten:\n${namen.slice(0, 10).join('\n')}${namen.length > 10 ? `\n... en ${namen.length - 10} meer` : ''}`
       + '\n\nDe stappen worden echt uitgevoerd bij de klant.', 'Uitvoeren')) return;
     const x = await act('auto.start', { process: proces, customers: lijst, rows: r.length ? r : [{}] }, { msg: 'Proces starten...' });
     if (x) { setRun(x); timer.current = setTimeout(() => volg(x.id), 800); }
@@ -479,7 +483,7 @@ function Uitvoeren({ meta, proces, onTerug, onBewerken }) {
       {!run ? (
         <div className="cols2" style={{ gridTemplateColumns: 'minmax(280px, 1fr) minmax(0, 2fr)' }}>
           <Card title={`Klanten (${gekozen.size})`} icon={Users} right={<div className="btns">
-            <Btn s onClick={() => setGekozen(new Set(zichtbaar.map((k) => k.id)))}>Alle</Btn><Btn s onClick={() => setGekozen(new Set())}>Geen</Btn></div>}>
+            <Btn s onClick={() => setGekozen((s) => new Set([...s, ...zichtbaar.map((k) => k.id)]))}>Alle</Btn><Btn s onClick={() => setGekozen(new Set())}>Geen</Btn></div>}>
             <SearchBox value={q} onChange={setQ} placeholder="Zoek klant..." />
             <div className="list" style={{ maxHeight: 420, marginTop: 8 }}>
               {zichtbaar.map((k) => (
@@ -489,6 +493,13 @@ function Uitvoeren({ meta, proces, onTerug, onBewerken }) {
                 </label>
               ))}
             </div>
+            {(() => {   // M2: gekozen klanten die door de zoekopdracht niet in beeld zijn
+              const verborgen = q ? klanten.filter((k) => gekozen.has(k.id) && !zichtbaar.includes(k)) : [];
+              return verborgen.length > 0 && (
+                <div className="hint" style={{ marginTop: 8 }}>Ook gekozen, niet in deze zoekresultaten: {verborgen.slice(0, 8).map((k, i) => (
+                  <span key={k.id}>{i ? ', ' : ''}{k.name} <button className="linkknop" title="Deze klant niet meer kiezen"
+                    onClick={() => setGekozen((s) => { const n = new Set(s); n.delete(k.id); return n; })}>weghalen</button></span>))}{verborgen.length > 8 ? ` en ${verborgen.length - 8} meer` : ''}</div>);
+            })()}
           </Card>
           <div>
             <Card title={inputs.length ? `Startgegevens (${rijen.length} ${rijen.length === 1 ? 'regel' : 'regels'})` : 'Startgegevens'} icon={Play}

@@ -21,7 +21,7 @@ KLANTEN = [
 ]
 SKUS = [
     {'id': 'sku-bp', 'part': 'SPB', 'name': 'Microsoft 365 Business Premium', 'desc': 'Business Standard plus beveiliging en apparaatbeheer (Intune, Defender).', 'kind': 'betaald', 'total': 25, 'used': 22, 'free': 3, 'status': 'Enabled', 'mailbox': True},
-    {'id': 'sku-bs', 'part': 'O365_BUSINESS_PREMIUM', 'name': 'Microsoft 365 Business Standard', 'desc': "Mail, Teams, OneDrive en Office-programma's (Word, Excel) op de pc.", 'kind': 'betaald', 'total': 5, 'used': 5, 'free': 0, 'status': 'Enabled', 'mailbox': True},
+    {'id': 'sku-bs', 'part': 'O365_BUSINESS_PREMIUM', 'name': 'Microsoft 365 Business Standard', 'desc': "Mail, Teams, OneDrive en Office-programma's (Word, Excel) op de pc.", 'kind': 'betaald', 'total': 4, 'used': 5, 'free': -1, 'status': 'Warning', 'warning': 1, 'mailbox': True},
     {'id': 'sku-ex', 'part': 'EXCHANGESTANDARD', 'name': 'Exchange Online (Plan 1)', 'desc': 'Alleen een mailbox van 50 GB.', 'kind': 'betaald', 'total': 2, 'used': 3, 'free': -1, 'status': 'Enabled', 'mailbox': True},
     {'id': 'sku-cpc', 'part': 'CPC_E_8C_32GB_512GB', 'name': 'Windows 365 Enterprise 8 vCPU (Cloud PC)', 'desc': 'Cloud PC, zonder postvak.', 'kind': 'betaald', 'total': 2, 'used': 1, 'free': 1, 'status': 'Enabled', 'mailbox': False},
     {'id': 'sku-pa', 'part': 'FLOW_FREE', 'name': 'Power Automate (gratis)', 'desc': 'Gratis versie voor automatische werkstromen.', 'kind': 'gratis', 'total': 10000, 'used': 4, 'free': 9996, 'status': 'Enabled', 'mailbox': False},
@@ -129,7 +129,7 @@ def _t(c, b):
         VOORTGANG.pop(b['id'], None)
     time.sleep(0.8)
     STAAT['tenant'] = b['id']
-    c.staat.tenants[b['id']] = SimpleNamespace(id=b['id'], naam=next(k['name'] for k in KLANTEN if k['id'] == b['id']))
+    c.staat.tenants[b['id']] = SimpleNamespace(id=b['id'], naam=next(k['name'] for k in KLANTEN if k['id'] == b['id']), weg=lambda *a: None)   # weg: o.a. groepen in bulk verwijderen
     return _info(b['id'])
 
 
@@ -189,11 +189,23 @@ def _mock_user_create(c, b):
     mail = any(x.get('mailbox') for x in SKUS if x['id'] in (b.get('skus') or []))
     problemen = [] if mail or not b.get('shared') else [f'Gedeeld postvak {sm}: overgeslagen, de gekozen licentie bevat geen Exchange-postvak' for sm in b['shared']]
     from .h_inlog import nieuw_m365
-    return {'upn': f"{b['alias']}@{b['domain']}", 'id': 'nieuw', 'problems': problemen, 'inlog': nieuw_m365(c, f"{b['alias']}@{b['domain']}", b, len(b.get('skus') or []))}
+    gedaan = ['account', *(['licentie'] if b.get('skus') else []), *(['groepen'] if b.get('groups') else []), *(['postvakken'] if b.get('shared') and not problemen else [])]
+    return {'upn': f"{b['alias']}@{b['domain']}", 'id': 'nieuw', 'problems': problemen, 'inlog': nieuw_m365(c, f"{b['alias']}@{b['domain']}", b, len(b.get('skus') or [])),
+            'gedaan': gedaan, 'licFout': not b.get('skus')}
+
+
+def _mock_offboard(c, b):
+    """Testmodus (batch 4, M11): met 'uit groepen' blijft er een dynamische groep over, zodat het scherm de probleemlijst laat zien."""
+    time.sleep(1.2)
+    c.L('Postvak is nu een gedeeld postvak.')
+    problemen = ['Groep Alle medewerkers: niet te wijzigen vanuit de app (bijv. dynamisch of uit de lokale AD), nog lid'] if b.get('groups') else []
+    c.L('KLAAR: medewerker is uit dienst gemeld.' + (f' Let op: {len(problemen)} punt(en) niet gelukt.' if problemen else ''))
+    return {'problems': problemen, 'done': ['postvak omgezet naar gedeeld postvak'], 'gedaan': ['postvak', *(['blokkeren'] if b.get('block') else [])],
+            'afgemeld': bool(b.get('block') or b.get('revoke'))}
 
 
 API['user.create'] = _mock_user_create
-API['offboard'] = lambda c, b: (time.sleep(1.2), c.L('Postvak is nu een gedeeld postvak.'), c.L('KLAAR: medewerker is uit dienst gemeld.'), {})[3]
+API['offboard'] = _mock_offboard
 API['cal.get'] = lambda c, b: {'rights': [{'name': 'Standaard', 'key': 'Standaard', 'rights': 'AvailabilityOnly', 'special': True},
                                           {'name': 'Anoniem', 'key': 'Anoniem', 'rights': 'None', 'special': True},
                                           {'name': 'Bram Jansen', 'key': 'bram.jansen@' + _dom(), 'rights': 'Editor (Delegate)', 'special': False}]}
@@ -1820,7 +1832,8 @@ def _adv_vraag(prompt, schema, effort='medium', max_tokens=8000, systeem=None):
 _HADV._vraag = _adv_vraag
 _HADV.ADVIES_BESTAND = 'advies-cache-testmodus.json'   # nooit de echte advies-cache gebruiken
 _SD_STATUS = [{'value': 1, 'label': 'New', 'done': False}, {'value': 8, 'label': 'In Progress', 'done': False},
-              {'value': 7, 'label': 'Waiting Customer', 'done': False}, {'value': 5, 'label': 'Complete', 'done': True}]
+              {'value': 7, 'label': 'Waiting Customer', 'done': False}, {'value': 5, 'label': 'Complete', 'done': True},
+              {'value': 12, 'label': 'Ready to Invoice', 'done': True}]   # v2.159: Ready to Invoice telt ook als afgerond (audit T1)
 API['sd.statussen'] = lambda c, b: {'statuses': _SD_STATUS, 'priorities': [{'value': 4, 'label': 'Critical'}, {'value': 1, 'label': 'High'}, {'value': 2, 'label': 'Medium'}, {'value': 3, 'label': 'Low'}], 'end': {'complete': 5, 'invoice': 12}}
 API['sd.tijd'] = lambda c, b: (time.sleep(0.8), c.L(f"Ticket {b['id']}: {b['minutes']} minuten geboekt (testmodus)."), {'done': [f"{b['minutes']} minuten geboekt"]})[2]
 API['sd.notitie'] = lambda c, b: (time.sleep(0.5), c.L('Notitie toegevoegd (testmodus).'), {})[2]
@@ -2040,7 +2053,11 @@ def _ts_nieuw(c, b):
     from . import h_tijdgoedkeuring as _TG
     _TG.eis_open(30, b['start'])
     c.L(f"(testmodus) Tijd geboekt: {(t - s).total_seconds() / 3600:.2f} uur" + ('; ticket afgerond' if b.get('close') else '') + '.')
-    return {'id': _TS[-1]['id'], 'closed': b.get('close') if b['kind'] == 'ticket' and b.get('close') in ('complete', 'invoice') else ''}
+    afgerond = b.get('close') if b['kind'] == 'ticket' and b.get('close') in ('complete', 'invoice') else ''
+    if b['kind'] in ('ticket', 'taak') and (b.get('klok') or afgerond):   # zoals de echte ts.nieuw (audit B3): de timer begint opnieuw
+        from .h_ticketlog import klok_reset
+        klok_reset(b['kind'], b['refId'])
+    return {'id': _TS[-1]['id'], 'closed': afgerond}
 
 
 def _ts_wijzig(c, b):
@@ -2117,7 +2134,6 @@ API['sa.opties'] = lambda c, b: {'stages': [{'value': 1, 'label': 'Kennismaking'
 API['sa.overzicht'] = _sa_ov
 API['sa.opslaan'] = _sa_opslaan
 API['sa.definitief'] = lambda c, b: ([x.update(final=True, status='Closed', closed='2026-11-28', probability=100) for x in _SA if x['id'] == b['id']], c.L('(testmodus) Kans definitief.'), {})[2]
-API['sa.verloren'] = lambda c, b: (_SA.__setitem__(slice(None), [x for x in _SA if x['id'] != b['id']]), {})[1]
 API['pr.templates'] = lambda c, b: {'templates': [{'id': 900, 'name': 'Template: Nieuwe inrichting M365', 'description': ''}, {'id': 901, 'name': 'Template: Migratie naar SharePoint', 'description': ''}],
                                     'people': [{'id': k, 'name': v} for k, v in _SD_MENSEN.items()]}
 
@@ -3520,6 +3536,9 @@ def _bd_bulk(c, b):
 
 API['bd.lijst'] = _bd_lijst
 API['bd.bulk'] = _bd_bulk
+# audit B12: open tickets en actieve contracten bij 'op inactief' (testmodus: vaste aantallen)
+API['bd.inactief.controle'] = lambda c, b: (time.sleep(0.3), {'items': [{'id': int(i), 'tickets': 2 if int(i) == 101 else 0,
+                                                                       'contracts': 1 if int(i) in (101, 102) else 0} for i in b.get('ids') or []]})[1]
 
 
 def _bd_detail(c, b):
@@ -3656,11 +3675,12 @@ def _sd_detail(c, b):
     alle = {t['id']: t for q in (29682833, 29682834) for t in _sdq(q)}
     t = alle.get(tid) or alle[101]
     return {'ticket': {**t, 'id': tid, 'priorityId': 2, 'type': 'Incident', 'kind': 'incident', 'contactId': 501, 'contact': {'name': 'Medewerker Receptie', 'email': 'sanne@voorbeeld.nl', 'phone': '', 'mobile': '0612345678'},
-                       'assignedRoleId': None, 'resolution': '', 'waiting': '', 'longRunning': False, 'checklist': False, 'license': None, 'hours': 0.5,
+                       'assignedRoleId': None, 'resolution': '', 'waiting': '', 'longRunning': False, 'checklist': tid == 104, 'license': None, 'hours': 0.5,
                        'orders': __import__('m365beheer.h_voorraad', fromlist=['x']).voor_tickets().get(tid),
                        'offers': __import__('m365beheer.h_offerteaanvraag', fromlist=['x']).voor_tickets().get(tid)},
             'notes': [], 'times': [], 'session': stand(tid), 'me': {'id': 30, 'name': 'Beheerder Test'}, 'directie': True, 'pax8': True,
-            'statuses': [{'value': 1, 'label': 'New'}, {'value': 8, 'label': 'In Progress'}, {'value': 9, 'label': 'Escalated'}, {'value': 5, 'label': 'Complete'}],
+            'statuses': [{'value': 1, 'label': 'New'}, {'value': 8, 'label': 'In Progress'}, {'value': 9, 'label': 'Escalated'}, {'value': 5, 'label': 'Complete', 'done': True},
+                         {'value': 12, 'label': 'Ready to Invoice', 'done': True}],
             'priorities': [{'value': 2, 'label': 'Medium'}], 'queues': [{'value': 29682833, 'label': 'Servicedesk (L1)'}, {'value': 29682834, 'label': 'Escalatie (L2)'}],
             'resources': [{'key': str(k), 'id': k, 'roleId': None, 'name': v, 'shared': False} for k, v in _SD_MENSEN.items()]}
 
@@ -4353,9 +4373,6 @@ def _tg_installeer():
 
 API['lic.opties'] = (lambda f: lambda c, b: (lambda r: {**r, 'ipone': ({'key': 'BUNDLE_3078', 'name': 'Vaste telefonie GO! Contact gebruiker uitgebreid - PAYGO', 'cost': 6.75, 'price': 10.0,
                                                                          'serviceId': None, 'onContract': []} if str(b.get('requestId') or '').startswith('tel') else r.get('ipone'))})(f(c, b)))(API['lic.opties'])
-API['lic.wijzigingen'] = (lambda f: lambda c, b: (lambda r: {**r, 'readyToInvoice': r.get('readyToInvoice') or [
-    {'id': 103, 'number': 'T20261128.0103', 'title': 'Licentie eraf: medewerker uit dienst', 'company': 'Installatiebedrijf Bos', 'date': __import__('datetime').date.today().isoformat(), 'url': ''}], 'rtiError': ''})(f(c, b)))(API['lic.wijzigingen'])
-API['lic.rti.klaar'] = lambda c, b: {'ok': len(b.get('ids') or []), 'errors': []}
 _tg_installeer()
 
 
@@ -7363,3 +7380,43 @@ _HMI._bundel_id = lambda: 'com.itglue.myglue.test'
 from . import h_alignement as _HAL  # noqa: E402
 _HAL.met_pakket = lambda: [{'companyId': 1, 'name': 'Bakkerij De Korenaar B.V.', 'package': 'Extra Veilig'},
                            {'companyId': 2, 'name': 'Advocatenkantoor De Wit', 'package': 'Extra Veilig++'}]
+
+
+# ---------------------------------------------------------------- batch 4 (M12): groepen in bulk verwijderen (testmodus)
+from . import h_groepen as _HGR  # noqa: E402
+
+
+def _mock_groep_weg(sub, g):
+    """Testmodus: een distributielijst uit de lokale AD lukt niet, de rest wel; zo is te zien dat alleen wat echt weg is verdwijnt."""
+    time.sleep(0.4)
+    if g.get('type') == 'Distributielijst':
+        raise ApiFout('Deze distributielijst komt uit de lokale Active Directory en kan alleen daar worden verwijderd.')
+
+
+_HGR.group_delete = _mock_groep_weg
+
+
+# ---------------------------------------------------------------- batch 4 (M7): afvinklijst per medewerker (testmodus, ticket 104)
+from . import h_afvinklijst as _HAV  # noqa: E402
+_LIJSTEN_TEST: dict = {}
+
+
+def _test_lijsten(tid: int) -> list:
+    if tid not in _LIJSTEN_TEST:
+        def lijst(key, wie, mail, klaar):
+            return {'key': key, 'ticketId': tid, 'soort': 'nieuw', 'medewerker': wie, 'email': mail, 'tid': STAAT.get('tenant') or 't',
+                    'items': [{'key': k, 'tekst': t, 'done': k in klaar} for k, t in _HAV.NIEUW]}
+        _LIJSTEN_TEST[tid] = [lijst(str(tid), 'Sanne Voorbeeld', 'sanne@voorbeeld.nl', {'account', 'licentie'}),
+                              lijst(f'{tid}-2', 'Tom Voorbeeld', 'tom@voorbeeld.nl', {'account'})]
+    return _LIJSTEN_TEST[tid]
+
+
+def _test_vink(c, b):
+    ls = _test_lijsten(int(b['ticketId']))
+    l = next((x for x in ls if x['key'] == b.get('key')), ls[0])
+    l['items'][int(b['index'])]['done'] = bool(b.get('done'))
+    return {'list': l, 'lists': ls}
+
+
+API['lijst.ticket'] = lambda c, b: {'list': _test_lijsten(int(b['ticketId']))[0], 'lists': _test_lijsten(int(b['ticketId']))}
+API['lijst.vink'] = _test_vink

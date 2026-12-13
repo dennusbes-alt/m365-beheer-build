@@ -192,7 +192,7 @@ def sd_langlopend(c: Ctx, b: dict) -> dict:
         except ApiFout as e:
             fouten.append(f'{tid}: {str(e)[:150]}')
     GEDEELD.schrijf_raw('servicedesk-langlopend', json.dumps(st))
-    _CACHE.clear()
+    _wis_beide()
     from .h_servicedesk import _CACHE as SDC
     SDC.clear()
     c.L(f"{len(ids) - len(fouten)} ticket(s) {'als langlopend gemarkeerd (buiten SLA)' if aan else 'weer normaal'}.")
@@ -306,6 +306,17 @@ def _problemen() -> list[dict]:
         return []
 
 
+def te_verdelen(t: dict, verb: dict | None = None) -> bool:
+    """'Nieuw / te verdelen' in de L1-queue: één regel voor de bel (sd.melding) en de tegel in het dashboard (audit T7).
+    Echte tickets (geen monitoring-alert, niet langlopend, geen verborgen bedrijf) die nieuw zijn (status New), nog geen
+    behandelaar hebben of nog op Escalated staan. De interface (QueueDashboard.jsx) gebruikt dezelfde regel."""
+    if t.get('monitoring') or t.get('longRunning'):
+        return False
+    if verb and t.get('companyId') is not None and str(t.get('companyId')) in verb:
+        return False
+    return bool(t.get('isNew') or t.get('unassigned') or t.get('escalated'))
+
+
 def verborgen() -> dict:
     """Bedrijven die niet (meer) in het dashboard horen, bijv. een verkocht bedrijf: {companyId: naam} (GEDEELD 'dashboard-verborgen')."""
     try:
@@ -394,7 +405,7 @@ def sd_triage(c: Ctx, b: dict) -> dict:
         except ApiFout as e:
             return {'id': tid, 'ok': False, 'error': str(e)[:200]}
     res = _parallel(een, ids)
-    _CACHE.clear()
+    _wis_beide()
     from .h_servicedesk import _CACHE as SDC
     SDC.clear()
     ok = sum(1 for r in res if r['ok'])
@@ -423,6 +434,12 @@ def sd_snel(c: Ctx, b: dict) -> dict:
     bezig = next((p['value'] for p in st if re.search(r'in progress|in behandeling|bezig', str(p.get('label') or ''), re.I)), None)
     return {'me': me, 'l1Queue': i.get('l1Queue'), 'l2Queue': i.get('l2Queue'), 'l1': _leden('l1') if i.get('l1Queue') else [],
             'l2': _leden('l2') if i.get('l2Queue') else [], 'inProgress': bezig, 'escalated': escalatie_status(at)}
+
+
+def _wis_beide() -> None:
+    """Queues/bel (hier) én Mijn tickets legen na een ticketwijziging (audit T12)."""
+    from .h_servicedesk import caches_legen
+    caches_legen()
 
 
 @api('sd.escaleren')
@@ -465,7 +482,7 @@ def sd_escaleren(c: Ctx, b: dict) -> dict:
         except ApiFout as e:
             return {'id': tid, 'ok': False, 'error': str(e)[:200]}
     res = _parallel(een, ids)
-    _CACHE.clear()
+    _wis_beide()
     ok = sum(1 for r in res if r['ok'])
     c.L(f'{ok} ticket(s) geëscaleerd naar L2.')
     return {'results': res, 'ok': ok, 'failed': len(res) - ok}
@@ -480,12 +497,25 @@ def sd_terug(c: Ctx, b: dict) -> dict:
     tekst = str(b.get('text') or '').strip()
     if len(tekst) < 5:
         raise ApiFout('Schrijf de instructie voor de servicedesk.')
+    if i.get('l1Queue') in (None, ''):
+        raise ApiFout('De L1-queue is nog niet ingericht (Instellingen > Servicedesk); er is niets gewijzigd.')
     at = A._at()
     ik = A._ik(at)
     tid = int(b['id'])
-    at.req('PATCH', 'Tickets', {'id': tid, 'queueID': int(i['l1Queue'])})
+    patch = {'id': tid, 'queueID': int(i['l1Queue'])}
+    # audit T4: niet meer 'Escalated' laten staan (telde in L1 als nieuw en opnieuw escaleren kon niet). Met behandelaar = In Progress,
+    # zonder behandelaar = New (dan pakt L1 het op). Andere statussen (bijv. wachten) blijven zoals ze zijn.
+    t = at.req('GET', f'Tickets/{tid}').get('item') or {}
+    st_esc = escalatie_status(at)
+    if st_esc is not None and str(t.get('status')) == str(st_esc):
+        pl = at.picklists('Tickets').get('status', [])
+        patroon = r'in progress|in behandeling|bezig' if t.get('assignedResourceID') else r'^\s*(new|nieuw)\s*$'
+        nieuw = next((p['value'] for p in pl if re.search(patroon, str(p.get('label') or ''), re.I)), None)
+        if nieuw is not None:
+            patch['status'] = nieuw
+    at.req('PATCH', 'Tickets', patch)
     A._notitie(at, tid, f"Terug naar de servicedesk ({ik['name']})", tekst, A._instellingen())
-    _CACHE.clear()
+    _wis_beide()
     c.L('Ticket teruggezet naar de servicedesk (L1).')
     return {}
 
@@ -532,7 +562,8 @@ _MELD_BEZIG = threading.Event()
 def _melding_bereken(c: Ctx, i: dict) -> dict:
     from . import h_autotask as A
     at = A._at()
-    klaar = A._klaar(at, 'Tickets')
+    from .h_servicedesk import afgerond_statussen
+    klaar = afgerond_statussen(at)   # zelfde 'afgerond' als de ticketlijsten, ook Ready to Invoice (audit T2)
     velden = ['id', 'ticketNumber', 'title', 'companyID', 'createDate', 'status', 'assignedResourceID', 'priority']
     def mijn_recent():
         try:
@@ -548,7 +579,8 @@ def _melding_bereken(c: Ctx, i: dict) -> dict:
         f_mijn = ex.submit(mijn_recent)
         q = _CACHE.get(('q', 'l1'))
         lijst = q[1] if q and time.time() - q[0] < 45 else _queue_tickets(i['l1Queue'])
-        nieuw = [t for t in lijst if not t.get('monitoring') and not t.get('longRunning') and (t.get('isNew') or t.get('unassigned'))]
+        verb = verborgen()
+        nieuw = [t for t in lijst if te_verdelen(t, verb)]   # zelfde regel als de tegel 'Nieuw / te verdelen' (audit T7)
         mijn = f_mijn.result()
     from .h_management import _in
     bedr = {x['id']: x.get('companyName') or '' for x in _in(at, 'Companies', {t.get('companyID') for t in mijn}, ['id', 'companyName'])}
@@ -558,8 +590,9 @@ def _melding_bereken(c: Ctx, i: dict) -> dict:
                         'isNew': t.get('isNew'), 'unassigned': t.get('unassigned'), 'hours': t.get('hours'), 'contact': t.get('contact') or ''}
     uit = {'tickets': [q_vorm(t) for t in sorted(nieuw, key=lambda t: t.get('hours') or 0)], 'mine': [vorm(t) for t in mijn],
            'lead': False}
-    try:
-        uit['lead'] = niveau(A._ik(at)['id']) in ('l1lead', 'l1')
+    try:   # audit T8: alleen de verdelers (triage) krijgen bel, toast en Windows-melding; zijn er geen verdelers, dan alle L1-leden
+        niv = niveau(A._ik(at)['id'])
+        uit['lead'] = niv == 'l1lead' or (niv == 'l1' and not i.get('l1Leads'))
     except ApiFout:
         pass
     _CACHE['melding'] = (time.time(), uit)
@@ -594,7 +627,8 @@ def sd_changes(c: Ctx, b: dict) -> dict:
     pl = at.picklists('Tickets')
     lab = lambda veld: {str(p['value']): p['label'] for p in pl.get(veld, [])}  # noqa: E731
     cas = lab('changeApprovalStatus')
-    klaar = A._klaar(at, 'Tickets')
+    from .h_servicedesk import afgerond_statussen
+    klaar = afgerond_statussen(at)   # zelfde 'afgerond' als de ticketlijsten, ook Ready to Invoice (audit T2)
     open_ = at.query('Tickets', [{'op': 'eq', 'field': 'ticketType', 'value': soort}] + [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar],
                      ['id', 'ticketNumber', 'title', 'description', 'companyID', 'createDate', 'status', 'priority', 'changeApprovalStatus',
                       'changeApprovalBoard', 'changeApprovalType', 'assignedResourceID', 'changeInfoField1', 'changeInfoField2', 'changeInfoField3',
@@ -749,7 +783,8 @@ def _kpi_ophalen(van: datetime, tot: datetime) -> dict:
     at = A._at()
     iso = lambda d: d.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')  # noqa: E731
     per = lambda veld: [{'op': 'gte', 'field': veld, 'value': iso(van)}, {'op': 'lt', 'field': veld, 'value': iso(tot)}]  # noqa: E731
-    klaar = A._klaar(at, 'Tickets')
+    from .h_servicedesk import afgerond_statussen
+    klaar = afgerond_statussen(at)   # zelfde 'afgerond' als de ticketlijsten, ook Ready to Invoice (audit T2)
     with ThreadPoolExecutor(max_workers=4) as ex:
         f_nieuw = ex.submit(at.query, 'Tickets', per('createDate'), TV, 5000, 5000)
         f_af = ex.submit(at.query, 'Tickets', per('completedDate'), TV, 5000, 5000)
@@ -773,9 +808,16 @@ def _kpi_ophalen(van: datetime, tot: datetime) -> dict:
         log.info('Rollen/tarieven niet opgehaald: %s', e)
     pl = at.picklists('Tickets')
     lab = lambda veld: {str(p['value']): p.get('label') or '' for p in pl.get(veld, [])}  # noqa: E731
-    return {'i': inrichting(), 'lang': set(langlopend()), 'klaar': {str(k) for k in klaar}, 'nieuw': nieuw, 'afgerond': af, 'open': open_, 'tijd': tijd,
+    from .h_wachten import statussen as _wachtstatussen
+    wacht = {str(w['value']) for w in _wachtstatussen(at).values() if w}   # zelfde 'wacht' als de ticketlijsten (audit T9)
+    return {'i': inrichting(), 'lang': set(langlopend()), 'klaar': {str(k) for k in klaar}, 'wacht': wacht, 'nieuw': nieuw, 'afgerond': af, 'open': open_, 'tijd': tijd,
             'los': {t['id']: t for t in los}, 'res': res, 'bedr': bedr, 'rollen': rollen, 'web': getattr(at, 'web', ''),
             'labels': {'status': lab('status'), 'priority': lab('priority'), 'type': lab('ticketType')}}
+
+
+def _zelfde_q(a, b) -> bool:
+    """Zelfde queue? Autotask en de inrichting geven een queue soms als getal, soms als tekst (audit T9)."""
+    return a not in (None, '') and b not in (None, '') and str(a) == str(b)
 
 
 def _kpi_berekenen(r: dict, van: datetime, tot: datetime) -> dict:
@@ -789,8 +831,10 @@ def _kpi_berekenen(r: dict, van: datetime, tot: datetime) -> dict:
     lvl = lambda rid: 'l1' if rid in L1 else 'l2' if rid in L2 else 'overig'  # noqa: E731
     naam = lambda rid: (r['res'].get(rid) or {}).get('name') or (f'#{rid}' if rid else '')  # noqa: E731
     telt = lambda t: str(t['id']) not in lang  # noqa: E731   langlopend: buiten SLA, deadline en doorlooptijd
-    wacht = lambda t: bool(re.search(r'wait|wacht', labels['status'].get(str(t.get('status')), ''), re.I))  # noqa: E731
-    is_alert = lambda t: bool(mon_q) and t.get('queueID') == mon_q  # noqa: E731
+    # audit T9: 'wacht' zoals de ticketlijsten (h_wachten.statussen); alleen zonder die lijst (oude testgegevens) op het label
+    wacht = (lambda t: str(t.get('status')) in r['wacht']) if 'wacht' in r else \
+        (lambda t: bool(re.search(r'wait|wacht', labels['status'].get(str(t.get('status')), ''), re.I)))  # noqa: E731
+    is_alert = lambda t: bool(mon_q) and _zelfde_q(t.get('queueID'), mon_q)  # noqa: E731
     prio = lambda t: labels['priority'].get(str(t.get('priority')), '') or 'Onbekend'  # noqa: E731
     link = lambda tid: f"{r['web']}/Mvc/ServiceDesk/TicketDetail.mvc?ticketId={tid}" if r['web'] else ''  # noqa: E731
 
@@ -801,9 +845,9 @@ def _kpi_berekenen(r: dict, van: datetime, tot: datetime) -> dict:
         rid = door(t)
         if rid in L1 or rid in L2:
             return lvl(rid)
-        if t.get('queueID') == i['l2Queue']:
+        if _zelfde_q(t.get('queueID'), i['l2Queue']):
             return 'l2'
-        if t.get('queueID') == i['l1Queue']:
+        if _zelfde_q(t.get('queueID'), i['l1Queue']):
             return 'l1'
         return 'overig'
 
@@ -823,7 +867,7 @@ def _kpi_berekenen(r: dict, van: datetime, tot: datetime) -> dict:
     binnenkort = lambda t: telt(t) and not wacht(t) and nu <= (_tijd(t.get('dueDateTime')) or nu - timedelta(1)) < nu + timedelta(hours=24)  # noqa: E731
 
     per_niveau = {k: [t for t in afgerond if afgehandeld_niveau(t) == k] for k in ('l1', 'l2', 'overig')}
-    geescaleerd = [t for t in nieuw if t.get('queueID') == i['l2Queue'] or afgehandeld_niveau(t) == 'l2']
+    geescaleerd = [t for t in nieuw if _zelfde_q(t.get('queueID'), i['l2Queue']) or afgehandeld_niveau(t) == 'l2']
     doorloop = {k: [_uren(_tijd(t.get('createDate')), _tijd(t.get('completedDate'))) for t in v if telt(t)] for k, v in per_niveau.items()}
     reactie_t = [t for t in afgerond + open_ if t.get('firstResponseDateTime') and telt(t) and (_tijd(t.get('createDate')) or nu) >= van]
     reactie = lambda l: [_uren(_tijd(t.get('createDate')), _tijd(t.get('firstResponseDateTime'))) for t in l]  # noqa: E731
@@ -947,7 +991,7 @@ def _kpi_berekenen(r: dict, van: datetime, tot: datetime) -> dict:
         if t.get('companyID') is not None:
             k = k_(t['companyID'])
             k['created'] += 1
-            k['l2'] += t.get('queueID') == i['l2Queue'] or afgehandeld_niveau(t) == 'l2'
+            k['l2'] += _zelfde_q(t.get('queueID'), i['l2Queue']) or afgehandeld_niveau(t) == 'l2'
             k['prio'][prio(t)] = k['prio'].get(prio(t), 0) + 1
     for t in alerts_nieuw:
         if t.get('companyID') is not None:
@@ -1050,8 +1094,8 @@ def _kpi_berekenen(r: dict, van: datetime, tot: datetime) -> dict:
     uit = {
         'days': max(1, round((tot - van).total_seconds() / 86400)), 'from': van.strftime('%Y-%m-%d'), 'to': (tot - timedelta(seconds=1)).strftime('%Y-%m-%d'),
         'workdays': werkdagen, 'at': datetime.now().strftime('%H:%M'), 'ingericht': bool(i['l1Queue'] and i['l2Queue'] and (L1 or L2)), 'goals': doelen,
-        'kpi': {'created': len(nieuw), 'resolved': len(afgerond), 'open': len(open_), 'openL1': sum(1 for t in open_ if t.get('queueID') == i['l1Queue']),
-                'openL2': sum(1 for t in open_ if t.get('queueID') == i['l2Queue']), 'unassigned': len(niet_toegewezen), 'overdue': len(over),
+        'kpi': {'created': len(nieuw), 'resolved': len(afgerond), 'open': len(open_), 'openL1': sum(1 for t in open_ if _zelfde_q(t.get('queueID'), i['l1Queue'])),
+                'openL2': sum(1 for t in open_ if _zelfde_q(t.get('queueID'), i['l2Queue'])), 'unassigned': len(niet_toegewezen), 'overdue': len(over),
                 'dueSoon': sum(1 for t in open_ if binnenkort(t)), 'waiting': sum(1 for t in open_ if wacht(t)),
                 'l1Pct': l1_pct, 'l1Resolved': len(per_niveau['l1']), 'l2Resolved': len(per_niveau['l2']), 'otherResolved': len(per_niveau['overig']),
                 'escalated': len(geescaleerd), 'escalationPct': esc_pct,
@@ -1067,7 +1111,7 @@ def _kpi_berekenen(r: dict, van: datetime, tot: datetime) -> dict:
         'employees': medewerkers, 'customers': klanten, 'priorities': prioriteiten, 'weekday': weekdag, 'hourOfDay': uur,
         'trend': trend, 'weeks': wk_labels, 'tickets': lijst,
         'oldest': [{'id': t['id'], 'number': t.get('ticketNumber') or '', 'title': t.get('title') or '', 'company': r['bedr'].get(t.get('companyID'), ''),
-                    'days': (nu - (_tijd(t.get('createDate')) or nu)).days, 'level': 'l2' if t.get('queueID') == i['l2Queue'] else 'l1' if t.get('queueID') == i['l1Queue'] else '',
+                    'days': (nu - (_tijd(t.get('createDate')) or nu)).days, 'level': 'l2' if _zelfde_q(t.get('queueID'), i['l2Queue']) else 'l1' if _zelfde_q(t.get('queueID'), i['l1Queue']) else '',
                     'assigned': naam(t.get('assignedResourceID')), 'url': link(t['id'])} for t in oud],
     }
     # Signalen in gewone taal
