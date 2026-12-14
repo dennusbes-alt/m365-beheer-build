@@ -24,7 +24,9 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 from .clients import ApiFout, _sessie, parallel
 from .context import API, Ctx, api
@@ -200,15 +202,23 @@ def _app_aan(c: Ctx, spid: str, aan: bool) -> None:
 
 def _groep(c: Ctx, maken: bool) -> dict | None:
     l = c.g.all(f"/groups?$filter=displayName eq '{GROEP}'&$select=id,displayName")
+    nieuw = False
     if l:
         g = l[0]
     elif maken:
         g = c.g.post('/groups', {'displayName': GROEP, 'mailNickname': 'AIUitzondering', 'mailEnabled': False, 'securityEnabled': True, 'groupTypes': [],
                                  'description': 'Justdata: medewerkers die AI-diensten mogen gebruiken die voor de rest geblokkeerd zijn (alleen in de browser).'})
+        nieuw = True
     else:
         return None
-    leden = [{'id': x['id'], 'name': x.get('displayName') or '', 'upn': x.get('userPrincipalName') or ''} for x in c.g.all(f"/groups/{g['id']}/members?$select=id,displayName,userPrincipalName")]
-    return {'id': g['id'], 'name': g.get('displayName') or GROEP, 'members': leden}
+    leden = []
+    if not nieuw:   # een net aangemaakte groep is leeg en bestaat de eerste seconden nog niet overal bij Microsoft (gaf 'does not exist')
+        try:
+            leden = [{'id': x['id'], 'name': x.get('displayName') or '', 'upn': x.get('userPrincipalName') or ''}
+                     for x in c.g.all(f"/groups/{g['id']}/members?$select=id,displayName,userPrincipalName")]
+        except ApiFout as e:
+            log.info('AI-uitzonderingsgroep: leden lezen lukte niet: %s', e)
+    return {'id': g['id'], 'name': g.get('displayName') or GROEP, 'members': leden, 'new': nieuw}
 
 
 def _lid(c: Ctx, gid: str, oid: str, erbij: bool) -> None:
@@ -229,33 +239,75 @@ def _beleid(c: Ctx) -> dict | None:
     return None
 
 
+# URLBlocklist in de settings catalog. De precieze ID's verschillen per (ADMX-)versie; daarom eerst bekende ID's, dan zoeken op naam.
+URL_KANDIDATEN = {
+    'edge': ['user_vendor_msft_policy_config_microsoft_edge~policy~microsoft_edge_urlblocklist',
+             'user_vendor_msft_policy_config_microsoft_edgev80diff~policy~microsoft_edge_urlblocklist',
+             'user_vendor_msft_policy_config_microsoft_edgev77.3~policy~microsoft_edge_urlblocklist',
+             'device_vendor_msft_policy_config_microsoft_edge~policy~microsoft_edge_urlblocklist'],
+    'chrome': ['user_vendor_msft_policy_config_chromeintunev1~policy~googlechrome_urlblocklist',
+               'device_vendor_msft_policy_config_chromeintunev1~policy~googlechrome_urlblocklist'],
+}
+URL_ZOEK = ['Block access to a list of URLs', 'URLBlocklist', 'URL blocklist']
+
+
+def kies_definitie(defs: list[dict], browser: str) -> dict | None:
+    """Pure functie: de URLBlocklist-definitie voor deze browser uit zoekresultaten (geen InPrivate/allowlist), gebruikersbereik eerst."""
+    def past(d):
+        i = str(d.get('id') or '').lower()
+        if not i.endswith('urlblocklist') or 'inprivate' in i or 'allowlist' in i:
+            return False
+        return ('edge' in i) if browser == 'edge' else ('chrome' in i)
+    kand = sorted((d for d in defs if past(d)), key=lambda d: (0 if str(d['id']).lower().startswith('user_') else 1, len(str(d['id']))))
+    return kand[0] if kand else None
+
+
+def drietal(d: dict | None) -> tuple | None:
+    """Pure functie: (ouder, lijst-kind, optie 'aan') uit een definitie, of None als het geen bruikbare URLBlocklist is."""
+    if not d or not d.get('id'):
+        return None
+    kids = d.get('childIds') or []
+    kind = next((k for k in kids if str(k).lower().endswith('desc')), kids[0] if kids else '')
+    if not kind:
+        return None
+    aan = next((o.get('itemId') for o in d.get('options') or [] if str(o.get('itemId') or '').endswith('_1')), d['id'] + '_1')
+    return (d['id'], kind, aan)
+
+
 def _definities(c: Ctx) -> dict:
-    """{'edge': (ouder, kind), 'chrome': (ouder, kind)} settingDefinitionIds voor URLBlocklist (gebruikersbereik), opgezocht."""
-    uit = {}
-    for browser, kandidaten in (('edge', ['user_vendor_msft_policy_config_microsoft_edge~policy~microsoft_edge_urlblocklist',
-                                          'user_vendor_msft_policy_config_microsoft_edgev80diff~policy~microsoft_edge_urlblocklist']),
-                                ('chrome', ['user_vendor_msft_policy_config_chromeintunev1~policy~googlechrome_urlblocklist'])):
-        for ouder in kandidaten:
-            try:
-                d = c.g.get(BETA + f"/deviceManagement/configurationSettings('{ouder}')")
-            except ApiFout:
-                continue
-            kind = next((k for k in d.get('childIds') or [] if k.lower().endswith('desc')), (d.get('childIds') or [''])[0])
-            if kind:
-                uit[browser] = (d['id'], kind, next((o.get('itemId') for o in d.get('options') or [] if str(o.get('itemId') or '').endswith('_1')), d['id'] + '_1'))
+    """{'edge': (ouder, kind, aan), 'chrome': (...)} voor URLBlocklist, opgezocht (eerst bekende ID's, dan zoeken op naam)."""
+    uit, mis = {}, []
+
+    def haal(i):
+        try:
+            return c.g.get(BETA + '/deviceManagement/configurationSettings/' + quote(i, safe=''))
+        except ApiFout as e:
+            mis.append(f'{i}: {str(e)[:80]}')
+            return None
+    for browser, kandidaten in URL_KANDIDATEN.items():
+        for i in kandidaten:
+            t = drietal(haal(i))
+            if t:
+                uit[browser] = t
                 break
-        if browser not in uit:
+    if len(uit) < len(URL_KANDIDATEN):
+        gevonden = []
+        for q in URL_ZOEK:
             try:
-                for d in c.g.all(BETA + "/deviceManagement/configurationSettings?$search=\"urlblocklist\""):
-                    i = str(d.get('id') or '').lower()
-                    if i.startswith('user_') and i.endswith('urlblocklist') and (('edge' in i) if browser == 'edge' else ('chrome' in i)):
-                        kind = next((k for k in d.get('childIds') or [] if k.lower().endswith('desc')), '')
-                        if kind:
-                            uit[browser] = (d['id'], kind, d['id'] + '_1')
-                            break
+                gevonden += (c.g.get(BETA + f'/deviceManagement/configurationSettings?$search="{q}"&$top=100') or {}).get('value') or []
             except ApiFout as e:
-                log.info('URLBlocklist-definitie zoeken (%s): %s', browser, e)
-    log.info('AI-browserbeleid: definities %s', uit)
+                mis.append(f'zoeken {q}: {str(e)[:80]}')
+        log.info('URLBlocklist-zoekresultaten: %s', sorted({str(d.get('id')) for d in gevonden if 'url' in str(d.get('id') or '').lower()})[:30])
+        for browser in URL_KANDIDATEN:
+            if browser in uit:
+                continue
+            d = kies_definitie(gevonden, browser)
+            if d and not d.get('childIds'):
+                d = haal(d['id']) or d
+            t = drietal(d)
+            if t:
+                uit[browser] = t
+    log.info('AI-browserbeleid: definities %s%s', uit, f' (niet gevonden: {mis[:8]})' if len(uit) < len(URL_KANDIDATEN) else '')
     return uit
 
 
@@ -282,13 +334,22 @@ def _beleid_zet(c: Ctx, doms: list[str], groep_id: str | None) -> str:
         raise ApiFout('De Intune-instellingen voor het browserbeleid (URLBlocklist voor Edge/Chrome) zijn niet gevonden bij deze klant.')
     body = {'name': BELEID, 'description': 'AI-diensten geblokkeerd in Edge en Chrome, beheerd door Justdata beheer. Niet handmatig wijzigen.',
             'platforms': 'windows10', 'technologies': 'mdm', 'settings': beleid_inhoud(defs, doms)}
-    if bestaand:   # instellingen van een settings catalog-beleid kunnen alleen met PUT; daarom opnieuw aanmaken (toewijzing volgt hieronder)
-        c.g.delete(BETA + f"/deviceManagement/configurationPolicies/{bestaand['id']}")
+    # Instellingen van een settings catalog-beleid kunnen alleen met PUT; daarom een nieuw beleid en pas daarna het oude weg
+    # (mislukt het nieuwe, dan blijft het oude staan).
     pid = c.g.post(BETA + '/deviceManagement/configurationPolicies', body)['id']
     toew = [{'target': {'@odata.type': '#microsoft.graph.allLicensedUsersAssignmentTarget'}}]
     if groep_id:
         toew.append({'target': {'@odata.type': '#microsoft.graph.exclusionGroupAssignmentTarget', 'groupId': groep_id}})
-    c.g.post(BETA + f'/deviceManagement/configurationPolicies/{pid}/assign', {'assignments': toew})
+    for poging in range(4):   # een net aangemaakte uitzonderingsgroep is soms nog niet bekend bij Intune
+        try:
+            c.g.post(BETA + f'/deviceManagement/configurationPolicies/{pid}/assign', {'assignments': toew})
+            break
+        except ApiFout:
+            if poging == 3 or not groep_id:
+                raise
+            time.sleep(8)
+    if bestaand:
+        c.g.delete(BETA + f"/deviceManagement/configurationPolicies/{bestaand['id']}")
     return pid
 
 
