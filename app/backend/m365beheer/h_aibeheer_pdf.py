@@ -163,7 +163,8 @@ def maak_pdf(klant: str, st: dict, namen: bool = True) -> bytes:
         p.multi_cell(B - 5, 4.8, f['text'], new_x='LMARGIN', new_y='NEXT')
         p.ln(1.5)
 
-    hist = list(reversed(keuze.get('history') or []))
+    # Voor de klant alleen wat echt is doorgevoerd; mislukte pogingen en technische foutmeldingen blijven in de app (historie).
+    hist = [h for h in reversed(keuze.get('history') or []) if h.get('steps') or h.get('note')]
     if hist:
         kop('Logboek van wijzigingen')
         for h in hist[:25]:
@@ -177,10 +178,6 @@ def maak_pdf(klant: str, st: dict, namen: bool = True) -> bytes:
             p.set_text_color(*LEI)
             for s in h.get('steps') or []:
                 p.multi_cell(B, 4.6, '-  ' + s, new_x='LMARGIN', new_y='NEXT')
-            for s in h.get('errors') or []:
-                p.set_text_color(190, 40, 40)
-                p.multi_cell(B, 4.6, '-  Niet gelukt: ' + s, new_x='LMARGIN', new_y='NEXT')
-                p.set_text_color(*LEI)
             if h.get('note'):
                 p.set_font('Lato', 'I', 8.8)
                 p.multi_cell(B, 4.6, h['note'], new_x='LMARGIN', new_y='NEXT')

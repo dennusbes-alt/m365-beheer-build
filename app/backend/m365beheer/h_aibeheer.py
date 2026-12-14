@@ -255,19 +255,27 @@ def kies_definitie(defs: list[dict], browser: str) -> dict | None:
     """Pure functie: de URLBlocklist-definitie voor deze browser uit zoekresultaten (geen InPrivate/allowlist), gebruikersbereik eerst."""
     def past(d):
         i = str(d.get('id') or '').lower()
-        if not i.endswith('urlblocklist') or 'inprivate' in i or 'allowlist' in i:
+        if not i.startswith(('user_', 'device_')) or not i.endswith('urlblocklist') or any(w in i for w in ('inprivate', 'incognito', 'allowlist')):
             return False
         return ('edge' in i) if browser == 'edge' else ('chrome' in i)
     kand = sorted((d for d in defs if past(d)), key=lambda d: (0 if str(d['id']).lower().startswith('user_') else 1, len(str(d['id']))))
     return kand[0] if kand else None
 
 
-def drietal(d: dict | None) -> tuple | None:
-    """Pure functie: (ouder, lijst-kind, optie 'aan') uit een definitie, of None als het geen bruikbare URLBlocklist is."""
+def drietal(d: dict | None, bekend: list[str] | None = None) -> tuple | None:
+    """Pure functie: (ouder, lijst-kind, optie 'aan') uit een definitie, of None als het geen bruikbare URLBlocklist is.
+    Bij ADMX-instellingen staat het lijstveld niet in childIds maar in options[].dependedOnBy (bij een klant gezien); anders uit de
+    bekende ID's (zoekresultaten) of volgens het vaste patroon <ouder>_<naam>desc."""
     if not d or not d.get('id'):
         return None
-    kids = d.get('childIds') or []
-    kind = next((k for k in kids if str(k).lower().endswith('desc')), kids[0] if kids else '')
+    i = str(d['id'])
+    kids = list(d.get('childIds') or [])
+    kids += [str(x.get('dependedOnBy') or '') for o in d.get('options') or [] for x in (o.get('dependedOnBy') or []) if isinstance(x, dict)]
+    kids += [k for k in bekend or [] if k.lower().startswith(i.lower() + '_')]
+    kids = [k for k in kids if k]
+    kind = next((k for k in kids if k.lower().endswith('desc')), kids[0] if kids else '')
+    if not kind and i.lower().endswith('urlblocklist'):
+        kind = f"{i}_{i.rsplit('_', 1)[-1]}desc"
     if not kind:
         return None
     aan = next((o.get('itemId') for o in d.get('options') or [] if str(o.get('itemId') or '').endswith('_1')), d['id'] + '_1')
@@ -298,13 +306,14 @@ def _definities(c: Ctx) -> dict:
             except ApiFout as e:
                 mis.append(f'zoeken {q}: {str(e)[:80]}')
         log.info('URLBlocklist-zoekresultaten: %s', sorted({str(d.get('id')) for d in gevonden if 'url' in str(d.get('id') or '').lower()})[:30])
+        ids = [str(d.get('id') or '') for d in gevonden]
         for browser in URL_KANDIDATEN:
             if browser in uit:
                 continue
             d = kies_definitie(gevonden, browser)
-            if d and not d.get('childIds'):
+            if d and not d.get('childIds') and not d.get('options'):
                 d = haal(d['id']) or d
-            t = drietal(d)
+            t = drietal(d, ids)
             if t:
                 uit[browser] = t
     log.info('AI-browserbeleid: definities %s%s', uit, f' (niet gevonden: {mis[:8]})' if len(uit) < len(URL_KANDIDATEN) else '')
