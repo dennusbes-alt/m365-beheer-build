@@ -238,7 +238,7 @@ function AppToevoegen({ close }) {
           <Check checked={m365.publisherApp} onChange={(v) => setM365({ ...m365, publisherApp: v })}>Publisher meenemen</Check>
           <Check checked={m365.shared} onChange={(v) => setM365({ ...m365, shared: v })}>Gedeelde computeractivering (RDS/AVD)</Check>
         </div>)}
-      {soort === 'edge' && <div className="hint">Microsoft Edge, stabiel kanaal, Nederlands.</div>}
+      {soort === 'edge' && <div className="hint">Microsoft Edge, stabiel kanaal, in de taal van Windows.</div>}
       <div style={{ marginTop: 12 }}><Check checked={iedereen} onChange={setIedereen}>Direct verplicht toewijzen aan alle apparaten</Check></div>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button><button className="btn p" onClick={opslaan}>Toevoegen</button></div>
     </>

@@ -322,11 +322,16 @@ def in_app_add(c: Ctx, b: dict) -> dict:
                                  'word': False, 'excel': False, 'powerPoint': False, 'oneNote': False}}
     elif soort == 'edge':
         body = {'@odata.type': '#microsoft.graph.windowsMicrosoftEdgeApp', 'displayName': 'Microsoft Edge voor Windows', 'publisher': 'Microsoft',
-                'description': 'Microsoft Edge (stabiel kanaal)', 'channel': 'stable', 'displayLanguageLocale': 'nl-NL'}
+                'description': 'Microsoft Edge (stabiel kanaal)', 'channel': 'stable'}   # zonder taal: Edge volgt Windows ('nl-NL' weigert Intune)
     else:
         raise ApiFout('Onbekende soort app.')
     try:
-        app = c.g.post(BETA + '/deviceAppManagement/mobileApps', body)   # v1.0 kent winGetApp niet: 'Invalid OData type specified'
+        try:
+            app = c.g.post(BETA + '/deviceAppManagement/mobileApps', body)   # v1.0 kent winGetApp niet: 'Invalid OData type specified'
+        except ApiFout as e:
+            if soort != 'edge' or 'displaylanguagelocale' not in str(e).lower():
+                raise
+            app = c.g.post(BETA + '/deviceAppManagement/mobileApps', {**body, 'displayLanguageLocale': 'nl'})   # wil Intune toch een taal: korte code
     except ApiFout as e:
         raise _fout(e)
     c.L(f"App '{body['displayName']}' toegevoegd aan Intune.")
