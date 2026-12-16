@@ -41,8 +41,21 @@ _WERKT: dict = {}          # werkende variant per soort (bijv. archiveren)
 _lock = threading.Lock()
 ISOLEER = 'Host Isolation'
 HERSTEL = 'Host Isolation Restore'
+TOGGLE = {'toggle-isoleren': ISOLEER, 'toggle-opheffen': HERSTEL}   # isoleren/opheffen zonder extensie (Agents/toggleIsolation)
 ERNST = ['critical', 'high', 'medium', 'low', 'info']
 ERNST_NL = {'critical': 'Kritiek', 'severe': 'Kritiek', 'high': 'Hoog', 'medium': 'Middel', 'low': 'Laag', 'info': 'Info', 'informational': 'Info'}
+
+
+def actienaam(naam) -> str:
+    """Vaste naam voor isoleren en opheffen. Datto hernoemt extensies (december 2026: 'Host Isolation [Win/Linux]'); op de exacte naam
+    vergelijken liet de knoppen Isoleren en Isolatie opheffen verdwijnen. Andere namen blijven zoals Datto ze geeft."""
+    vol = str(naam or '').strip()
+    kaal = re.sub(r'\s+', ' ', re.sub(r'[\[(][^\])]*[\])]', ' ', vol)).strip().lower()
+    if re.fullmatch(r'(host|device|endpoint|agent) isolation|isolate (host|device|endpoint|agent)', kaal):
+        return ISOLEER
+    if re.fullmatch(r'(host|device|endpoint|agent) isolation (restore|release|removal)|(restore|release|undo) (host |device |endpoint |agent )?isolation', kaal):
+        return HERSTEL
+    return vol
 
 
 # ---------------------------------------------------------------- koppeling
@@ -117,7 +130,7 @@ def _swagger() -> set:
         if 'swagger' not in _GELOGD:
             _GELOGD.add('swagger')
             log.info('Datto EDR swagger: %d paden; respons/quarantaine: %s', len(paden),
-                     sorted(p for p in paden if re.search(r'isolat|ExtensionResponses/execute|QuarantinedFiles/create|Alerts/(archive|unarchive)|scan$', p, re.I))[:40])
+                     sorted(p for p in paden if re.search(r'isolat|ExtensionResponses/execute|quarant|Alerts/(archive|unarchive)|scan$', p, re.I))[:60])
     except ApiFout as e:
         log.info('Datto EDR swagger niet gelezen: %s', e)
     _CACHE['swagger'] = (time.time(), paden)
@@ -539,17 +552,21 @@ def edr_alert(c: Ctx, b: dict) -> dict:
         dos = _dossier()
     except ApiFout:
         dos = {'alerts': {}, 'acties': []}
-    a = _met_dossier_uitkomst(a, dos['alerts'].get(aid), _q_kaart())
     acties = _acties_bijwerken([x for x in dos['acties'] if aid in (x.get('alertIds') or []) or (_host(x.get('host')) == _host(a['hostname']) and x.get('at', '') >= _iso_min(a))])
     if any(x.get('kind') == 'isolatie' for x in acties):
         g = next((x for x in _agents() if _host(x['hostname']) == _host(a['hostname'])), g)
     acties += _edr_taken(a, g, {x.get('task') for x in acties})
+    try:
+        dos = _dossier()   # de stand van zojuist afgeronde acties telt meteen mee
+    except ApiFout:
+        pass
+    a = _met_dossier_uitkomst(a, dos['alerts'].get(aid), _q_kaart())
     q, q_fout = _quarantaine_van(g, a)
     andere = sum(1 for x in _alerts() if _host(x['hostname']) == _host(a['hostname']) and x['id'] != a['id'])
     return {'alert': a, 'fields': velden, 'agent': g, 'rmm': r, 'company': bedrijf, 'tickets': _tickets_bij(a['hostname'], a['name']),
             'actions': _respons_extensies(), 'url': _sleutels()['url'], 'dossier': dos['alerts'].get(aid) or {},
             'acties': [{**y, 'uitleg': uitleg_uitvoer(y.get('extension'), y.get('output'), y.get('state'))} for y in acties],
-            'quarantine': q, 'quarantineError': q_fout, 'others': andere, 'advies': U.advies(a, g, acties, q, andere + 1),
+            'quarantine': q, 'quarantineError': q_fout, 'quarantineReady': Q.gereed(), 'others': andere, 'advies': U.advies(a, g, acties, q, andere + 1),
             'evidenceHint': _bewijs_uitleg(acties), 'comments': _opmerkingen(aid)}
 
 
@@ -684,7 +701,10 @@ def _dossier(vers: bool = False) -> dict:
         d = {}
     d.setdefault('alerts', {})
     d.setdefault('acties', [])
-    return d
+    for x in d['acties']:   # eerder vastgelegd met de nieuwe Datto-naam: ook als isoleren/opheffen herkennen
+        if isinstance(x, dict) and x.get('extension'):
+            x['extension'] = actienaam(x['extension'])
+    return Q.gelijk(d)
 
 
 def _dossier_schrijf(fn) -> dict:
@@ -711,6 +731,7 @@ def _geschiedenis(x: dict, wie: str, tekst: str) -> None:
     x['at'] = _nu()
 
 
+Q_EIGEN = {'code': 'quarantaine', 'label': 'In quarantaine gezet', 'kleur': 'g', 'bron': 'Justdata beheer', 'mislukt': False}
 Q_UIT = {'teruggezet': {'code': 'teruggezet', 'label': 'Teruggezet uit quarantaine', 'kleur': 'b', 'bron': 'Justdata beheer', 'mislukt': False},
          'verwijderd': {'code': 'verwijderd', 'label': 'Verwijderd uit quarantaine', 'kleur': 'g', 'bron': 'Justdata beheer', 'mislukt': False}}
 
@@ -748,7 +769,9 @@ def _met_dossier_uitkomst(a: dict, x: dict | None, qk: dict | None = None) -> di
     staat = (qk or {}).get(a.get('id'))
     q = (x or {}).get('q')
     u = None
-    if staat in Q_STAAT_UIT:
+    if q == 'opgesloten':   # zelf in quarantaine gezet (h_edrq), na wat Datto deed
+        u = Q_EIGEN
+    elif staat in Q_STAAT_UIT:
         u = Q_STAAT_UIT[staat]
         if staat == 'in quarantaine' and q in Q_UIT:   # via de app gevraagd, de agent heeft het nog niet gedaan
             u = Q_STAAT_UIT['terugzetten aangevraagd' if q == 'teruggezet' else 'verwijderen aangevraagd']
@@ -836,6 +859,7 @@ def _actie_vastleggen(c: Ctx, host: str, agent: dict | None, e: dict, args: dict
             if y.get('status') == 'nieuw':
                 y['status'], y['by'] = 'bezig', x['by']
             _geschiedenis(y, x['by'], f"respons-actie {e['name']} gestart")
+        Q.registreer(d, x)
     try:
         _dossier_schrijf(doe)
     except ApiFout as fout:   # de actie loopt al in Datto EDR; alleen het vastleggen in de app mislukte
@@ -902,6 +926,8 @@ def _acties_bijwerken(acties: list[dict], max_: int = 8) -> list[dict]:
         except ApiFout as e:
             log.info('Datto EDR: actie %s (%s): %s', x['task'], x.get('kind'), e)
             continue
+        if x.get('extension') in Q.EIGEN:
+            st = Q.controle(st)
         st['check'] = nu
         if st['state'] == 'bezig' and nu - _sec(x.get('at')) > 36 * 3600:
             st['state'], st['status'] = 'onbekend', (st['status'] or '') + ' (na 36 uur nog niet klaar: kijk in Datto EDR bij Tasks)'
@@ -913,6 +939,7 @@ def _acties_bijwerken(acties: list[dict], max_: int = 8) -> list[dict]:
             for y in d['acties']:
                 if y.get('id') in gewijzigd:
                     y.update(gewijzigd[y['id']])
+            Q.gelijk(d)
         try:
             _dossier_schrijf(doe)
         except ApiFout as e:
@@ -935,14 +962,14 @@ Q_PADEN = ('/api/QuarantinedFiles', '/api/Quarantine', '/api/quarantine', '/api/
 def _q_pad() -> str | None:
     """Het API-pad van de quarantainelijst: uit swagger, anders proberen (werkende onthouden, niets gevonden = 1 uur niet opnieuw)."""
     item = _CACHE.get('q-pad')
-    if item and time.time() - item[0] < 3600:
+    if item and time.time() - item[0] < item[2]:
         return item[1]
     # alleen lijstpaden (laatste deel met 'quarant'); nooit /count, /createRestoreFileJobs e.d. Bekende paden eerst.
     kandidaten = list(Q_PADEN) + [p if p.startswith('/api') else '/api' + p for p in sorted(_swagger()) if re.search(r'/[^/]*quarant[^/]*$', p, re.I) and '{' not in p]
-    gevonden = None
+    gevonden, storing = None, False
     for pad in dict.fromkeys(kandidaten):
         try:
-            r = _req('GET', pad, params=_flt(limit=1), timeout=20, pogingen=1)
+            r = _req('GET', pad, params=_flt(limit=1), timeout=20, pogingen=2)
             if isinstance(r, list) or (isinstance(r, dict) and not set(r) <= {'count'}):
                 gevonden = pad
                 log.info('Datto EDR: quarantaine via %s', pad)
@@ -950,10 +977,11 @@ def _q_pad() -> str | None:
         except ApiFout as e:
             if e.status not in (400, 404, 405):
                 log.info('Datto EDR: quarantaine %s: %s', pad, e)
+                storing = True   # Datto even niet bereikbaar: zo weer proberen
                 break
-    if not gevonden:
+    if not gevonden and not storing:
         log.info('Datto EDR: geen quarantaine-API gevonden (geprobeerd: %s)', ', '.join(dict.fromkeys(kandidaten)))
-    _CACHE['q-pad'] = (time.time(), gevonden)
+    _CACHE['q-pad'] = (time.time(), gevonden, 30 if storing else 3600)
     return gevonden
 
 
@@ -980,6 +1008,13 @@ def _vorm_q(x: dict) -> dict:
 
 
 def _quarantaine_van(g: dict | None, a: dict | None = None) -> tuple[list[dict], str]:
+    """Alles wat op het apparaat in quarantaine staat: zelf opgesloten (h_edrq, id 'jd:...') en door Datto AV."""
+    eigen = Q.lijst_van((g or {}).get('hostname') or (a or {}).get('hostname') or '', a)
+    datto, fout = _quarantaine_datto(g, a)
+    return sorted(eigen + datto, key=lambda x: not x.get('alertMatch')), '' if eigen else fout
+
+
+def _quarantaine_datto(g: dict | None, a: dict | None = None) -> tuple[list[dict], str]:
     """Bestanden in quarantaine op het apparaat (Datto AV): [{id, path, threat, at, state, alertMatch}] en een uitleg als het niet op te vragen is.
     alertMatch = hoort bij de melding (zelfde pad of hash)."""
     if not g and not a:
@@ -1066,14 +1101,17 @@ def _terugzetten_voor(c: Ctx, ids: list[str]) -> tuple[int, list[str]]:
     if not items:
         return 0, fouten[:1]
     uniek = list({x['id']: x for x in items}.values())
-    n, f = _q_actie(uniek, 'restore')
+    eigen = [x['id'] for x in uniek if x.get('own') and x.get('canRestore')]
+    uniek = [x for x in uniek if not x.get('own')]
+    n_eigen, f_eigen = Q.terug(c, eigen, ids) if eigen else (0, [])
+    n, f = _q_actie(uniek, 'restore') if uniek else (0, [])
     if n:
         for k in [k for k in list(_CACHE) if k == 'q-kaart' or (isinstance(k, tuple) and k[:1] == ('q',))]:
             _CACHE.pop(k, None)
         c.L(f'Datto EDR: {n} bestand(en) terugzetten uit quarantaine aangevraagd (vals alarm): ' + ', '.join(str(x.get('path') or x['id'])[:120] for x in uniek[:5]))
         for host in {_host(a['hostname']) for a in (_zoek_alert(i) for i in ids) if a}:
-            _q_markeer(c, host, {x.get('path') for x in uniek}, ids, 'teruggezet')
-    return n, fouten[:1] + f
+            _q_markeer(c, host, {x.get('path') for x in uniek}, ids if not eigen else [], 'teruggezet')
+    return n + n_eigen, fouten[:1] + f + f_eigen
 
 
 def _bewijs_uitleg(acties: list[dict]) -> str:
@@ -1098,6 +1136,10 @@ def _respons_extensies() -> list[dict]:
         return []
     if ruw:
         _log_velden('extensie', ruw[0])
+        if 'ext-namen' not in _GELOGD:
+            _GELOGD.add('ext-namen')
+            log.info('Datto EDR-extensies: namen %s', sorted({f"{x.get('name')} ({_v(x, 'type', 'extensionType', standaard='')}{'' if x.get('active') is not False else ', niet actief'})"
+                                                               for x in ruw if re.search(r'isolat|quarant|file|respon|action', f"{x.get('name')} {_v(x, 'type', 'extensionType', standaard='')}", re.I)})[:60])
     uit = []
     for x in ruw:
         soort = str(_v(x, 'type', 'extensionType', standaard='')).lower()
@@ -1105,8 +1147,8 @@ def _respons_extensies() -> list[dict]:
             continue
         if x.get('active') is False:
             continue
-        uit.append({'id': str(x.get('id')), 'name': str(x.get('name') or ''), 'description': str(_v(x, 'description', 'summary', standaard='') or '')[:400],
-                    'args': _args(x), '_t': str(_v(x, 'updatedOn', 'updated', 'modifiedOn', 'createdOn', standaard='') or '')})
+        uit.append({'id': str(x.get('id')), 'name': actienaam(x.get('name')), 'description': str(_v(x, 'description', 'summary', standaard='') or '')[:400],
+                    'args': _args(x) or list(Q.ARGS.get(str(x.get('name') or '').strip(), [])), '_t': str(_v(x, 'updatedOn', 'updated', 'modifiedOn', 'createdOn', standaard='') or '')})
     # Datto EDR levert dezelfde extensie soms meerdere keren (per organisatie of oude + nieuwe versie): een keer tonen. De nieuwste
     # (met argumenten) wordt gebruikt; de andere id's blijven als terugval (alt) voor als Datto de eerste weigert.
     per_naam: dict = {}
@@ -1119,6 +1161,11 @@ def _respons_extensies() -> list[dict]:
     if len(per_naam) < len(uit):
         log.info('Datto EDR-extensies: %d dubbel samengevoegd', len(uit) - len(per_naam))
     uit = [{k: v for k, v in e.items() if k != '_t'} for e in per_naam.values()]
+    # isoleren en opheffen lopen via Agents/toggleIsolation en hebben geen extensie nodig: ook aanbieden als Datto de extensie niet (meer) zo levert
+    ontbreekt = [(i, n) for i, n in TOGGLE.items() if not any(e['name'] == n for e in uit)]
+    if ontbreekt and '/agents/toggleisolation' in {p.lower() for p in _swagger()}:
+        log.info('Datto EDR: geen extensie voor %s; via Agents/toggleIsolation', ', '.join(n for _i, n in ontbreekt))
+        uit += [{'id': i, 'name': n, 'description': '', 'args': [], 'alt': []} for i, n in ontbreekt]
     # isoleren en opheffen bovenaan, de rest op naam
     uit.sort(key=lambda e: (e['name'] not in (ISOLEER, HERSTEL), e['name'].lower()))
     _CACHE['ext'] = (time.time(), uit)
@@ -1137,7 +1184,7 @@ def _args(x: dict) -> list[str]:
 
 def _extensie(naam_of_id: str) -> dict | None:
     lijst = _respons_extensies()
-    return next((e for e in lijst if e['id'] == str(naam_of_id)), None) or next((e for e in lijst if e['name'].lower() == str(naam_of_id).lower()), None)
+    return next((e for e in lijst if e['id'] == str(naam_of_id)), None) or next((e for e in lijst if e['name'].lower() == actienaam(naam_of_id).lower()), None)
 
 
 @api('edr.actie')
@@ -1151,6 +1198,8 @@ def edr_actie(c: Ctx, b: dict) -> dict:
     if not host:
         raise ApiFout('Kies het apparaat.')
     e = _extensie(str(b.get('extension') or ''))
+    if not e and str(b.get('extension') or '') in Q.EIGEN:
+        raise ApiFout(Q.GEEN)
     if not e:
         raise ApiFout(f"De respons-actie '{b.get('extension')}' bestaat niet (of is niet actief) in deze Datto EDR-omgeving.")
     agent = next((x for x in _agents() if _host(x['hostname']) == _host(host)), None)
@@ -1160,11 +1209,22 @@ def edr_actie(c: Ctx, b: dict) -> dict:
         raise ApiFout(f'{host} heeft geen agent in Datto EDR (of de agent is verwijderd); een respons-actie kan dan niet.')
     alert_ids = [str(i) for i in (b.get('alertIds') or []) if i][:50]
     args = {str(k): v for k, v in (b.get('args') or {}).items() if str(v).strip()} if isinstance(b.get('args'), dict) else {}
+    if e['name'] in Q.EIGEN:
+        args['path'] = Q.controleer_pad(args.get('path'))
+        eigen = next((x for x in Q.lijst_van(host) if x['path'].lower() == args['path'].lower()), None)
+        if e['name'] == Q.Q_IN and eigen:
+            raise ApiFout(f"{args['path']} staat al in de quarantainelijst: {eigen['state']}.")
+        if e['name'] == Q.Q_UIT and eigen:   # met de bewaarde gegevens (controle op de inhoud)
+            n, f = Q.terug(c, [eigen['id']], alert_ids)
+            if not n:
+                raise ApiFout(f[0] if f else 'Terugzetten is niet gelukt.')
+            return {'task': '', 'kind': 'response', 'extension': e['name'], 'ticketId': b.get('ticketId'), 'uitleg': f"{args['path']} wordt teruggezet"}
     soort, ref, e = _start_een_van(agent, e, args, alert_ids)
     _CACHE.pop('agents', None)
     rec = _actie_vastleggen(c, agent.get('hostname') or host, agent, e, args, ref, alert_ids, b.get('ticketId'), soort)
     uitleg = {ISOLEER: 'wordt geïsoleerd (alleen nog verbinding met Datto EDR, vanaf de volgende check-in van de agent)',
-              HERSTEL: 'isolatie wordt opgeheven (bij de volgende check-in van de agent)'}.get(e['name'], f"respons-actie '{e['name']}' gestart")
+              HERSTEL: 'isolatie wordt opgeheven (bij de volgende check-in van de agent)',
+              Q.Q_IN: 'bestand wordt in quarantaine gezet (bij de volgende check-in van de agent)'}.get(e['name'], f"respons-actie '{e['name']}' gestart")
     c.L(f'Datto EDR: {host} {uitleg}' + (f" (argumenten: {', '.join(f'{k}={v}' for k, v in args.items())})" if args else '') + '.')
     for aid in alert_ids[:5]:
         _opmerking(aid, f"Respons-actie '{e['name']}' gestart door {_wie(c)}" + (f" ({', '.join(f'{k}={v}' for k, v in args.items())})" if args else ''))
@@ -1231,6 +1291,8 @@ def _start(agent: dict, e: dict, args: dict, alert_ids: list[str]) -> tuple[str,
     pogingen += [('response', 'execute host', 'POST', '/api/ExtensionResponses/execute', {'extensionId': e['id'], 'hostId': aid, 'args': args}),
                  ('response', 'execute agent', 'POST', '/api/ExtensionResponses/execute', {'extensionId': e['id'], 'agentId': aid, 'args': args}),
                  ('task', 'Agents/scan', 'POST', '/api/Agents/scan', {'ids': [aid], 'options': {'extensions': [{'id': e['id'], 'args': args, 'order': 0}]}})]
+    if e['id'] in TOGGLE:   # geen extensie: alleen via toggleIsolation
+        pogingen = [p for p in pogingen if p[0] == 'isolatie']
     voorkeur = _WERKT.get(('actie', e['name'] in (ISOLEER, HERSTEL)))
     if voorkeur:
         pogingen.sort(key=lambda p: p[1] != voorkeur)
@@ -1264,6 +1326,8 @@ def uitleg_uitvoer(extensie: str, uitvoer: str, staat: str) -> list[str]:
     t = uitvoer or ''
     regels: list[str] = []
     naam = (extensie or '').lower()
+    if extensie in Q.EIGEN:   # de uitkomst staat al bij de actie (h_edrq.controle)
+        return ['Het bestand kan niets meer doen en is met Terugzetten weer terug te halen.'] if extensie == Q.Q_IN and staat == 'klaar' else []
     if staat == 'mislukt':
         fout = next((r.strip() for r in t.splitlines() if re.search(r'error|fail|denied|not found|exception|kan niet|mislukt', r, re.I)), '')
         regels.append('De actie is mislukt op het apparaat.' + (f' Reden volgens Datto EDR: {fout[:200]}' if fout else ''))
@@ -1341,7 +1405,7 @@ def _vorm_respons(r: dict, bron: str = 'app') -> dict:
     link = next(iter(re.findall(r'https?://[^\s"\'<>]+', uit)), '')
     x = {'state': staat, 'status': nl, 'message': '', 'done': _tijd(klaar) if klaar else '', 'output': uit, 'link': link}
     if bron == 'edr':
-        x.update({'by': str(r.get('email') or 'Datto EDR'), 'extension': str(r.get('extensionName') or r.get('responseName') or r.get('name') or 'Respons-actie'),
+        x.update({'by': str(r.get('email') or 'Datto EDR'), 'extension': actienaam(r.get('extensionName') or r.get('responseName') or r.get('name') or 'Respons-actie'),
                   'at': _iso(r.get('createdOn') or r.get('startedOn')), 'origin': 'edr', 'id': 'edr-' + str(r.get('id') or ''), 'task': str(r.get('id') or ''),
                   'host': str(r.get('hostname') or ''), 'alertIds': [str(r['alertId'])] if r.get('alertId') else []})
     return x
@@ -1511,6 +1575,8 @@ def edr_taak(c: Ctx, b: dict) -> dict:
     x = next((y for y in reversed(_dossier().get('acties') or []) if str(y.get('task')) == tid), None)
     try:
         st = _actie_status(x) if x else _taak(tid)
+        if x and x.get('extension') in Q.EIGEN:
+            st = Q.controle(st)
     except ApiFout as e:
         log.info('Datto EDR: status van %s: %s', tid, e)
         st = {'state': 'bezig', 'status': 'status nog niet op te vragen', 'message': '', 'done': '', 'output': '', 'link': ''}
@@ -1577,9 +1643,9 @@ def edr_apparaat(c: Ctx, b: dict) -> dict:
         if any(x.get('kind') == 'isolatie' for x in acties):   # isolatie net in- of uitgegaan: de agent opnieuw (vers uit de cache van de controle)
             g = next((x for x in _agents() if _host(x['hostname']) == host), g)
             uit['agent'] = g
-        acties = sorted(acties + _edr_taken(None, g, {x.get('task') for x in acties}), key=lambda x: str(x.get('at') or ''), reverse=True)
+        acties = sorted(acties + _edr_taken(None, g, {x.get('task') for x in acties}), key=lambda x: (str(x.get('at') or ''), str(x.get('id') or '')), reverse=True)
         q, q_fout = _quarantaine_van(g, None)
-        uit.update({'acties': [{**y, 'uitleg': uitleg_uitvoer(y.get('extension'), y.get('output'), y.get('state'))} for y in acties[:40]], 'quarantine': q, 'quarantineError': q_fout,
+        uit.update({'acties': [{**y, 'uitleg': uitleg_uitvoer(y.get('extension'), y.get('output'), y.get('state'))} for y in acties[:40]], 'quarantine': q, 'quarantineError': q_fout, 'quarantineReady': Q.gereed(),
                     'tickets': _tickets_bij(uit['hostname'], ''), 'dossiers': {a['id']: _kort_dossier(dos['alerts'].get(a['id'])) for a in open_[:50]},
                     'evidenceHint': _bewijs_uitleg(acties)})
     return uit
@@ -1611,6 +1677,13 @@ def edr_quarantaine_actie(c: Ctx, b: dict) -> dict:
     ids = [str(i) for i in (b.get('ids') or []) if i][:100]
     if not ids:
         raise ApiFout('Kies het bestand.')
+    eigen = [i for i in ids if i.startswith('jd:')]
+    if eigen and wat == 'delete':
+        raise ApiFout('Dit bestand is via Justdata beheer opgesloten en kan niets meer doen. Verwijderen uit deze quarantaine kan niet; terugzetten wel.')
+    if eigen:
+        n, fouten = Q.terug(c, eigen, [str(i) for i in (b.get('alertIds') or []) if i])
+        return {'ok': n, 'errors': fouten, 'message': 'Terugzetten aangevraagd: de agent doet het bij de volgende check-in (meestal binnen enkele minuten) en controleert '
+                'of het bestand echt terug is. De stand zie je bij Acties.' if n else (fouten or ['Niet gelukt.'])[0]}
     n, fouten = _q_actie([{'id': i} for i in ids], wat)
     host = str(b.get('hostname') or '')
     for k in [k for k in list(_CACHE) if k == 'q-kaart' or (isinstance(k, tuple) and k[:1] == ('q',))]:
@@ -1641,7 +1714,7 @@ def edr_quarantaine_actie(c: Ctx, b: dict) -> dict:
 
 
 BULK = {   # actie -> (extensie-naam (regex), niet (regex), omschrijving)
-    'quarantaine': (r'quarantin', r'restore|release|herstel|terug', 'in quarantaine zetten'),
+    'quarantaine': (r'quarantin', r'unquarantin|restore|release|herstel|terug', 'in quarantaine zetten'),
     'verwijderen': (r'delete|remove|verwijder', r'quarantin', 'bestand verwijderen'),
     'stoppen': (r'terminate|kill|stop process|proces', r'', 'proces stoppen'),
     'terugzetten': (r'restore file|release|terugzet', r'isolation', 'terugzetten uit quarantaine'),
@@ -1674,7 +1747,8 @@ def edr_bulk_opties(c: Ctx, b: dict) -> dict:
     if not _sleutels():
         return {'actions': {}}
     uit = {k: {'label': BULK[k][2], 'extension': (_bulk_ext(k) or {}).get('name') or ''} for k in BULK}
-    q = bool(_q_pad())
+    uit['quarantaine']['setup'] = not uit['quarantaine']['extension']   # eerst inrichten (h_edrq)
+    q = bool(_q_pad()) or Q.gereed()
     uit['terugzetten']['quarantine'] = q
     uit['verwijderen']['quarantine'] = q
     return {'actions': uit}
@@ -1699,21 +1773,35 @@ def edr_bulk(c: Ctx, b: dict) -> dict:
     ok, overgeslagen, fouten = [], [], []
     via_q: dict = {}        # quarantaine-id -> (item, melding)
     rest: list = []          # meldingen die via een extensie moeten
+    eigen: dict = {}         # zelf opgesloten bestanden (h_edrq): id -> melding
     if actie in ('terugzetten', 'verwijderen', 'quarantaine'):
         for a in meldingen:
             q, _f = _quarantaine_van(agents.get(_host(a['hostname'])), a)
             treffer = [x for x in q if x.get('alertMatch')]
             if treffer and actie == 'quarantaine':
                 overgeslagen.append({'id': a['id'], 'name': a.get('name') or a.get('path'), 'why': 'staat al in quarantaine'})
+            elif treffer and actie == 'verwijderen' and all(x.get('own') for x in treffer):
+                overgeslagen.append({'id': a['id'], 'name': a.get('name') or a.get('path'), 'why': 'is al opgesloten in quarantaine en kan niets meer doen'})
             elif treffer:
                 for x in treffer:
-                    via_q[x['id']] = (x, a)
+                    if not x.get('own'):
+                        via_q[x['id']] = (x, a)
+                    elif actie == 'terugzetten' and x.get('canRestore'):
+                        eigen[x['id']] = a
+                    elif actie == 'terugzetten':
+                        overgeslagen.append({'id': a['id'], 'name': a.get('name') or a.get('path'), 'why': x['state']})
             elif actie == 'terugzetten':
                 rest.append(a)
             else:
                 rest.append(a)
     else:
         rest = list(meldingen)
+    for qid, a in eigen.items():
+        n, f = Q.terug(c, [qid], [a['id']])
+        if n:
+            ok.append({'id': a['id'], 'name': a.get('name') or a.get('path'), 'how': 'quarantaine'})
+        else:
+            fouten += f[:1]
     # 1. quarantaine in een keer
     if via_q:
         n, f = _q_actie([x for x, _a in via_q.values()], 'restore' if actie == 'terugzetten' else 'delete')
@@ -1735,6 +1823,16 @@ def edr_bulk(c: Ctx, b: dict) -> dict:
     acties: list = []
     if rest:
         e = _bulk_ext(actie)
+        if not e and actie == 'quarantaine':
+            raise ApiFout(Q.GEEN)
+        if e and e['name'] == Q.Q_IN:   # hetzelfde bestand op hetzelfde apparaat maar een keer
+            gezien: set = set()
+            for a in list(rest):
+                k = (_host(a['hostname']), str(a.get('path') or '').lower())
+                if k in gezien:
+                    rest.remove(a)
+                    overgeslagen.append({'id': a['id'], 'name': a.get('name') or a.get('path'), 'why': 'zelfde bestand als een andere gekozen melding'})
+                gezien.add(k)
         if not e:
             reden = (f"geen respons-actie voor '{wat}' actief in Datto EDR" if actie != 'terugzetten'
                      else 'staat niet (meer) in quarantaine')
@@ -1749,6 +1847,11 @@ def edr_bulk(c: Ctx, b: dict) -> dict:
                 if actie == 'stoppen' and not a.get('process') and e.get('args'):
                     return a, None, None, 'melding heeft geen proces'
                 args = _args_voor(e, a)
+                if e['name'] in Q.EIGEN:
+                    try:
+                        args['path'] = Q.controleer_pad(args.get('path'))
+                    except ApiFout as fout:
+                        return a, None, None, str(fout)[:200]
                 try:
                     soort, ref, e2 = _start_een_van(agent, e, args, [a['id']])
                     return a, (soort, ref, e2, args, agent), None, ''
@@ -1776,6 +1879,7 @@ def edr_bulk(c: Ctx, b: dict) -> dict:
                     if y.get('status') in (None, '', 'nieuw'):
                         y['status'], y['by'] = 'bezig', wie
                     _geschiedenis(y, wie, f"respons-actie {x['extension']} gestart (in bulk)")
+                Q.registreer(d, x)
         try:
             _dossier_schrijf(doe)
         except ApiFout as fout:
@@ -1822,3 +1926,5 @@ def edr_in_tekst(c: Ctx, b: dict) -> dict:
         log.info('EDR/RMM: %s', e)
     return {'configured': True, 'devices': uit[:10]}
 
+
+from . import h_edrq as Q  # noqa: E402 - onderaan: h_edrq gebruikt h_edr

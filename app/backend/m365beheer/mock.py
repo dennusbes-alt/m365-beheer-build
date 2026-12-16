@@ -2942,8 +2942,8 @@ _EDR_AGENTS = [{'id': 'g1', 'hostname': 'KOR-LT-001', 'ipstring': '10.0.0.21', '
                {'id': 'g2', 'hostname': 'DEWIT-SRV01', 'ipstring': '10.1.0.5', 'active': True, 'heartbeat': '2026-11-29T09:01:00Z', 'isolated': False, 'targetGroupId': 't2', 'locationId': 'l2', 'osVersion': 'Windows Server 2022'},
                {'id': 'g3', 'hostname': 'BOS-LT-007', 'ipstring': '10.2.0.40', 'active': False, 'heartbeat': '2026-11-27T17:30:00Z', 'isolated': False, 'targetGroupId': 't3', 'locationId': 'l3', 'osVersion': 'Windows 10 Pro'},
                {'id': 'g4', 'hostname': 'KOR-PC-RECEPTIE', 'ipstring': '10.0.0.30', 'active': True, 'heartbeat': '2026-11-29T08:55:00Z', 'isolated': False, 'targetGroupId': 't1', 'locationId': 'l1', 'osVersion': 'Windows 11 Pro'}]
-_EDR_EXT = [{'id': 'e1', 'name': 'Host Isolation', 'type': 'response', 'description': 'Isoleert het apparaat van het netwerk (alleen nog verbinding met Datto EDR).'},
-            {'id': 'e2', 'name': 'Host Isolation Restore', 'type': 'response', 'description': 'Heft de netwerkisolatie op.'},
+_EDR_EXT = [{'id': 'e1', 'name': 'Host Isolation [Win/Linux]', 'type': 'response', 'description': 'Isoleert het apparaat van het netwerk (alleen nog verbinding met Datto EDR).'},
+            {'id': 'e2', 'name': 'Host Isolation Restore [Win/Linux]', 'type': 'response', 'description': 'Heft de netwerkisolatie op.'},
             {'id': 'e3', 'name': 'Kill Process', 'type': 'response', 'description': 'Beeindigt een proces.', 'args': {'processName': ''}},
             {'id': 'e4', 'name': 'Delete File', 'type': 'response', 'description': 'Verwijdert een bestand.', 'args': {'path': ''}},
             {'id': 'e5', 'name': 'Collect Evidence', 'type': 'collection', 'description': 'Verzamelt gegevens.'}]
@@ -3060,11 +3060,28 @@ _EDR_EXT.append({'id': 'e6', 'name': 'Evidence Collector', 'type': 'response', '
 # zoals in de echte omgeving: sommige extensies staan er dubbel in (oude en nieuwe versie)
 _EDR_EXT += [{'id': 'e7', 'name': 'Delete File', 'type': 'response', 'description': 'Deletes a file by path', 'args': {'path': ''}, 'updatedOn': '2025-01-01T00:00:00Z'},
              {'id': 'e8', 'name': 'Evidence Collector', 'type': 'response', 'description': 'Collects raw event logs.', 'updatedOn': '2024-01-01T00:00:00Z'},
-             {'id': 'e9', 'name': 'Quarantine File', 'type': 'response', 'description': 'Quarantines a file by path', 'args': {'path': ''}},
              {'id': 'e10', 'name': 'Force System Reboot', 'type': 'response', 'description': 'Forces system reboot after delay'}]
 _EDR_TAKEN: dict = {}
 _EDR_Q = [{'id': f'q{_i}', 'agentId': 'g6', 'hostname': 'VB-RDS01', 'path': _TMP_ASP + f'app_web_logon.aspx.{_i}.dll', 'threatName': 'TR/Dropper.Gen',
            'quarantinedOn': f'2026-12-12T07:{11 + _i:02d}:05Z', 'status': 'quarantined', 'sha256': f'{_i}' * 64} for _i in range(6)]
+
+
+_EDR_OPGESLOTEN: set = set()   # zelf in quarantaine gezet (h_edrq): (agent, pad)
+
+
+def _edr_eigen_actie(naam, host, pad):
+    """Doet na wat het Lua-script op het apparaat doet en meldt."""
+    k = (host, pad.lower())
+    if 'Unquarantine' in naam:
+        goed, t = (k in _EDR_OPGESLOTEN), f'teruggezet: {pad}'
+        _EDR_OPGESLOTEN.discard(k)
+        t = t if goed else f'het bestand is niet teruggezet: {pad} (geen melding van de agent)'
+    else:
+        goed = 'bestaat-niet' not in pad.lower()
+        t = f'in quarantaine: {pad}' if goed else f'bestand niet gevonden: {pad}'
+        if goed:
+            _EDR_OPGESLOTEN.add(k)
+    return '\n'.join(['JUSTDATA-SHA: ' + 'c4' * 32, f"JUSTDATA-RESULTAAT: {'OK' if goed else 'MISLUKT'} {t}"])
 
 
 _EDR_RESP: dict = {}
@@ -3095,6 +3112,13 @@ def _nep_edr3(methode, pad, sl=None, params=None, body=None, **_kw):
                 if g['_n'] >= 2:
                     g['isolated'] = g.pop('_wil')
         return [{k: v for k, v in g.items() if not k.startswith('_')} for g in _EDR_AGENTS]
+    if pad == '/api/extensions' and methode == 'POST':   # eigen acties (h_edrq): toevoegen of bijwerken
+        x = next((e for e in _EDR_EXT if e['id'] == (body or {}).get('id')), None)
+        if not x:
+            x = {'id': f'eigen{len(_EDR_EXT)}'}
+            _EDR_EXT.append(x)
+        x.update({k: v for k, v in (body or {}).items() if k in ('name', 'type', 'description', 'active')})
+        return x
     if pad == '/api/ExtensionResponses/execute':
         rid = f'resp-{len(_EDR_RESP) + 1}'
         _EDR_RESP[rid] = {'id': rid, 'n': 0, 'extensionId': (body or {}).get('extensionId'), 'hostId': (body or {}).get('hostId') or (body or {}).get('agentId'),
@@ -3110,6 +3134,10 @@ def _nep_edr3(methode, pad, sl=None, params=None, body=None, **_kw):
             return {**uit, 'status': 'Queued' if r['n'] == 1 else 'Running'}
         out = ('Evidence collected: 412 processen, 88 netwerkverbindingen, 3 eventlogs. Upload: https://voorbeeld.infocyte.com/recovery/evidence.zip'
                if r['extensionId'] == 'e6' else 'Klaar.')
+        naam = next((e['name'] for e in _EDR_EXT if e['id'] == r['extensionId']), '')
+        if naam.startswith('Justdata '):
+            out = r.setdefault('_uit', '') or _edr_eigen_actie(naam, r['hostId'], (r.get('args') or {}).get('path') or '')
+            r['_uit'] = out
         return {**uit, 'status': 'Completed', 'success': True, 'endedOn': nu, 'outputString': out}
     if pad == '/api/ExtensionResponseDetails':   # ook een in de console gestarte actie (door een collega)
         uit = [{'id': 'console-1', 'extensionName': 'Kill Process', 'email': 'collega@voorbeeld.nl', 'hostId': 'g7', 'hostname': 'VB-DC01', 'alertId': 'c1',

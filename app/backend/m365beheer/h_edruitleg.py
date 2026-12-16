@@ -179,7 +179,7 @@ def advies(a: dict, agent: dict | None, acties: list[dict], quarantaine: list[di
         uit.append({'t': 'De automatische actie van Datto is mislukt', 'x': 'Het bestand of proces is mogelijk nog actief. Zet het bestand in quarantaine of verwijder het '
                     'met een respons-actie, en isoleer het apparaat bij twijfel.', 'actie': 'respons'})
     elif in_q:
-        uit.append({'t': 'Datto heeft het bestand al in quarantaine gezet', 'x': 'Het bestand kan niets meer doen. Beoordeel of het een bekend programma van de klant is. '
+        uit.append({'t': 'Het bestand staat al in quarantaine' if u.get('bron') == 'Justdata beheer' else 'Datto heeft het bestand al in quarantaine gezet', 'x': 'Het bestand kan niets meer doen. Beoordeel of het een bekend programma van de klant is. '
                     'Bekend en nodig (vals alarm): zet het terug uit quarantaine en maak een exclusion. Onbekend: laat het in quarantaine en handel de melding af.',
                     'actie': 'quarantaine'})
     elif u.get('code') in ('verwijderd', 'gestopt', 'geblokkeerd'):

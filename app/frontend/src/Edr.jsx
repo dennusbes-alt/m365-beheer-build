@@ -18,6 +18,10 @@ const KLEUR = { critical: 'r', high: 'o', medium: 'b', low: 'mu', info: 'mu' };
 const ERNST = [['critical', 'Kritiek'], ['high', 'Hoog'], ['medium', 'Middel'], ['low', 'Laag']];
 const ISOLEER = 'Host Isolation';
 const HERSTEL = 'Host Isolation Restore';
+// eigen acties die de app in EDR zet (h_edrq.py): EDR heeft zelf geen actie om een bestand in quarantaine te zetten
+const Q_IN = 'Justdata Quarantine File';
+const Q_UIT = 'Justdata Unquarantine File';
+const EIGEN_KNOP = [ISOLEER, HERSTEL, Q_IN, Q_UIT];   // hebben een eigen knop, dus niet bij 'Andere respons-actie'
 const openUrl = (url) => act('open.url', { url }, { nobusy: true, quiet: true });
 export { naarEdr };
 const VOLG = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
@@ -49,6 +53,17 @@ export async function responsActie(hostname, extensie, args = {}, ticketId = nul
   if (!r) return false;
   toast(`${isoleren ? `${hostname} wordt geïsoleerd` : extensie === HERSTEL ? `Isolatie van ${hostname} wordt opgeheven` : `${extensie} gestart op ${hostname}`}. Je volgt de status bij de melding en bij Acties en isolatie.`, 'g');
   if (r.task) volgTaak(r.task, `${extensie} op ${hostname}`);
+  return true;
+}
+
+// Zelf een bestand in quarantaine zetten: pad invullen (of uit de melding), starten en de uitkomst volgen
+async function zetInQuarantaine(hostname, { pad = '', alertIds = [], ticketId = null, gereed = true } = {}) {
+  const gekozen = await openModal((close) => <InQuarantaine hostname={hostname} pad={pad} gereed={gereed} close={close} />, { wide: true });
+  if (!gekozen) return false;
+  const r = await act('edr.actie', { hostname, extension: Q_IN, args: { path: gekozen }, ticketId, alertIds }, { msg: `Bestand op ${hostname} in quarantaine zetten...` });
+  if (!r) return false;
+  toast(`Aangevraagd: ${hostname} zet het bestand in quarantaine bij de volgende check-in van de agent. De uitkomst zie je hier.`, 'g');
+  if (r.task) volgTaak(r.task, `In quarantaine op ${hostname}`);
   return true;
 }
 
@@ -89,7 +104,7 @@ const nlTijd = (t) => { const m = String(t || '').match(/^(\d{4})-(\d{2})-(\d{2}
 const UIT_KLEUR = { g: 'g', o: 'o', r: 'r', b: 'b', mu: 'mu' };
 export function Uitkomst({ u, klein }) {
   if (!u) return null;
-  return <span className={'edr-uitkomst ' + (UIT_KLEUR[u.kleur] || 'mu')} title={u.code ? 'Wat Datto zelf al heeft gedaan' : 'Datto heeft (nog) niets met het bestand of proces gedaan'} style={klein ? { fontSize: 11 } : null}>{u.label}</span>;
+  return <span className={'edr-uitkomst ' + (UIT_KLEUR[u.kleur] || 'mu')} title={u.bron === 'Justdata beheer' ? 'Gedaan door Justdata via de app' : u.code ? 'Wat Datto zelf al heeft gedaan' : 'Datto heeft (nog) niets met het bestand of proces gedaan'} style={klein ? { fontSize: 11 } : null}>{u.label}</span>;
 }
 function DossierChip({ x }) {
   if (!x) return null;
@@ -106,7 +121,7 @@ function Meldingen({ kop, openApparaat }) {
   const [d, setD] = useState(null);
   const [bulkOpties, setBulkOpties] = useState(null);   // D15: alleen de bulkacties die deze Datto EDR-omgeving kan
   useEffect(() => { api('edr.bulk.opties', {}, { quiet: true }).then((r) => setBulkOpties(r.actions || {})).catch(() => {}); }, []);
-  const kan = (k) => !bulkOpties || !!(bulkOpties[k]?.extension || bulkOpties[k]?.quarantine);
+  const kan = (k) => !bulkOpties || !!(bulkOpties[k]?.extension || bulkOpties[k]?.quarantine || bulkOpties[k]?.setup);
   const [archief, setArchief] = useState(false);
   const [wissel, setWissel] = useState(false);   // v2.157.1: open/afgehandeld wisselen: oude lijst gedimd
   const [ernst, setErnst] = useState('');
@@ -154,6 +169,10 @@ function Meldingen({ kop, openApparaat }) {
   const filtersAan = Object.entries(f).filter(([k, w]) => k !== 'sorteer' && w).length + (org ? 1 : 0) + (ernst ? 1 : 0);
   const kiesMelding = (id) => { setOpenHost(null); setOpen(id); };
   const bulk = async (actie) => {
+    if (bulkOpties?.[actie]?.setup) {   // eerst eenmalig de acties in EDR zetten
+      if (!await openModal((close) => <QuarantaineInrichten close={close} />, { wide: true })) return;
+      setBulkOpties((o) => ({ ...o, [actie]: { ...o[actie], setup: false, extension: Q_IN }, terugzetten: { ...o.terugzetten, quarantine: true } }));
+    }
     const gekozen = alle.filter((a) => sel.includes(a.id));
     const hosts = [...new Set(gekozen.map((a) => a.hostname))];
     const t = BULK_TEKST[actie];
@@ -400,10 +419,11 @@ const SNEL = [
 ];
 // Respons-acties in gewone taal (de Engelse naam van Datto EDR staat er klein onder)
 const NAMEN = [
-  [/^host isolation$/i, 'Apparaat isoleren', Lock, 'Haalt het apparaat van het netwerk; alleen nog verbinding met Datto EDR.'],
+  [/^host isolation(?! restore)/i, 'Apparaat isoleren', Lock, 'Haalt het apparaat van het netwerk; alleen nog verbinding met Datto EDR.'],
   [/isolation restore/i, 'Isolatie opheffen', Unlock, 'Het apparaat krijgt weer gewoon netwerktoegang.'],
   [/evidence|collect/i, 'Bewijs verzamelen', FileSearch, 'Verzamelt logboeken, gebeurtenissen en geschiedenis van het apparaat in een zip voor onderzoek.'],
   [/terminate|kill/i, 'Proces stoppen', XCircle, 'Beëindigt het proces van de melding.'],
+  [/unquarantin/i, 'Terugzetten uit quarantaine', RotateCcw, 'Zet een bestand uit quarantaine terug op zijn plek.'],
   [/quarantin/i, 'In quarantaine zetten', Archive, 'Zet het bestand van de melding apart, zodat het niet meer kan starten.'],
   [/restore file|release/i, 'Terugzetten uit quarantaine', RotateCcw, 'Zet een bestand uit quarantaine terug op zijn plek.'],
   [/delete|remove/i, 'Bestand verwijderen', Trash2, 'Verwijdert het bestand van de melding definitief van het apparaat.'],
@@ -418,7 +438,8 @@ function Tijdlijn({ d, a }) {
   const items = [];
   if (a.event && a.event !== a.created) items.push({ at: a.event, k: 'mu', t: 'Gebeurd op het apparaat' });
   items.push({ at: a.created, k: KLEUR[a.severity] === 'r' ? 'r' : 'o', t: `Melding door ${a.bron?.naam || a.source || 'Datto EDR'}`, x: a.threat ? `${a.threat}${a.dreiging ? ` (${a.dreiging.soort})` : ''}` : '' });
-  if (a.uitkomst?.code) items.push({ at: a.created, k: a.uitkomst.kleur, t: `Datto: ${a.uitkomst.label}`, x: 'Automatisch door Datto, direct bij de detectie.' });
+  const dd = a.uitkomst?.bron === 'Justdata beheer' ? a.uitkomstDatto : a.uitkomst;   // wat wij zelf deden staat als eigen actie in de tijdlijn
+  if (dd?.code) items.push({ at: a.created, k: dd.kleur, t: `Datto: ${dd.label}`, x: 'Automatisch door Datto, direct bij de detectie.' });
   (d.dossier?.history || []).filter((h) => !/^respons-actie /.test(h.t)).forEach((h) => items.push({ at: h.at, k: 'mu', t: `${h.by}: ${h.t}` }));
   (d.dossier?.notes || []).forEach((n) => items.push({ at: n.at, k: 'b', t: `Notitie van ${n.by}`, x: n.t }));
   (d.comments || []).forEach((n) => items.push({ at: n.at, k: 'b', t: `Opmerking in Datto EDR van ${n.by}`, x: n.t }));
@@ -467,8 +488,9 @@ function AlertDetail({ id, onKlaar, onWijzig, openApparaat }) {
   const isolatie = !!g.isolated;
   const kanIsoleren = (d.actions || []).some((e) => e.name === ISOLEER);
   const kanHerstel = (d.actions || []).some((e) => e.name === HERSTEL);
-  const overige = (d.actions || []).filter((e) => e.name !== ISOLEER && e.name !== HERSTEL);
+  const overige = (d.actions || []).filter((e) => !EIGEN_KNOP.includes(e.name));
   const snel = SNEL.map(([re, label, icon, uitleg]) => ({ e: overige.find((x) => re.test(x.name)), label, icon, uitleg })).filter((x) => x.e);
+  const zitVast = (d.quarantine || []).some((q) => q.alertMatch);   // het bestand van deze melding staat al in quarantaine
   const ticketId = (d.tickets.find((t) => t.match) || d.tickets[0] || {}).id || null;
   const dos = d.dossier || {};
   const rij = (l, w) => (w ? <div className="mk-rij"><span>{l}</span><b style={{ wordBreak: 'break-all' }}>{w}</b></div> : null);
@@ -532,7 +554,7 @@ function AlertDetail({ id, onKlaar, onWijzig, openApparaat }) {
       </div>
 
       <div className="edr-sectie">
-        <h4><ShieldCheck size={15} /> Wat heeft Datto al gedaan?</h4>
+        <h4><ShieldCheck size={15} /> Wat is er al gedaan?</h4>
         <p><Uitkomst u={u} /> {/aangevraagd/.test(u.label || '') ? `${u.code === 'teruggezet' ? 'Terugzetten' : 'Verwijderen'} is aangevraagd: Datto EDR doet het bij de volgende check-in van de agent (meestal binnen enkele minuten).${a.uitkomstDatto ? ` Datto deed eerst: ${a.uitkomstDatto.label.toLowerCase()}.` : ''}`
           : u.code === 'teruggezet' ? `Het bestand is teruggezet uit quarantaine (vals alarm).${a.uitkomstDatto ? ` Datto deed eerst: ${a.uitkomstDatto.label.toLowerCase()}.` : ''}`
           : u.code === 'verwijderd' && u.bron !== 'Datto AV' && a.uitkomstDatto ? 'Het bestand is definitief verwijderd uit quarantaine.'
@@ -568,6 +590,8 @@ function AlertDetail({ id, onKlaar, onWijzig, openApparaat }) {
         <div className="btns">
           {!isolatie && kanIsoleren && <Btn s v="d" icon={Lock} onClick={() => actie(ISOLEER)} title="Apparaat van het netwerk halen; alleen nog verbinding met Datto EDR">Isoleren</Btn>}
           {(isolatie || !kanIsoleren) && kanHerstel && <Btn s icon={Unlock} onClick={() => actie(HERSTEL)}>Isolatie opheffen</Btn>}
+          {g.id && <Btn s icon={Archive} onClick={async () => { if (await zetInQuarantaine(a.hostname, { pad: zitVast ? '' : a.path || '', alertIds: [a.id], ticketId, gereed: d.quarantineReady })) { laad(); onWijzig(); } }}
+            title="Bestand opsluiten zodat het niets meer kan doen; later weer terug te zetten">In quarantaine zetten</Btn>}
           {snel.map((x) => <Btn key={x.e.id} s icon={x.icon} onClick={() => snelStart(x)} title={x.uitleg}>{x.label}</Btn>)}
           {overige.length > 0 && <Btn s icon={Zap} onClick={overig}>Andere respons-actie</Btn>}
           <Btn s icon={ShieldOff} onClick={() => openModal((close) => <ExclusieMaken hostname={a.hostname} alert={a} close={close} />, { wide: true })} title="Vals alarm: Datto AV dit bestand, proces of deze hash voortaan laten overslaan">Exclusion maken</Btn>
@@ -606,6 +630,46 @@ function AlertDetail({ id, onKlaar, onWijzig, openApparaat }) {
         {alles && <div className="edr-velden">{d.fields.map((f) => <div key={f.k} className="mk-rij"><span>{f.k}</span><b style={{ wordBreak: 'break-all', fontWeight: 500 }}>{f.v}</b></div>)}</div>}
       </>}
     </div>);
+}
+
+// Eenmalig: EDR heeft zelf geen actie om een bestand in quarantaine te zetten; de app-beheerder zet twee eigen acties in EDR
+function QuarantaineInrichten({ close }) {
+  const [beheer, setBeheer] = useState(null);
+  const [fout, setFout] = useState(null);
+  useEffect(() => { api('app.rol', {}, { quiet: true }).then((x) => setBeheer(!!x?.admin)).catch(() => setBeheer(false)); }, []);
+  const toevoegen = async () => {
+    const r = await act('edr.quarantaine.inrichten', {}, { msg: 'Acties toevoegen aan Datto EDR...' });
+    if (r?.ok) { toast('EDR kan nu zelf bestanden in quarantaine zetten en terugzetten.', 'g'); close(true); } else if (r) setFout(r);
+  };
+  return (
+    <>
+      <h3><Archive size={18} style={{ verticalAlign: -3 }} /> Quarantaine klaarzetten in EDR</h3>
+      <p>EDR kan een bestand in quarantaine zetten, maar heeft daar zelf geen kant-en-klare actie voor. Daarom komen er eenmalig twee eigen acties bij in jullie EDR-omgeving:</p>
+      <ul><li><b>{Q_IN}</b>: een bestand opsluiten</li><li><b>{Q_UIT}</b>: het weer terugzetten</li></ul>
+      <p>Ze doen niets tot iemand bij Justdata ze start. Probeer het daarna eerst op een testcomputer.</p>
+      {beheer === false && <Msg kind="info">Alleen de app-beheerder kan dit klaarzetten. Daarna werkt het voor iedereen.</Msg>}
+      {fout && <><Msg kind="warn">{fout.error}</Msg>
+        <div className="btns">{(fout.scripts || []).map((x) => <Btn key={x.name} s onClick={() => navigator.clipboard?.writeText(x.body).then(() => toast('Gekopieerd.', 'g'))}>Tekst van '{x.name}' kopiëren</Btn>)}</div></>}
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn p" disabled={!beheer} onClick={toevoegen}>{fout ? 'Opnieuw proberen' : 'Toevoegen aan EDR'}</button></div>
+    </>);
+}
+
+function InQuarantaine({ hostname, pad, gereed, close }) {
+  const [klaar, setKlaar] = useState(gereed !== false);
+  const [p, setP] = useState(pad || '');
+  if (!klaar) return <QuarantaineInrichten close={(x) => (x ? setKlaar(true) : close(null))} />;
+  const schoon = p.trim().replace(/^"|"$/g, '');
+  const goed = /^([a-z]:\\.*[^\\]|\/.*[^/])$/i.test(schoon);
+  return (
+    <>
+      <h3><Archive size={18} style={{ verticalAlign: -3 }} /> In quarantaine zetten op {hostname}</h3>
+      <label className="f">Bestand (volledig pad)</label>
+      <input value={p} onChange={(e) => setP(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && goed) close(schoon); }} placeholder="C:\Users\naam\Downloads\bestand.exe" style={{ width: '100%' }} autoFocus />
+      <div className="hint">Het bestand wordt versleuteld opgesloten en kan niet meer starten. Draait het, dan wordt het eerst gestopt (niet-opgeslagen werk in dat programma gaat verloren). Terughalen kan met Terugzetten in de lijst In quarantaine.</div>
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn p" disabled={!goed} onClick={() => close(schoon)}>In quarantaine zetten</button></div>
+    </>);
 }
 
 function ActieKiezen({ lijst, alert, close }) {
@@ -734,8 +798,9 @@ function ApparaatDetail({ hostname, naarMelding, onWijzig }) {
   const naam = d.hostname || hostname;
   const kanIsoleren = (d.actions || []).some((e) => e.name === ISOLEER);
   const kanHerstel = (d.actions || []).some((e) => e.name === HERSTEL);
-  const overige = (d.actions || []).filter((e) => e.name !== ISOLEER && e.name !== HERSTEL);
+  const overige = (d.actions || []).filter((e) => !EIGEN_KNOP.includes(e.name));
   const snel = SNEL.map(([re, label, icon, uitleg]) => ({ e: overige.find((x) => re.test(x.name)), label, icon, uitleg })).filter((x) => x.e);
+  const opsluiten = async () => { if (await zetInQuarantaine(naam, { gereed: d.quarantineReady })) { laad(); onWijzig(); } };
   const alertIds = (d.alerts || []).map((a) => a.id);
   const actie = async (n, args = {}) => { if (await responsActie(naam, n, args, null, alertIds)) { laad(); onWijzig(); } };
   const rij = (l, w) => (w ? <div className="mk-rij"><span>{l}</span><b>{w}</b></div> : null);
@@ -803,6 +868,7 @@ function ApparaatDetail({ hostname, naarMelding, onWijzig }) {
       </div>
       <div className="edr-sectie">
         <h4><Archive size={15} /> In quarantaine</h4>
+        {g.id && <div className="btns" style={{ margin: '0 0 6px' }}><Btn s icon={Archive} onClick={opsluiten} title="Zelf een bestand op dit apparaat opsluiten; later weer terug te zetten">Bestand in quarantaine zetten</Btn></div>}
         {(d.quarantine || []).length ? d.quarantine.map((q) => (
           <div key={q.id} className="edr-q"><Archive size={14} /><span className="m">{q.path || q.name}<small className="hint" style={{ display: 'block', margin: 0 }}>{[q.threat, q.at, q.state].filter(Boolean).join(' · ')}</small></span>
             {q.canRestore !== false && <Btn s icon={RotateCcw} onClick={() => quarantaine(q, 'restore')}>Terugzetten</Btn>}
@@ -920,6 +986,7 @@ function EdrUitleg({ kop }) {
         {blok('Respons-acties', <ul>
           <li><b>Isoleren</b>: het apparaat kan alleen nog met Datto EDR praten. De gebruiker kan niet werken. Gaat in bij de volgende check-in van de agent. <b>Altijd opvolgen</b>: hef de isolatie op als het apparaat schoon is (tabblad Acties en isolatie toont alle geïsoleerde apparaten).</li>
           <li><b>Bewijs verzamelen (Evidence Collector)</b>: verzamelt gegevens van het apparaat (processen, verbindingen, logboeken) voor onderzoek. Duurt enkele minuten; de status zie je bij Acties. Het resultaat bewaart Datto EDR zelf; staat er een link bij de actie, dan open je het daarmee, anders in Datto EDR bij de taak.</li>
+          <li><b>In quarantaine zetten</b>: sluit een bestand op zodat het niet meer kan starten. Bij een melding is het pad al ingevuld; bij een apparaat vul je zelf een pad in. Met <b>Terugzetten</b> in de lijst In quarantaine haal je het weer terug. De app meldt het pas als gelukt wanneer op het apparaat is gecontroleerd dat het bestand echt weg of terug is.</li>
           <li><b>Proces stoppen / Bestand verwijderen / Herstarten</b>: alleen als je zeker weet dat het kwaadaardig is.</li>
           <li>Elke actie komt met naam, tijd en status in de tijdlijn van de melding en bij het apparaat; de status wordt vanzelf bijgewerkt (loopt, klaar, mislukt).</li></ul>)}
         {blok('Vals alarm (onterecht)', <p>Is het een bekend, onschuldig programma van de klant? Kies bij Afhandelen 'Vals alarm'. De app zet het bestand dan terug uit quarantaine (als Datto het opsloot) en opent daarna 'Exclusion maken', zodat Datto AV het voortaan overslaat. Maak een exclusion zo smal mogelijk (liever één bestand of hash dan een hele map).</p>)}
@@ -963,7 +1030,7 @@ export function EdrKoppeling() {
     <div className="card" style={{ padding: 18 }}>
       <h3 style={{ marginTop: 0 }}><ShieldAlert size={18} /> Datto EDR</h3>
       <div className="hint" style={{ marginTop: 0 }}>Meldingen en respons-acties onder Bewaking &gt; Datto EDR, voor iedereen bij Justdata. Het API-token maak je in Datto EDR via je profiel &gt; Admin &gt; Users &amp; Tokens &gt; API Tokens (geldig een jaar; wordt één keer getoond). Adres = de adresbalk van jullie EDR-omgeving.</div>
-      {s.configured ? <div className="btns" style={{ alignItems: 'center' }}><Chip k="g">gekoppeld</Chip><span className="hint" style={{ margin: 0 }}>{s.url}</span>{s.admin && <Btn s onClick={weg}>Ontkoppelen</Btn>}</div>
+      {s.configured ? <div className="btns" style={{ alignItems: 'center' }}><Chip k="g">gekoppeld</Chip><span className="hint" style={{ margin: 0 }}>{s.url}</span>{s.admin && <Btn s icon={Archive} onClick={() => openModal((close) => <QuarantaineInrichten close={close} />, { wide: true })} title="Twee eigen acties in EDR zetten of bijwerken">Quarantaine-acties in EDR</Btn>}{s.admin && <Btn s onClick={weg}>Ontkoppelen</Btn>}</div>
         : !s.admin ? <Msg kind="info">Alleen de app-beheerder kan Datto EDR koppelen.</Msg> : (
           <div className="row" style={{ gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
             <div><label className="f">Adres van de omgeving</label><input value={v.url} onChange={(e) => setV({ ...v, url: e.target.value })} placeholder="https://jouwbedrijf.infocyte.com" style={{ width: 300 }} /></div>
