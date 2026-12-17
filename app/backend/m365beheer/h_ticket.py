@@ -92,12 +92,14 @@ def detail(c: Ctx, b: dict) -> dict:
     ct = contacten.get(t.get('contactID')) or {}
     directie = is_directie(c.staat)
     nlijst = []
+    intern = A.intern_publish(at) if ns else None
     for n in ns:
         if str(n.get('title') or '').startswith(WEG):
             continue
         nlijst.append({'id': n['id'], 'title': n.get('title') or '', 'text': (n.get('description') or '').strip(), 'at': _fmt(n.get('createDateTime')),
                        'sort': n.get('createDateTime') or '', 'by': mensen.get(n.get('creatorResourceID')) or _naam(contacten.get(n.get('createdByContactID')) or {}) or 'Autotask',
-                       'customer': bool(n.get('createdByContactID')), 'mine': n.get('creatorResourceID') == ik['id'], 'publish': n.get('publish')})
+                       'customer': bool(n.get('createdByContactID')), 'mine': n.get('creatorResourceID') == ik['id'], 'publish': n.get('publish'),
+                       'internal': intern is not None and str(n.get('publish')) == str(intern)})
     tlijst = []
     for x in ts:
         s, e = _t(x.get('startDateTime')), _t(x.get('endDateTime'))

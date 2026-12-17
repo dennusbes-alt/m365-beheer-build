@@ -310,7 +310,7 @@ function Tijdlijn({ d, t, opnieuw }) {
           <div className="tv-item-kop">
             {x.soort === 'tijd' ? <Clock size={14} /> : x.customer ? <Mail size={14} /> : <StickyNote size={14} />}
             <b>{x.soort === 'tijd' ? `${x.minutes} min${x.end ? ` (${x.start.slice(11)}-${x.end})` : ''}` : x.title || 'Notitie'}</b>
-            <span className="hint" style={{ margin: 0 }}>{x.by}{x.customer ? ' (klant)' : ''} · {x.soort === 'tijd' ? x.start.slice(0, 10) : x.at}</span>
+            <span className="hint" style={{ margin: 0 }}>{x.internal && <span className="tv-chip-intern" title="Internal Only: de klant ziet deze notitie niet">intern</span>}{x.by}{x.customer ? ' (klant)' : ''} · {x.soort === 'tijd' ? x.start.slice(0, 10) : x.at}</span>
             {x.approved && <Chip k="mu">goedgekeurd</Chip>}
             <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }}>
               {x.soort === 'notitie' && <Btn s icon={Copy} onClick={() => navigator.clipboard.writeText(x.text || '').then(() => toast('Gekopieerd: plak het in je bericht aan de klant.', 'g'))} title="Tekst kopiëren (bijv. inloggegevens naar de klant)">{/^Inloggegevens/.test(x.title || '') ? 'Kopiëren' : null}</Btn>}

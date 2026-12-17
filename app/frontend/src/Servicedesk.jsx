@@ -630,6 +630,7 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false, minuten 
 
 export function Notitie({ t, close }) {
   const [titel, setTitel] = useState('Notitie');
+  const [intern, setIntern] = useState(true);
   const [tekst, setTekst] = useState('');
   const [min, setMin] = useState(() => standaardTijd(t));
   return (
@@ -637,9 +638,10 @@ export function Notitie({ t, close }) {
       <h3>Notitie toevoegen · {t.number}</h3>
       <label className="f">Titel</label><input value={titel} onChange={(e) => setTitel(e.target.value)} style={{ width: '100%' }} />
       <label className="f">Notitie</label><><textarea rows={6} style={{ width: '100%' }} value={tekst} onChange={(e) => setTekst(e.target.value)} autoFocus /><Schrijfhulp tekst={tekst} soort={'notitie'} titel={t.title} onVervang={setTekst} /></>
+      <label className="tv-intern"><input type="checkbox" checked={intern} onChange={(e) => setIntern(e.target.checked)} /> Alleen intern <span className="hint" style={{ margin: 0 }}>(Internal Only: de klant ziet deze notitie niet)</span></label>
       <TijdErbij t={t} value={min} onChange={setMin} />
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!tekst.trim()} onClick={() => close({ title: titel.trim() || 'Notitie', text: tekst.trim(), min })}>{min > 0 ? `Toevoegen + ${min} min` : 'Toevoegen'}</button></div>
+        <button className="btn p" disabled={!tekst.trim()} onClick={() => close({ title: titel.trim() || 'Notitie', text: tekst.trim(), internal: intern, min })}>{min > 0 ? `Toevoegen + ${min} min` : 'Toevoegen'}</button></div>
     </>);
 }
 

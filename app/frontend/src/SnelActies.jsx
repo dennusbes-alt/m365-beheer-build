@@ -11,14 +11,29 @@ import { MeewerkenKnop, meewerken } from './Tweede.jsx';
 
 let OPT = null;
 let OPT_BELOFTE = null;
+const OPT_LUISTER = new Set();   // alle knoppen op het scherm krijgen de lijst zodra hij er is
+// v2.161.7: een antwoord dat na een klantwissel binnenkomt blijft in api.js bewust eeuwig open (stil). Bleef sd.snel daarin hangen,
+// dan bleven Toewijzen (grijs) en Escaleren (weg) tot een herstart. Nu: na 20 s opnieuw, en een mislukte poging wordt herhaald.
 export function snelOpties(fresh = false) {
   if (OPT && !fresh) return Promise.resolve(OPT);
-  if (!OPT_BELOFTE || fresh) OPT_BELOFTE = api('sd.snel', {}, { quiet: true }).then((r) => { OPT = r; return r; }).catch(() => { OPT_BELOFTE = null; return null; });
+  if (!OPT_BELOFTE || fresh) {
+    const b = Promise.race([api('sd.snel', {}, { quiet: true, nobusy: true }), new Promise((_, nee) => setTimeout(() => nee(new Error('te traag')), 20000))])
+      .then((r) => { OPT = r; OPT_LUISTER.forEach((f) => f(r)); return r; })
+      .catch(() => { if (OPT_BELOFTE === b) OPT_BELOFTE = null; return null; });
+    OPT_BELOFTE = b;
+  }
   return OPT_BELOFTE;
 }
-function useOpties() {
+export function useOpties() {
   const [o, setO] = useState(OPT);
-  useEffect(() => { if (!o) snelOpties().then(setO); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    OPT_LUISTER.add(setO);
+    let poging = 0;
+    let wacht = null;
+    const haal = () => snelOpties().then((r) => { if (!r && poging++ < 5) wacht = setTimeout(haal, 4000 * poging); });
+    if (!OPT) haal();
+    return () => { OPT_LUISTER.delete(setO); clearTimeout(wacht); };
+  }, []);
   return o;
 }
 
@@ -78,6 +93,7 @@ export function ToewijzenKnop({ o: o0, t, onKies, compact = false, label = 'Toew
   const eigen = useOpties();
   const o = o0 || eigen;
   const [open, setOpen] = useState(false);
+  const [laden, setLaden] = useState(false);
   const [q, setQ] = useState('');
   const [links, setLinks] = useState(false);
   const [hoofd, setHoofd] = useState(null);   // gekozen behandelaar (als er ook meewerkenden gekozen worden)
@@ -110,7 +126,14 @@ export function ToewijzenKnop({ o: o0, t, onKies, compact = false, label = 'Toew
   const totaal = (o?.l1?.length || 0) + (o?.l2?.length || 0);
   return (
     <span className="wijs" ref={ref}>
-      <Btn s icon={UserPlus} onClick={() => { const r = ref.current?.getBoundingClientRect(); setLinks(!!r && r.right < 340); setOpen(!open); }} title="Toewijzen aan een collega" disabled={!o}
+      <Btn s icon={UserPlus} onClick={async () => {
+        const r = ref.current?.getBoundingClientRect(); setLinks(!!r && r.right < 340);
+        if (!o) {   // lijst met collega's nog niet binnen: nu ophalen (nooit een grijze knop die niets doet)
+          setLaden(true); const x = await snelOpties(true); setLaden(false);
+          if (!x) { toast('De lijst met collega\'s kon niet worden opgehaald uit Autotask. Probeer het zo nog eens.', 'e'); return; }
+        }
+        setOpen(!open);
+      }} title={laden ? 'Collega\'s ophalen...' : 'Toewijzen aan een collega'} disabled={laden}
         aria-haspopup="menu" aria-expanded={open} aria-label={typeof label === 'string' ? undefined : 'Toewijzen'}>{label}{!compact && <ChevronDown size={12} style={{ marginLeft: 2 }} />}</Btn>
       {open && (
         <div className={`wijs-menu${links ? ' links' : ''}`} role="menu">

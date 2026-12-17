@@ -14,8 +14,10 @@ import { ExclusieMaken, LicChips, Policies, licentiesWijzigen } from './EdrBelei
 import Analyse from './Analyse.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
 
-const KLEUR = { critical: 'r', high: 'o', medium: 'b', low: 'mu', info: 'mu' };
+const KLEUR = { critical: 'r', high: 'o', medium: 'b', low: 'mu', info: 'mu', suppressed: 'mu' };
 const ERNST = [['critical', 'Kritiek'], ['high', 'Hoog'], ['medium', 'Middel'], ['low', 'Laag']];
+// keuzelijst ernst, zoals in Datto EDR (Severe = Kritiek in de app); meerdere tegelijk
+const ERNST_KEUZE = [['low', 'Laag', 'Low'], ['critical', 'Kritiek', 'Severe'], ['medium', 'Middel', 'Medium'], ['suppressed', 'Onderdrukt', 'Suppressed'], ['high', 'Hoog', 'High'], ['info', 'Info', 'Informational']];
 const ISOLEER = 'Host Isolation';
 const HERSTEL = 'Host Isolation Restore';
 // eigen acties die de app in EDR zet (h_edrq.py): EDR heeft zelf geen actie om een bestand in quarantaine te zetten
@@ -24,7 +26,37 @@ const Q_UIT = 'Justdata Unquarantine File';
 const EIGEN_KNOP = [ISOLEER, HERSTEL, Q_IN, Q_UIT];   // hebben een eigen knop, dus niet bij 'Andere respons-actie'
 const openUrl = (url) => act('open.url', { url }, { nobusy: true, quiet: true });
 export { naarEdr };
-const VOLG = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
+const VOLG = { critical: 0, high: 1, medium: 2, low: 3, info: 4, suppressed: 5 };
+
+// Ernst kiezen: meerdere tegelijk aanvinken, pas toepassen met Bevestigen (zoals in Datto EDR)
+function ErnstKeuze({ value, onChange, telling }) {
+  const [open, setOpen] = useState(false);
+  const [kies, setKies] = useState(value);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const weg = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    const esc = (e) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', weg); document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('mousedown', weg); document.removeEventListener('keydown', esc); };
+  }, [open]);
+  const opties = ERNST_KEUZE.filter(([k]) => k !== 'info' || telling.info);
+  const label = value.length ? opties.filter(([k]) => value.includes(k)).map(([, l]) => l).join(', ') : 'alle';
+  return (
+    <span className="edr-ernst" ref={ref}>
+      <button type="button" className={'edr-ernst-knop' + (value.length ? ' on' : '')} aria-expanded={open} onClick={() => { setKies(value); setOpen(!open); }}>
+        Ernst: <b>{label}</b><ChevronDown size={14} /></button>
+      {value.length > 0 && <button type="button" className="edr-ernst-x" aria-label="Ernstfilter wissen" title="Wissen" onClick={() => onChange([])}><XCircle size={14} /></button>}
+      {open && <div className="edr-ernst-paneel" role="dialog" aria-label="Ernst kiezen">
+        <div className="edr-ernst-raster">{opties.map(([k, l, en]) => (
+          <label key={k}><input type="checkbox" checked={kies.includes(k)} onChange={(e) => setKies(e.target.checked ? [...kies, k] : kies.filter((x) => x !== k))} />
+            <span>{l}{en !== l && <small> {en}</small>}</span>{telling[k] > 0 && <em>{telling[k]}</em>}</label>))}</div>
+        <div className="btns" style={{ justifyContent: 'space-between', marginTop: 10 }}>
+          <button type="button" className="linkknop" onClick={() => setKies([])}>Alles uit</button>
+          <Btn s v="p" onClick={() => { onChange(kies); setOpen(false); }}>Bevestigen</Btn></div>
+      </div>}
+    </span>);
+}
 // Datto EDR noemt veel meldingen alleen 'security' of 'alert': dan is de omschrijving de echte titel
 const GENERIEK = /^(security|alert|melding|detection|threat|suspicious|unknown|-)?$/i;
 export const titelVan = (a) => (GENERIEK.test(String(a.name || '').trim()) && a.description ? String(a.description).split(/\r?\n|\. /)[0].slice(0, 140) : a.name || 'Melding');
@@ -124,7 +156,7 @@ function Meldingen({ kop, openApparaat }) {
   const kan = (k) => !bulkOpties || !!(bulkOpties[k]?.extension || bulkOpties[k]?.quarantine || bulkOpties[k]?.setup);
   const [archief, setArchief] = useState(false);
   const [wissel, setWissel] = useState(false);   // v2.157.1: open/afgehandeld wisselen: oude lijst gedimd
-  const [ernst, setErnst] = useState('');
+  const [ernst, setErnst] = useState([]);   // meerdere tegelijk (leeg = alle)
   const [org, setOrg] = useState('');
   const [f, setF] = useState({ periode: '', soort: '', vlag: '', gebruiker: '', apparaat: '', rmm: '', iso: '', uitkomst: '', stand: '', sorteer: 'nieuw' });
   const zetF = (k, w) => setF((o) => ({ ...o, [k]: w }));
@@ -152,7 +184,7 @@ function Meldingen({ kop, openApparaat }) {
   const uitkomsten = waarden((a) => a.uitkomst?.label);
   const grens = f.periode ? Date.now() - Number(f.periode) * 86400000 : 0;
   const nieuwste = alle.reduce((m, a) => (tijdVan(a) > (m ? tijdVan(m) : 0) ? a : m), null);
-  const lijst = alle.filter((a) => (!ernst || a.severity === ernst) && (!org || a.org === org)
+  const lijst = alle.filter((a) => (!ernst.length || ernst.includes(a.severity)) && (!org || a.org === org)
     && (!grens || tijdVan(a) >= grens) && (!f.soort || a.type === f.soort) && (!f.vlag || a.flag === f.vlag) && (!f.gebruiker || a.user === f.gebruiker)
     && (!f.apparaat || a.hostname === f.apparaat) && (!f.rmm || (f.rmm === 'ja' ? !!a.rmm : !a.rmm)) && (!f.iso || (f.iso === 'ja' ? !!a.isolated : !a.isolated))
     && (!f.uitkomst || a.uitkomst?.label === f.uitkomst) && (!f.stand || (a.dossier?.status || 'nieuw') === f.stand)
@@ -166,7 +198,7 @@ function Meldingen({ kop, openApparaat }) {
       if (f.sorteer === 'klant') return String(x.org || '').localeCompare(String(y.org || ''), 'nl') || nieuw;
       return nieuw;
     });
-  const filtersAan = Object.entries(f).filter(([k, w]) => k !== 'sorteer' && w).length + (org ? 1 : 0) + (ernst ? 1 : 0);
+  const filtersAan = Object.entries(f).filter(([k, w]) => k !== 'sorteer' && w).length + (org ? 1 : 0) + (ernst.length ? 1 : 0);
   const kiesMelding = (id) => { setOpenHost(null); setOpen(id); };
   const bulk = async (actie) => {
     if (bulkOpties?.[actie]?.setup) {   // eerst eenmalig de acties in EDR zetten
@@ -232,7 +264,7 @@ function Meldingen({ kop, openApparaat }) {
           <Btn icon={ExternalLink} onClick={() => openUrl(d.url)}>Datto EDR openen</Btn>
           <Vernieuw onClick={() => laad(true)} /></>}>
         {ERNST.map(([k, l]) => (
-          <button key={k} type="button" className={'db-tegel' + (k === 'critical' && c[k] ? ' rood' : '') + (ernst === k ? ' on' : '')} onClick={() => setErnst(ernst === k ? '' : k)}>
+          <button key={k} type="button" className={'db-tegel' + (k === 'critical' && c[k] ? ' rood' : '') + (ernst.length === 1 && ernst[0] === k ? ' on' : '')} onClick={() => setErnst(ernst.length === 1 && ernst[0] === k ? [] : [k])}>
             <ShieldAlert size={20} /><b>{c[k] || 0}</b><span>{l}</span></button>))}
         {!archief && <button type="button" className={'db-tegel' + (c.todo ? ' rood' : '') + (f.uitkomst === 'Alleen gemeld, nog niets gedaan' ? ' on' : '')}
           onClick={() => zetF('uitkomst', f.uitkomst === 'Alleen gemeld, nog niets gedaan' ? '' : 'Alleen gemeld, nog niets gedaan')} title="Datto heeft hier zelf nog niets mee gedaan (geen quarantaine of blokkade)">
@@ -247,7 +279,7 @@ function Meldingen({ kop, openApparaat }) {
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       <div className="headrow rk-filterbalk">
         <div className="btns" style={{ alignItems: 'center' }}>
-          <select value={ernst} onChange={(e) => setErnst(e.target.value)} style={{ width: 'auto' }}><option value="">Alle ernst</option>{ERNST.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+          <ErnstKeuze value={ernst} onChange={setErnst} telling={c} />
           {(d.orgs || []).length > 1 && <select value={org} onChange={(e) => setOrg(e.target.value)} style={{ width: 'auto', maxWidth: 240 }}>
             <option value="">Alle klanten (EDR-locaties)</option>{d.orgs.map((o) => <option key={o} value={o}>{o}</option>)}</select>}
           {uitkomsten.length > 1 && <select value={f.uitkomst} onChange={(e) => zetF('uitkomst', e.target.value)} style={{ width: 'auto', maxWidth: 230 }}><option value="">Wat Datto deed: alles</option>{uitkomsten.map((x) => <option key={x} value={x}>{x}</option>)}</select>}
@@ -260,7 +292,7 @@ function Meldingen({ kop, openApparaat }) {
           <select value={f.rmm} onChange={(e) => zetF('rmm', e.target.value)} style={{ width: 'auto' }}><option value="">In en buiten Datto RMM</option><option value="ja">Alleen in Datto RMM</option><option value="nee">Niet in Datto RMM</option></select>
           <select value={f.iso} onChange={(e) => zetF('iso', e.target.value)} style={{ width: 'auto' }}><option value="">Geïsoleerd of niet</option><option value="ja">Alleen geïsoleerd</option><option value="nee">Niet geïsoleerd</option></select>
           <select value={f.sorteer} onChange={(e) => zetF('sorteer', e.target.value)} style={{ width: 'auto' }} aria-label="Sorteren">{SORTEER.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-          {filtersAan > 0 && <button type="button" className="linkknop" onClick={() => { setF((o) => ({ periode: '', soort: '', vlag: '', gebruiker: '', apparaat: '', rmm: '', iso: '', uitkomst: '', stand: '', sorteer: o.sorteer })); setOrg(''); setErnst(''); }}>Filters wissen ({filtersAan})</button>}
+          {filtersAan > 0 && <button type="button" className="linkknop" onClick={() => { setF((o) => ({ periode: '', soort: '', vlag: '', gebruiker: '', apparaat: '', rmm: '', iso: '', uitkomst: '', stand: '', sorteer: o.sorteer })); setOrg(''); setErnst([]); }}>Filters wissen ({filtersAan})</button>}
         </div>
         <div style={{ width: 320 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek melding, dreiging, computer, klant, bestand, hash..." /></div>
       </div>
@@ -313,7 +345,7 @@ function Meldingen({ kop, openApparaat }) {
             }) : lijst.map(rij)}
             {!lijst.length && (archief ? <Leeg klein icon={Inbox} titel="Geen afgehandelde meldingen in de laatste 30 dagen" />
               : (d.alerts || []).length ? <Leeg klein icon={SearchX} titel="Geen meldingen in deze selectie" uitleg={`Er staan ${(d.alerts || []).length} meldingen open, maar het filter of de zoekterm verbergt ze.`}>
-                  <Btn s onClick={() => { setQ(''); setErnst(''); setOrg(''); setF((o) => ({ ...Object.fromEntries(Object.keys(o).map((k) => [k, ''])), sorteer: o.sorteer })); }}>Alle meldingen tonen</Btn></Leeg>
+                  <Btn s onClick={() => { setQ(''); setErnst([]); setOrg(''); setF((o) => ({ ...Object.fromEntries(Object.keys(o).map((k) => [k, ''])), sorteer: o.sorteer })); }}>Alle meldingen tonen</Btn></Leeg>
               : <Leeg klein icon={PartyPopper} titel="Geen open meldingen. Mooi zo." uitleg="Nieuwe meldingen van Datto EDR verschijnen hier vanzelf (elke minuut bijgewerkt)." />)}
           </div>
         </div>

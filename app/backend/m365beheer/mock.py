@@ -1151,6 +1151,8 @@ class _NepAutotask:
     _STATUS = [{'value': 1, 'label': 'New'}, {'value': 2, 'label': 'In Progress'}, {'value': 5, 'label': 'Complete'}]
 
     def picklists(self, entiteit):
+        if entiteit == 'TicketNotes':   # zoals Autotask: zichtbaarheid van notities
+            return {'publish': [{'value': '1', 'label': 'All Autotask Users'}, {'value': '2', 'label': 'Internal Only'}, {'value': '4', 'label': 'Internal & Co-managed'}]}
         return {'status': [dict(s, default=False, parent=None) for s in self._STATUS]} if entiteit in ('Projects', 'Tasks') else {}
 
     def query(self, entiteit, filters, velden=None, max_=500, limiet=2000):
@@ -3047,6 +3049,9 @@ for _i in range(6):
                         'data': {'threatName': 'TR/Dropper.Gen', 'filePath': _TMP_ASP + f'app_web_logon.aspx.{_i}.dll', 'processName': 'w3wp.exe',
                                  'sha256': f'{_i}' * 64, 'action': 'quarantined'},
                         'responseData': {'action': 'Quarantine', 'status': 'Success'}, 'avRatio': '23/71', 'signed': False, 'mitreTactic': 'persistence', 'mitreId': 'T1505.003'})
+_EDR_ALERTS.append({'id': 's1', 'name': 'Onderdrukte melding (test)', 'severity': 'Suppressed', 'hostname': 'VB-DC01', 'organizationName': 'Default RMM Org',
+                    'type': 'epp', 'sourceName': 'Datto AV', 'createdOn': '2026-12-12T06:00:00Z', 'archived': False, 'agentId': 'g7',
+                    'data': {'filePath': 'C:\\Program Files\\Voorbeeld\\tool.exe'}, 'responseData': {}})
 _EDR_ALERTS.append({'id': 'c1', 'name': 'TR/W32.Agent', 'severity': 'high', 'hostname': 'VB-DC01', 'organizationName': 'Default RMM Org', 'type': 'epp',
                     'sourceName': 'Datto AV TR/W32.Agent', 'sourceType': 'epp', 'createdOn': '2026-12-12T08:11:00Z', 'archived': False, 'agentId': 'g7',
                     'data': {'threatName': 'TR/W32.Agent', 'filePath': 'C:\\Users\\Public\\Downloads\\setup_x64.exe', 'user': 'VOORBEELD\\beheer', 'sha1': 'ab' * 20},

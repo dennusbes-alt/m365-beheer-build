@@ -6,7 +6,7 @@ import { ChevronDown, Search, Users, X } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { toast } from './overlays.jsx';
 import { Btn } from './ui.jsx';
-import { snelOpties } from './SnelActies.jsx';
+import { snelOpties, useOpties } from './SnelActies.jsx';
 
 export async function meewerken(ids, m = null) {
   const r = await act('sd.tweede.add', { ids, ...(m ? { resourceId: m.id } : {}) }, { msg: m ? `${m.name} als tweede behandelaar...` : 'Meewerken...' });
@@ -19,12 +19,11 @@ export async function meewerken(ids, m = null) {
 
 // Knop 'Meewerken' met keuze: ikzelf of een collega (L1 / L2)
 export function MeewerkenKnop({ t, klaar, compact = false }) {
-  const [o, setO] = useState(null);
+  const o = useOpties();   // v2.161.7: haalt opnieuw op als het mislukte (was: grijze knop tot een herstart)
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [links, setLinks] = useState(false);
   const ref = useRef(null);
-  useEffect(() => { snelOpties().then(setO); }, []);
   useEffect(() => {
     if (!open) return undefined;
     const weg = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
@@ -37,7 +36,7 @@ export function MeewerkenKnop({ t, klaar, compact = false }) {
   const mijn = o?.me && String(t.assignedId) === String(o.me.id);
   return (
     <span className="wijs" ref={ref}>
-      <Btn s icon={Users} onClick={() => { const r = ref.current?.getBoundingClientRect(); setLinks(!!r && r.right < 340); setOpen(!open); }} disabled={!o} title="Meewerken zonder het ticket over te nemen: jezelf of een collega als tweede behandelaar (secondary resource)">{compact ? 'Meewerken' : 'Meewerken'}<ChevronDown size={12} style={{ marginLeft: 2 }} /></Btn>
+      <Btn s icon={Users} onClick={async () => { const r = ref.current?.getBoundingClientRect(); setLinks(!!r && r.right < 340); if (!o && !await snelOpties(true)) { toast('De lijst met collega\'s kon niet worden opgehaald uit Autotask. Probeer het zo nog eens.', 'e'); return; } setOpen(!open); }} title="Meewerken zonder het ticket over te nemen: jezelf of een collega als tweede behandelaar (secondary resource)">{compact ? 'Meewerken' : 'Meewerken'}<ChevronDown size={12} style={{ marginLeft: 2 }} /></Btn>
       {open && (
         <div className={`wijs-menu${links ? ' links' : ''}`} role="menu">
           {!mijn && <><div className="wijs-groep">Ikzelf</div><button type="button" role="menuitem" onClick={() => kies(null)}><b>Ik werk mee</b> <small>· tweede behandelaar</small></button></>}

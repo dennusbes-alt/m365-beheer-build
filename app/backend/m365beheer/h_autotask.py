@@ -970,8 +970,21 @@ def _notitie_tekst(items: list[dict], medewerker: str) -> str:
     return '\n'.join(regels)[:31000]
 
 
-def _notitie(at: Autotask, ticket_id: int, titel: str, tekst: str, inst: dict, bestaand: int | None = None, soort: str = 'ticket') -> int | None:
-    """Notitie maken (op een ticket of een projecttaak), of een eerder gemaakte notitie van deze werksessie bijwerken. Geeft het id terug."""
+def intern_publish(at: Autotask) -> int | None:
+    """Zichtbaarheid 'Internal Only' van ticketnotities (op label uit de keuzelijst), anders None."""
+    try:
+        for p in at.picklists('TicketNotes').get('publish', []):
+            if re.search(r'internal only|alleen intern|^internal$|^intern$', str(p.get('label') or ''), re.I):
+                return int(p['value'])
+    except (ApiFout, TypeError, ValueError):
+        pass
+    return None
+
+
+def _notitie(at: Autotask, ticket_id: int, titel: str, tekst: str, inst: dict, bestaand: int | None = None, soort: str = 'ticket',
+             publish: int | None = None) -> int | None:
+    """Notitie maken (op een ticket of een projecttaak), of een eerder gemaakte notitie van deze werksessie bijwerken. Geeft het id terug.
+    publish: zichtbaarheid (bijv. intern_publish); leeg = de standaard uit de instellingen."""
     ouder, veld, los = ('Tasks', 'taskID', 'TaskNotes') if soort == 'taak' else ('Tickets', 'ticketID', 'TicketNotes')
     if bestaand:
         try:
@@ -979,7 +992,7 @@ def _notitie(at: Autotask, ticket_id: int, titel: str, tekst: str, inst: dict, b
             return bestaand
         except ApiFout as e:
             log.info('Notitie bijwerken niet gelukt (%s), nieuwe notitie', e)
-    body = {veld: ticket_id, 'title': titel[:250], 'description': tekst, 'publish': inst.get('publish') or 1,
+    body = {veld: ticket_id, 'title': titel[:250], 'description': tekst, 'publish': publish or inst.get('publish') or 1,
             'noteType': (inst.get('taakNoteType') if soort == 'taak' else inst.get('noteType')) or 1}
     try:
         r = at.req('POST', f'{ouder}/{ticket_id}/Notes', body)

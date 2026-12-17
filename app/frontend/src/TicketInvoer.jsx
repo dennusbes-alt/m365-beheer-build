@@ -79,7 +79,7 @@ export function Invoer({ d, t, klaar, acties }) {
     let geboekt = '';
     const tk = tekst.trim();
     try {
-      if (modus === 'notitie') r = await act('sd.notitie', { id: t.id, ticketNumber: t.number, title: (x.titel || '').trim() || 'Notitie', text: tk }, { msg: 'Notitie toevoegen...' });
+      if (modus === 'notitie') r = await act('sd.notitie', { id: t.id, ticketNumber: t.number, title: (x.titel || '').trim() || 'Notitie', text: tk, internal: x.intern !== false }, { msg: x.intern !== false ? 'Interne notitie toevoegen...' : 'Notitie toevoegen...' });
       if (modus === 'tijd') {
         r = await act('sd.tijd', { id: t.id, minutes: +x.min, text: tk.length >= 5 ? tk : (tk ? `${tk} (via Justdata beheer)` : ''), note: !!x.note, status: !x.afrond && x.status ? +x.status : null, end: x.afrond ? (x.end || 'complete') : null, resolution: x.afrond ? tk : '', changes: wijzigingNodig ? wijzigingVelden(x.wijz) : [], niveau: x.niveau || d.session?.niveau || null, outside: !!x.outside, start: x.eerder && x.begin ? x.begin : null }, { msg: 'Tijd boeken in Autotask...' });
         if (r) { toast(`${t.number}: ${r.done.join(', ')}.`, 'g'); if (!(x.eerder && x.begin)) klokGeboekt('ticket', t.id); }
@@ -133,6 +133,8 @@ export function Invoer({ d, t, klaar, acties }) {
       {modus === 'klant' && <MailNaar t={t} contact={naar} onChange={setNaar} />}
       <><textarea rows={modus === 'oplossing' ? 6 : 4} value={tekst} onChange={(e) => setTekst(e.target.value)} placeholder={PLACEHOLDER[modus] + (modus === 'tijd' ? ' (optioneel)' : '')} style={{ width: '100%' }} /><Schrijfhulp tekst={tekst} soort={{ notitie: 'notitie', tijd: 'tijd', klant: 'klant', todo: 'notitie', call: 'notitie', oplossing: 'oplossing', afronden: 'oplossing' }[modus]} titel={t.title} onVervang={setTekst} /></>
       <div className="tv-invoer-opties">
+        {modus === 'notitie' && <label className="tv-intern" title="Internal Only: alleen zichtbaar voor Justdata, niet voor de klant">
+          <input type="checkbox" checked={x.intern !== false} onChange={(e) => zet('intern', e.target.checked)} /> Alleen intern</label>}
         {(modus === 'tijd' || modus === 'afronden') && <>
           <span className="hint" style={{ margin: 0 }}>Tijd</span>
           {(t.monitoring ? MON_MIN : [15, 30, 45, 60, 90, 120]).map((m) => <Kies key={m} on={+x.min === m} onClick={() => zet('min', m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Kies>)}

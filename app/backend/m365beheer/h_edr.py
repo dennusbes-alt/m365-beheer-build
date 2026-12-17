@@ -42,8 +42,9 @@ _lock = threading.Lock()
 ISOLEER = 'Host Isolation'
 HERSTEL = 'Host Isolation Restore'
 TOGGLE = {'toggle-isoleren': ISOLEER, 'toggle-opheffen': HERSTEL}   # isoleren/opheffen zonder extensie (Agents/toggleIsolation)
-ERNST = ['critical', 'high', 'medium', 'low', 'info']
-ERNST_NL = {'critical': 'Kritiek', 'severe': 'Kritiek', 'high': 'Hoog', 'medium': 'Middel', 'low': 'Laag', 'info': 'Info', 'informational': 'Info'}
+ERNST = ['critical', 'high', 'medium', 'low', 'info', 'suppressed']
+ERNST_NL = {'critical': 'Kritiek', 'severe': 'Kritiek', 'high': 'Hoog', 'medium': 'Middel', 'low': 'Laag', 'info': 'Info', 'informational': 'Info',
+            'suppressed': 'Onderdrukt'}
 
 
 def actienaam(naam) -> str:
@@ -190,6 +191,8 @@ def _diep(d: dict, pad: str):
 
 def _ernst(a: dict) -> str:
     s = str(_v(a, 'severity', 'severityName', 'threatLevel', 'level', standaard='')).strip().lower()
+    if a.get('suppressed') is True or s == 'suppressed':   # Datto EDR: 'Suppressed' (onderdrukt door een regel)
+        return 'suppressed'
     if s in ERNST_NL:
         return 'critical' if s == 'severe' else ('info' if s == 'informational' else s)
     try:   # getal (threatScore / severity 0-10 of 1-5)

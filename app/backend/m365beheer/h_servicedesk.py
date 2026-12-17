@@ -737,9 +737,14 @@ def sd_notitie(c: Ctx, b: dict) -> dict:
         raise ApiFout('Schrijf de notitie.')
     at = A._at()
     t = _ticket(at, b['id'])
-    A._notitie(at, t['id'], str(b.get('title') or 'Notitie')[:250], tekst, A._instellingen())
-    c.L(f"Notitie toegevoegd aan ticket {t.get('ticketNumber')}.")
-    return {}
+    publish = None
+    if b.get('internal'):   # alleen voor Justdata: niet zichtbaar voor de klant (portal, meldingen aan de contactpersoon)
+        publish = A.intern_publish(at)
+        if not publish:
+            raise ApiFout("Autotask heeft geen zichtbaarheid 'Internal Only' voor notities; de notitie is niet geplaatst.")
+    A._notitie(at, t['id'], str(b.get('title') or 'Notitie')[:250], tekst, A._instellingen(), publish=publish)
+    c.L(f"{'Interne notitie' if publish else 'Notitie'} toegevoegd aan ticket {t.get('ticketNumber')}.")
+    return {'internal': bool(publish)}
 
 
 @api('sd.status')

@@ -5676,3 +5676,19 @@ button.prb-tegel:not(:disabled) { cursor: pointer; }
 .bijwerken > * { opacity: .45; transition: opacity .15s }
 .bijwerken::after { content: 'Bijwerken...'; position: absolute; top: 8px; left: 50%; transform: translateX(-50%); background: var(--navy); color: #fff; font-size: 12px; font-weight: 700; padding: 4px 12px; border-radius: 999px; z-index: 5; box-shadow: var(--sh2) }
 }
+
+/* v2.161.7: EDR ernst als meerkeuze (zoals in Datto EDR) */
+.edr-ernst { position: relative; display: inline-flex; align-items: center; gap: 2px }
+.edr-ernst-knop { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; border: 1px solid #c9dceb; background: #fff; color: var(--navy); font-size: 12.5px; padding: 6px 12px; cursor: pointer }
+.edr-ernst-knop b { font-weight: 700; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.edr-ernst-knop:hover { border-color: var(--cy) }
+.edr-ernst-knop.on { background: var(--navy); border-color: var(--navy); color: #fff }
+.edr-ernst-x { border: 0; background: none; color: var(--navy); cursor: pointer; padding: 2px; display: inline-flex }
+.edr-ernst-paneel { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; background: #fff; border: 1px solid #d3e4ef; border-radius: 8px; box-shadow: var(--sh2); padding: 14px 16px 12px; min-width: 300px }
+.edr-ernst-raster { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 22px }
+.edr-ernst-raster label { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; white-space: nowrap }
+.edr-ernst-raster small { color: var(--mu, #6b7785); font-size: 11.5px }
+.edr-ernst-raster em { font-style: normal; font-size: 11.5px; color: var(--mu, #6b7785); margin-left: auto }
+/* v2.161.7: interne notitie */
+.tv-intern { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--navy); cursor: pointer; margin: 6px 0 }
+.tv-chip-intern { display: inline-block; font-size: 11px; font-weight: 700; color: #7a4a00; background: #fff1d6; border-radius: 4px; padding: 0 6px; margin-right: 6px }
