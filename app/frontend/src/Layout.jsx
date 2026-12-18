@@ -207,21 +207,33 @@ export function MobileNavigation({ open, onSluit, children }) {
 
 // ---------------------------------------------------------------- foutgrens
 // Een fout in één scherm mag nooit de hele app (zijbalk, bovenbalk) wit maken. `sleutel` = scherm: wisselen zet hem terug.
+// v2.161.14: een schermbestand dat niet geladen kon worden (laadfout) blijft in de browser mislukt; alleen de pagina herladen helpt.
+const LAADFOUT = /dynamically imported module|importing a module script failed|unable to preload css/i;
+export const isLaadfout = (f) => LAADFOUT.test(String(f && f.message || f || ''));
+export function herladen() {
+  try { sessionStorage.setItem('jd.herladen', String(Date.now())); } catch { /* niets */ }
+  window.location.reload();
+}
+const netHerladen = () => { try { return Date.now() - Number(sessionStorage.getItem('jd.herladen') || 0) < 120000; } catch { return true; } };
 export class Foutgrens extends Component {
   constructor(p) { super(p); this.state = { fout: null, sleutel: p.sleutel }; }
   static getDerivedStateFromError(fout) { return { fout }; }
   static getDerivedStateFromProps(p, s) { return p.sleutel !== s.sleutel ? { fout: null, sleutel: p.sleutel } : null; }
   componentDidCatch(fout, info) {
     try { act('prefs.fout', { tekst: `Schermfout (${this.props.sleutel || '?'}): ${String(fout && fout.message || fout)} ${String(info && info.componentStack || '').slice(0, 600)}` }, { quiet: true, nobusy: true }); } catch { /* niets */ }
+    if (isLaadfout(fout) && !netHerladen()) setTimeout(herladen, 800);   // eenmaal vanzelf herladen
   }
   render() {
     if (!this.state.fout) return this.props.children;
+    const laad = isLaadfout(this.state.fout);
     return (
       <div className="foutgrens" role="alert">
         <AlertTriangle size={22} />
-        <div><b>Dit scherm kon niet worden getoond</b>
-          <span>{String(this.state.fout && this.state.fout.message || this.state.fout)}</span>
-          <button type="button" className="btn" onClick={() => this.setState({ fout: null })}>Opnieuw proberen</button></div>
+        <div><b>{laad ? 'Dit scherm kon niet worden geladen' : 'Dit scherm kon niet worden getoond'}</b>
+          <span>{laad ? (netHerladen() ? 'De app is net herladen en het lukt nog niet. Klik op Opnieuw laden; helpt dat niet, sluit de app dan en start hem opnieuw. Er is niets verloren gegaan.'
+            : 'De app laadt de pagina opnieuw; je bent daarna nog aangemeld en er is niets verloren gegaan.')
+            : String(this.state.fout && this.state.fout.message || this.state.fout)}</span>
+          <button type="button" className="btn" onClick={() => (laad ? herladen() : this.setState({ fout: null }))}>{laad ? 'Opnieuw laden' : 'Opnieuw proberen'}</button></div>
       </div>);
   }
 }

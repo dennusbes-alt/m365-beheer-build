@@ -113,6 +113,7 @@ class App:
         class H(Handler):
             pass
         H.app = app
+        ThreadingHTTPServer.request_queue_size = 128   # v2.161.14: standaard 5; bij drukte weigerde Windows het laden van een scherm
         self.httpd = ThreadingHTTPServer(('127.0.0.1', port), H)
         self.httpd.daemon_threads = True
         self.port = self.httpd.server_address[1]
