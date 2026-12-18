@@ -143,8 +143,31 @@ def pr_labels(c: Ctx, b: dict) -> dict:
     pid = int(b['projectId'])
     st = lees(pid)
     kind = soort_van(st, str(b.get('name') or ''), [])
-    return {'plan': st.get('labels') or None, 'proposal': leeg(kind), 'proposals': VOORSTEL, 'impact': [{'key': k, 'q': q, 'tip': t} for k, q, t in IMPACT],
-            'statuses': STATUS_NL}
+    pl = st.get('labels') or None
+    return {'plan': pl, 'proposal': leeg(kind), 'proposals': VOORSTEL, 'impact': [{'key': k, 'q': q, 'tip': t} for k, q, t in IMPACT],
+            'statuses': STATUS_NL, 'tenantPlan': tenant_afwijking(pl)}
+
+
+def _vergelijk(pl: dict) -> tuple:
+    ls = tuple((str(x.get('name') or '').strip().lower(), str(x.get('color') or '').lower(), str(x.get('when') or '').strip(), str(x.get('marking') or '').strip(),
+                bool(x.get('encrypt')) or bool(x.get('internalOnly')) or 'aanmeld' in str(x.get('external') or '').lower(), bool(x.get('internalOnly')),
+                'aanmeld' in str(x.get('external') or '').lower() and not x.get('internalOnly'), x.get('guests') is not False and not x.get('internalOnly'))
+               for x in (normaal(y) for y in pl.get('labels') or []))
+    s = pl.get('settings') or {}
+    return ls, str(s.get('defaultDoc') or '').lower(), str(s.get('defaultMail') or '').lower(), bool(s.get('mandatory')), bool(s.get('justify'))
+
+
+def tenant_afwijking(pl: dict | None) -> dict | None:
+    """v2.161.12: is het labelplan van dit project al in Microsoft 365 gezet en daarna in de app (Gevoeligheidslabels) gewijzigd, dan
+    de stand in Microsoft 365 (om over te nemen; de instructie aan de medewerkers volgt altijd Microsoft 365)."""
+    tid = ((pl or {}).get('applied') or {}).get('tenant')
+    if not tid:
+        return None
+    from .h_labeluitleg import van
+    tp = van(str(tid))
+    if not tp or not tp.get('labels') or _vergelijk(tp) == _vergelijk(pl):
+        return None
+    return {'labels': tp['labels'], 'settings': tp.get('settings') or {}}
 
 
 def schoon_labels(lijst) -> list[dict]:
@@ -333,7 +356,7 @@ def maak_pdf(pl: dict, project: dict, soort: str, door: dict) -> tuple[bytes, st
             alinea(stappen, 9.2)
         kop('Goed om te weten')
         punten = [f"Nieuwe documenten krijgen standaard het label {s['defaultDoc']}; pas het aan als de inhoud gevoeliger is." if s.get('defaultDoc') else '',
-                  'Een label kiezen is verplicht bij opslaan en versturen.' if s.get('mandatory') else '',
+                  __import__('m365beheer.h_labeluitleg', fromlist=['x']).verplicht_tekst(s) if s.get('mandatory') else '',
                   'Kies je een lager label dan er stond, dan vraagt Office om een korte reden.' if s.get('justify') else '',
                   'Lukt iets niet, bijvoorbeeld een externe partij die een bericht niet kan openen? Neem contact op met de servicedesk.']
         for t_ in [x for x in punten if x]:
@@ -373,6 +396,9 @@ def pdf_voor(c: Ctx, pid: int, soort: str, door: dict) -> tuple[bytes, str]:
     pl = lees(pid).get('labels')
     if not pl:
         raise ApiFout('Maak eerst het labelplan.')
+    tp = tenant_afwijking(pl) if soort == 'medewerkers' else None
+    if tp:   # v2.161.12: instructie aan de medewerkers = wat echt in Microsoft 365 staat
+        pl = {**pl, 'labels': tp['labels'], 'settings': {**(pl.get('settings') or {}), **tp['settings']}}
     d = API['pr.project'](c, {'id': pid})
     return maak_pdf(pl, d['project'], soort, door)
 

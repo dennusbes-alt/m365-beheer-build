@@ -2,69 +2,36 @@
 // Labels aanmaken, wijzigen (naam, kleur, uitleg, markering, delen buiten de organisatie, Teams en sites), volgorde en verwijderen;
 // labelbeleid aanmaken, wijzigen (welke labels, standaardlabels, verplicht, reden bij verlagen) en verwijderen. Backend: lab.label.* / lab.beleid.*
 import { useState } from 'react';
-import { ArrowDown, ArrowUp, CircleAlert, Lock, Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, CircleAlert, Lock, Pencil, Plus, Trash2 } from 'lucide-react';
 import { act } from '../api.js';
 import { Msg, askType, openModal, toast } from '../overlays.jsx';
 import { Btn, Chip } from '../ui.jsx';
+import { LabelVelden, externKeuze, geenGasten, leegLabel, markeringTekst, schoon, wat } from './LabelVelden.jsx';
 
-const KLEUREN = ['#1b8a55', '#00aeef', '#1b7ea9', '#003f6b', '#c87800', '#be2828', '#7a3db8', '#6b7280'];
-const MARKERING = [['geen', 'Geen'], ['voet', 'Voettekst'], ['kop', 'Koptekst'], ['beide', 'Kop- en voettekst']];
-const DELEN = [
-  ['toegestaan', 'Iedereen', 'Geen beveiliging: wie het bestand heeft, kan het openen.'],
-  ['alleen lezen na aanmelden', 'Externen alleen lezen', "Versleuteld. Collega's openen en bewerken; mensen buiten de organisatie kunnen alleen lezen, na aanmelden."],
-  ['niet', 'Alleen eigen organisatie', "Versleuteld. Alleen collega's kunnen het openen; buiten de organisatie lukt dat niet."]];
-const NAAM_M = { voet: 'Voettekst', kop: 'Koptekst', beide: 'Kop- en voettekst' };
+export { markeringTekst, wat };
 
-export const markeringTekst = (k, t) => (k === 'geen' || !String(t || '').trim() ? '' : `${NAAM_M[k]} "${String(t).trim()}"`);
-
-// Korte omschrijving van wat een label doet (chips in de lijst)
-export function wat(e) {
-  if (!e) return [];
-  const uit = [];
-  if (e.markingKind !== 'geen' && e.markingText) uit.push([`${NAAM_M[e.markingKind]} "${e.markingText}"`, '']);
-  if (e.external === 'niet') uit.push(['Alleen eigen organisatie', 'r']);
-  else if (e.external === 'alleen lezen na aanmelden') uit.push(['Versleuteld, externen alleen lezen', 'o']);
-  else if (e.encrypt) uit.push(['Versleuteld', 'o']);
-  if (e.containers && (e.guests === false || e.external === 'niet')) uit.push(['Teams en sites: geen gasten', 'pu']);
-  if (!uit.length) uit.push(['Alleen het label, geen beveiliging', 'mu']);
-  return uit;
-}
-
-// Hoe het eruitziet in Word: kop- en voettekst en het label in de balk
-function Voorbeeld({ naam, kleur, mk, mt, versl, uitleg }) {
-  const tekst = mt.trim() || naam || 'Label';
-  return (
-    <div className="lab-vb" aria-label="Voorbeeld van een document met dit label">
-      <div className="lab-vb-balk"><span>Gevoeligheid:</span><b style={{ background: kleur }}>{versl && <Lock size={11} />}{naam || 'Naam van het label'}</b></div>
-      <div className="lab-vb-blad">
-        <div className={`lab-vb-kop${mk === 'kop' || mk === 'beide' ? ' aan' : ''}`}>{(mk === 'kop' || mk === 'beide') && tekst}</div>
-        <div className="lab-vb-tekst"><i style={{ width: '70%' }} /><i /><i style={{ width: '90%' }} /><i style={{ width: '55%' }} /><i /><i style={{ width: '80%' }} /></div>
-        <div className={`lab-vb-voet${mk === 'voet' || mk === 'beide' ? ' aan' : ''}`}>{(mk === 'voet' || mk === 'beide') && tekst}</div>
-      </div>
-      {uitleg && <div className="lab-vb-tip"><b>Uitleg bij aanwijzen:</b> {uitleg}</div>}
-    </div>);
-}
+// Label uit Microsoft 365 (lab.stand: edit) in de vorm van het labelplan, zodat overal dezelfde velden gelden (LabelVelden.jsx)
+export const alsPlan = (x) => {
+  const e = x?.edit || {};
+  return { name: x?.name || '', color: e.color || x?.color || '#00aeef', when: e.when || x?.tooltip || '', examples: e.examples || '',
+    marking: markeringTekst(e.markingKind || 'geen', e.markingText || ''), _mk: e.markingKind || 'geen', _mt: e.markingText || '',
+    encrypt: !!e.encrypt, external: e.external || 'toegestaan', internalOnly: e.external === 'niet', guests: e.guests !== false };
+};
 
 function LabelVenster({ x, d, close }) {
-  const e = x?.edit || {};
-  const [naam, setNaam] = useState(x?.name || '');
-  const [kleur, setKleur] = useState(e.color || x?.color || '#00aeef');
-  const [uitleg, setUitleg] = useState(e.when || x?.tooltip || '');
-  const [mk, setMk] = useState(e.markingKind || 'geen');
-  const [mt, setMt] = useState(e.markingText || '');
-  const [ext, setExt] = useState(e.external || 'toegestaan');
-  const [versl, setVersl] = useState(!!e.encrypt);
-  const [sites, setSites] = useState(x ? e.containers !== false : true);
-  const [geenGasten, setGeenGasten] = useState(e.guests === false);
+  const [lab, setLab] = useState(() => (x ? alsPlan(x) : leegLabel()));
+  const [sites, setSites] = useState(x ? x.edit?.containers !== false : true);
   const [beleid, setBeleid] = useState(x ? '' : (d.policies[0]?.name || ''));
   const [bezig, setBezig] = useState(false);
   const [uit, setUit] = useState(null);
-  const echtVersl = ext !== 'toegestaan' || versl;
+  const [mk, mt] = lab._mk ? [lab._mk, lab._mt || ''] : ['geen', ''];
   const opslaan = async () => {
     setBezig(true);
+    const ext = externKeuze(lab);
     const r = await act('lab.label.opslaan', {
       id: x?.id || '', containers: sites, policy: beleid,
-      label: { name: naam.trim(), color: kleur, when: uitleg.trim(), marking: markeringTekst(mk, mt), encrypt: echtVersl, external: ext, internalOnly: ext === 'niet', guests: ext !== 'niet' && !geenGasten },
+      label: { ...schoon([lab])[0], name: lab.name.trim(), when: (lab.when || '').trim(), encrypt: ext !== 'toegestaan' || !!lab.encrypt, external: ext,
+        internalOnly: ext === 'niet', guests: ext !== 'niet' && !geenGasten(lab) },
     }, { msg: x ? 'Label bijwerken in Microsoft 365...' : 'Label aanmaken in Microsoft 365...' });
     setBezig(false);
     if (!r) return;
@@ -75,50 +42,18 @@ function LabelVenster({ x, d, close }) {
   return (
     <>
       <h3>{x ? `Label '${x.name}' bewerken` : 'Nieuw gevoeligheidslabel'}</h3>
-      <div className="lab-venster">
-        <div className="lab-velden">
-          <label className="f">Naam (zo zien medewerkers het in Word, Excel, PowerPoint en Outlook)</label>
-          <input value={naam} onChange={(ev) => setNaam(ev.target.value)} maxLength={60} autoFocus placeholder="Bijv. Intern" />
-          <label className="f">Kleur</label>
-          <div className="lab-kleuren">
-            {KLEUREN.map((k) => <button key={k} type="button" className={kleur.toLowerCase() === k ? 'on' : ''} style={{ background: k }} onClick={() => setKleur(k)} aria-label={`Kleur ${k}`} />)}
-            <input type="color" value={kleur} onChange={(ev) => setKleur(ev.target.value)} title="Eigen kleur" />
-          </div>
-          <label className="f">Wanneer gebruik je dit label (uitleg bij aanwijzen)</label>
-          <textarea rows={2} value={uitleg} onChange={(ev) => setUitleg(ev.target.value)} maxLength={1000} placeholder="Bijv. Voor alles wat binnen de organisatie blijft." />
-          <label className="f">Markering op het document en in de mail</label>
-          <span className="schakel" role="group" aria-label="Markering">
-            {MARKERING.map(([k, l]) => <button key={k} type="button" className={mk === k ? 'on' : ''} aria-pressed={mk === k} onClick={() => setMk(k)}>{l}</button>)}
-          </span>
-          {mk !== 'geen' && <input value={mt} onChange={(ev) => setMt(ev.target.value)} maxLength={100} placeholder={`Tekst, bijv. ${naam || 'Intern'}`} style={{ marginTop: 6 }} />}
-          <label className="f">Delen met mensen buiten de organisatie</label>
-          <div className="lab-keuzes">
-            {DELEN.map(([k, l, u]) => (
-              <button key={k} type="button" className={ext === k ? 'on' : ''} aria-pressed={ext === k} onClick={() => setExt(k)}>
-                {k === 'toegestaan' ? <ShieldCheck size={16} /> : <Lock size={16} />}<span><b>{l}</b><small>{u}</small></span></button>))}
-          </div>
-          {ext === 'toegestaan' && <label className="check" style={{ marginTop: 6 }}><input type="checkbox" checked={versl} onChange={(ev) => setVersl(ev.target.checked)} /> Toch versleutelen (iedereen met een account mag openen en bewerken)</label>}
-          <label className="check" style={{ marginTop: 10 }}><input type="checkbox" checked={sites} onChange={(ev) => setSites(ev.target.checked)} /> Ook te gebruiken op Teams, groepen en SharePoint-sites</label>
-          {sites && <label className="check" style={{ marginLeft: 22 }}><input type="checkbox" checked={ext === 'niet' || geenGasten} disabled={ext === 'niet'} onChange={(ev) => setGeenGasten(ev.target.checked)} /> Teams en sites met dit label: geen gasten van buiten</label>}
-          {!x && d.policies.length > 0 && <>
-            <label className="f">Meteen beschikbaar maken voor de medewerkers</label>
-            <select value={beleid} onChange={(ev) => setBeleid(ev.target.value)}>
-              <option value="">Nee, nog in geen labelbeleid zetten</option>
-              {d.policies.map((p) => <option key={p.name} value={p.name}>In labelbeleid '{p.name}'</option>)}
-            </select></>}
-          {!x && !d.policies.length && <div className="hint">Er is nog geen labelbeleid: maak er hierna een, anders zien de medewerkers dit label niet.</div>}
-        </div>
-        <div className="lab-voorb">
-          <label className="f">Voorbeeld</label>
-          <Voorbeeld naam={naam} kleur={kleur} mk={mk} mt={mt} versl={echtVersl} uitleg={uitleg} />
-          <div className="lab-lijst" style={{ marginTop: 8 }}>{wat({ markingKind: mk, markingText: mt.trim(), external: ext, encrypt: echtVersl, containers: sites, guests: ext !== 'niet' && !geenGasten })
-            .map(([t, k]) => <Chip key={t} k={k}>{t}</Chip>)}</div>
-        </div>
-      </div>
+      <LabelVelden x={lab} zet={(p) => setLab({ ...lab, ...p })} sites={sites} zetSites={setSites} autoFocus />
+      {!x && d.policies.length > 0 && <>
+        <label className="f">Meteen beschikbaar maken voor de medewerkers</label>
+        <select value={beleid} onChange={(ev) => setBeleid(ev.target.value)}>
+          <option value="">Nee, nog in geen labelbeleid zetten</option>
+          {d.policies.map((p) => <option key={p.name} value={p.name}>In labelbeleid '{p.name}'</option>)}
+        </select></>}
+      {!x && !d.policies.length && <div className="hint">Er is nog geen labelbeleid: maak er hierna een, anders zien de medewerkers dit label niet.</div>}
       {uit && <Msg kind="warn"><b>Opgeslagen, maar niet alles is overgenomen.</b> {uit.text}</Msg>}
       <div className="foot">
         <button className="btn" onClick={() => close(uit ? true : undefined)}>{uit ? 'Sluiten' : 'Annuleren'}</button>
-        {!uit && <button className="btn p" disabled={bezig || !naam.trim() || (mk !== 'geen' && !mt.trim())} onClick={opslaan}>{x ? 'Opslaan in Microsoft 365' : 'Aanmaken in Microsoft 365'}</button>}
+        {!uit && <button className="btn p" disabled={bezig || !lab.name.trim() || (mk !== 'geen' && !mt.trim())} onClick={opslaan}>{x ? 'Opslaan in Microsoft 365' : 'Aanmaken in Microsoft 365'}</button>}
       </div>
     </>);
 }
@@ -208,7 +143,7 @@ export default function LabelBeheer({ d, herlaad }) {
                   <div className="lab-rij-tekst">
                     <b>{x.name}{x.encrypt && <Lock size={13} />}{x.disabled && <Chip k="mu">uitgeschakeld</Chip>}</b>
                     {x.tooltip && <small>{x.tooltip}</small>}
-                    <div className="lab-lijst">{wat(x.edit).map(([t, k]) => <Chip key={t} k={k}>{t}</Chip>)}
+                    <div className="lab-lijst">{wat(alsPlan(x), x.edit?.containers !== false).map(([t, k]) => <Chip key={t} k={k}>{t}</Chip>)}
                       {bel.length ? <Chip k="g" title={bel.join(', ')}>In labelbeleid{bel.length > 1 ? ` (${bel.length})` : ''}</Chip>
                         : <Chip k="r" title="Medewerkers zien dit label pas als het in een labelbeleid staat">In geen labelbeleid</Chip>}</div>
                   </div>
@@ -221,6 +156,7 @@ export default function LabelBeheer({ d, herlaad }) {
                 </div>);
             })}
             <div className="hint" style={{ margin: 0 }}>Volgorde: bovenaan het minst gevoelig, onderaan het meest. Microsoft gebruikt dit om te bepalen wat een 'lager' label is.</div>
+            {d.removing?.length > 0 && <div className="hint" style={{ margin: 0 }}>Wordt nog door Microsoft opgeruimd (verwijderd, kan enkele uren duren): {d.removing.join(', ')}.</div>}
           </div>}
       </section>
 

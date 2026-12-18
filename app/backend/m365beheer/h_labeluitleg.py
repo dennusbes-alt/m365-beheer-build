@@ -20,7 +20,7 @@ SLEUTEL = 'labelplan-tenant'
 def bewaar(tid: str, pl: dict) -> None:
     from .h_backup import GEDEELD
     try:
-        d = GEDEELD.lees_raw(SLEUTEL, 0)
+        d = GEDEELD.lees_json(SLEUTEL, 0)   # v2.161.12: lees_raw geeft tekst; daardoor werd alles van andere klanten overschreven
         d = d if isinstance(d, dict) else {}
         d[str(tid)] = {'plan': {k: pl.get(k) for k in ('labels', 'settings', 'rollout', 'profile') if pl.get(k) is not None},
                        'at': datetime.now().strftime('%Y-%m-%d %H:%M')}
@@ -32,8 +32,8 @@ def bewaar(tid: str, pl: dict) -> None:
 def van(tid: str) -> dict | None:
     from .h_backup import GEDEELD
     try:
-        d = GEDEELD.lees_raw(SLEUTEL, 300)
-        x = (d or {}).get(str(tid)) if isinstance(d, dict) else None
+        d = GEDEELD.lees_json(SLEUTEL, 300)   # v2.161.12: was lees_raw (tekst), waardoor het plan nooit werd gevonden
+        x = d.get(str(tid)) if isinstance(d, dict) else None
         return (x or {}).get('plan') or None
     except Exception:  # noqa: BLE001
         return None
@@ -64,6 +64,21 @@ def _effect(x: dict) -> str:
     return '; '.join(d) or 'geen markering of versleuteling: het label laat alleen zien hoe gevoelig het is'
 
 
+def verplicht_tekst(s: dict) -> str:
+    """v2.161.12: precies wat verplicht labelen betekent bij deze instellingen. Met een standaardlabel krijgt een nieuw document al een
+    label; dan vraagt Office er alleen om bij documenten of mail zonder label."""
+    doc, mail = s.get('defaultDoc'), s.get('defaultMail')
+    if doc and mail:
+        return (f"Kiezen is verplicht, maar nieuwe documenten krijgen al {doc} en nieuwe mail al {mail}. Office vraagt er alleen om bij een bestand "
+                'of mail zonder label, bijvoorbeeld een ouder document.')
+    if doc:
+        return (f"Nieuwe documenten krijgen al {doc}. Voor e-mail is er geen standaardlabel: je moet zelf een label kiezen voordat je een mail verstuurt. "
+                'Ook een ouder document zonder label vraagt om een keuze voordat je opslaat.')
+    if mail:
+        return (f"Nieuwe mail krijgt al {mail}. Voor documenten is er geen standaardlabel: je moet zelf een label kiezen voordat je een document opslaat.")
+    return 'Er is geen standaardlabel: je moet zelf een label kiezen voordat je een document opslaat of een mail verstuurt.'
+
+
 def _voorbeeld(x: dict) -> str:
     v = str(x.get('examples') or '').strip().rstrip('.')
     return v
@@ -83,7 +98,7 @@ def aankondiging(pl: dict) -> dict:
     if s.get('defaultDoc'):
         merk.append(f"Een nieuw document krijgt vanzelf het label {s['defaultDoc']}; pas het aan als de inhoud gevoeliger is.")
     if s.get('mandatory'):
-        merk.append('Je moet een label kiezen voordat je een document opslaat of een mail verstuurt.')
+        merk.append(verplicht_tekst(s))
     if s.get('justify'):
         merk.append('Zet je een label lager, dan vraagt Office om een korte reden.')
     if any(x.get('encrypt') or x.get('internalOnly') for x in ls):
@@ -126,7 +141,7 @@ def handleiding(pl: dict) -> dict:
                         'Controleer of dat past. Is de inhoud gevoeliger? Kies dan een zwaarder label.',
                         'b': {'n': 'word-label-standaard', 'v': {'label': s['defaultDoc']}}})
     if s.get('mandatory'):
-        stappen.append({'t': 'Kiezen is verplicht', 'x': 'Heeft een document of mail nog geen label, dan vraagt Office er een te kiezen voordat je opslaat of verstuurt. Bij "Gevoeligheid" staat dan "Selecteer een label". Kies het label dat past en ga verder.',
+        stappen.append({'t': 'Kiezen is verplicht', 'x': verplicht_tekst(s) + ' Bij "Gevoeligheid" staat dan "Selecteer een label". Kies het label dat past en ga verder.',
                         'b': 'word-label-verplicht'})
     if s.get('justify'):
         hoog, laag = ls[-1], ls[0]

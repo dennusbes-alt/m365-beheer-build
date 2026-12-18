@@ -7150,6 +7150,10 @@ class _NepIpps:
         if x.get('_pg'):
             uit.append(_j.dumps({'Type': 'protectgroup', 'SubType': None, 'Settings': [{'Key': 'privacy', 'Value': x['_pg'][0]},
                                                                                      {'Key': 'allowaccesstoguestusers', 'Value': str(x['_pg'][1]).lower()}]}))
+        # zoals Microsoft: wat uit staat blijft als actie met disabled = true
+        uit += [_j.dumps({'Type': t, 'SubType': sub, 'Settings': [{'Key': 'disabled', 'Value': 'true'}]})
+                for t, sub, aan in (('encrypt', None, x.get('_enc')), ('protectgroup', None, x.get('_pg')),
+                                    ('applycontentmarking', 'footer', x.get('_Footer')), ('applycontentmarking', 'header', x.get('_Header'))) if not aan]
         x['LabelActions'] = uit
 
     def run(self, cmdlet, **p):
@@ -7211,8 +7215,8 @@ class _NepIpps:
             x = self._lab(p['Identity'])
             if x and any(x['Name'] in b['Labels'] for b in self.beleid.values()):
                 raise ApiFout(f"The label {x['Name']} is published in a policy and can't be removed.")
-            if x:
-                del self.labels[x['Name'].lower()]
+            if x:   # zoals Microsoft: blijft eerst nog zichtbaar met Mode PendingDeletion
+                x['Mode'] = 'PendingDeletion'
             return []
         if cmdlet == 'Get-LabelPolicy':
             if p.get('Identity'):
@@ -7243,7 +7247,7 @@ class _NepIpps:
         if cmdlet == 'Remove-LabelPolicy':
             if p['Identity'] not in self.beleid:
                 raise ApiFout("The operation couldn't be performed because object couldn't be found (ManagementObjectNotFound).")
-            del self.beleid[p['Identity']]
+            self.beleid[p['Identity']]['Mode'] = 'PendingDeletion'   # zoals Microsoft: nog even zichtbaar
             return []
         raise ApiFout(f'Nep: onbekend cmdlet {cmdlet}')
 

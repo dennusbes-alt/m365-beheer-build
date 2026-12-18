@@ -1,6 +1,6 @@
 // Projectkompas (v2.143): per project wat compleet is en wat de volgende stap is, planning met akkoordknop, auditdossier per onderdeel en labelplan.
 import { Suspense, lazy, useEffect, useState } from 'react';
-import { CalendarCheck, CalendarClock, CheckCircle2, Network, ChevronDown, ChevronRight, CircleDashed, ClipboardCheck, Compass, FileText, Gauge, Megaphone, Plus, Send, ShieldCheck, Tag, Trash2, Wand2 } from 'lucide-react';
+import { CalendarCheck, CalendarClock, CheckCircle2, Network, ChevronDown, ChevronRight, CircleDashed, ClipboardCheck, Compass, FileText, Gauge, Megaphone, Plus, Send, ShieldCheck, Tag, Wand2 } from 'lucide-react';
 import { doorgeven } from './store.jsx';
 import { naarM365 } from './koppelingen.js';
 import { adressen, beginOntvangers, Ontvangers } from './Ontvangers.jsx';
@@ -9,6 +9,7 @@ import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading } from './ui.jsx';
 import { meten, openLijst } from './ProjectWerk.jsx';
 import { openTaakInfo } from './ProjectKlant.jsx';
+import { LabelKaarten, PlanInstellingen, schoon } from './views/LabelVelden.jsx';
 
 const STAAT = { ok: ['g', 'In orde', CheckCircle2], bezig: ['b', 'Bezig', CircleDashed], open: ['o', 'Te doen', CircleDashed], later: ['mu', 'Later', CircleDashed], nvt: ['mu', 'N.v.t.', CircleDashed] };
 const VST = { verstuurd: ['b', 'wacht op akkoord'], akkoord: ['g', 'akkoord'], wijziging: ['o', 'wijziging gevraagd'], vervangen: ['mu', 'vervangen'] };
@@ -123,14 +124,13 @@ function LabelVenster({ ctx, doe, close }) {
   useEffect(() => { api('pr.labels', { projectId: ctx.project.id, name: ctx.project.name }, { quiet: true }).then((x) => { setD(x); setPl(x.plan || x.proposal); }).catch((e) => setD({ error: e.message })); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <Loading text="Labelplan ophalen..." />;
   if (d.error) return <><Msg kind="warn">{d.error}</Msg><div className="foot"><Btn onClick={() => close()}>Sluiten</Btn></div></>;
-  const zetL = (i, k, w) => setPl({ ...pl, labels: pl.labels.map((x, j) => (j === i ? { ...x, [k]: w } : x)) });
   const zetS = (k, w) => setPl({ ...pl, settings: { ...pl.settings, [k]: w } });
   const zetI = (k, w) => setPl({ ...pl, impact: { ...pl.impact, [k]: w } });
   const zetR = (k, w) => setPl({ ...pl, rollout: { ...pl.rollout, [k]: w } });
   const namen = pl.labels.map((x) => x.name).filter(Boolean);
   const bewaar = async (status, na) => {
     setBezig(true);
-    const x = await act('pr.labels.zet', { projectId: ctx.project.id, plan: { ...pl, status: status || pl.status } }, { msg: 'Labelplan opslaan...' });
+    const x = await act('pr.labels.zet', { projectId: ctx.project.id, plan: { ...pl, labels: schoon(pl.labels), status: status || pl.status } }, { msg: 'Labelplan opslaan...' });
     setBezig(false);
     if (!x) return;
     setPl(x.plan); setD({ ...d, plan: x.plan });
@@ -143,32 +143,12 @@ function LabelVenster({ ctx, doe, close }) {
     <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Tag size={18} />Gevoeligheidslabels: {ctx.project.company}</h3>
     <div className="hint" style={{ marginTop: 0 }}>Labels hebben impact op het werk van iedereen. Leg vooraf vast welke labels er komen en wat ze doen, beantwoord de impactvragen, laat de klant akkoord geven en stuur de medewerkers daarna een duidelijke instructie. {!d.plan && <b>Dit is een voorstel; pas het aan en sla het op.</b>}</div>
     <div className="kp-stappen">{[['concept', '1. Voorstel'], ['akkoord', '2. Akkoord klant'], ['geinstrueerd', '3. Medewerkers geïnstrueerd']].map(([k, l]) => <span key={k} className={pl.status === k ? 'aan' : ''}>{l}</span>)}</div>
-    <label className="f">Labels ({pl.labels.length}; Microsoft raadt er hooguit 5 aan)</label>
-    <div className="kp-labels">{pl.labels.map((x, i) => (
-      <div key={i} className="kp-label" style={{ borderLeftColor: x.color }}>
-        <div className="kp-label-kop"><input type="color" aria-label="Kleur" value={x.color} onChange={(e) => zetL(i, 'color', e.target.value)} /><input value={x.name} maxLength={60} onChange={(e) => zetL(i, 'name', e.target.value)} placeholder="Naam" />
-          <button type="button" className="linkknop" style={{ color: 'var(--rd)' }} onClick={() => setPl({ ...pl, labels: pl.labels.filter((_, j) => j !== i) })} title="Label weghalen"><Trash2 size={14} /></button></div>
-        <label className="f">Wanneer gebruiken</label><textarea rows={2} value={x.when} onChange={(e) => zetL(i, 'when', e.target.value)} />
-        <label className="f">Voorbeelden</label><input value={x.examples} onChange={(e) => zetL(i, 'examples', e.target.value)} />
-        <div className="kp-label-2">
-          <div><label className="f">Markering op document/mail</label><input value={x.marking} onChange={(e) => zetL(i, 'marking', e.target.value)} placeholder="Bijv. voettekst Vertrouwelijk" /></div>
-          <div><label className="f">Delen met externen</label><input value={x.external} onChange={(e) => zetL(i, 'external', e.target.value)} placeholder="toegestaan / alleen lezen na aanmelden / niet" title="'alleen lezen na aanmelden' = versleuteld: collega's bewerken, externen alleen lezen na aanmelden; 'niet' = alleen de eigen organisatie" /></div>
-        </div>
-        <label className="check"><input type="checkbox" checked={x.encrypt} onChange={(e) => zetL(i, 'encrypt', e.target.checked)} /> Versleutelen (alleen bevoegden kunnen openen)</label>
-        <label className="check"><input type="checkbox" checked={x.internalOnly} onChange={(e) => zetL(i, 'internalOnly', e.target.checked)} /> Alleen binnen de organisatie</label>
-        <label className="check"><input type="checkbox" checked={x.internalOnly || x.guests === false || (x.guests == null && /^intern$/i.test((x.name || '').trim()))} disabled={x.internalOnly} onChange={(e) => zetL(i, 'guests', !e.target.checked)} /> Teams en SharePoint-sites met dit label: geen gasten</label>
-      </div>))}
-      {pl.labels.length < 8 && <button type="button" className="kp-label nieuw" onClick={() => setPl({ ...pl, labels: [...pl.labels, { name: '', color: '#00aeef', when: '', examples: '', marking: '', encrypt: false, internalOnly: false, external: '' }] })}><Plus size={16} /> Label toevoegen</button>}
-    </div>
+    {d.tenantPlan && <Msg kind="warn"><b>In Microsoft 365 is sindsdien iets aan de labels veranderd.</b> De uitleg en instructie aan de medewerkers volgen altijd wat echt in Microsoft 365 staat. Neem het over in dit labelplan, zodat ook het plan voor de klant weer klopt.
+      <div className="btns" style={{ marginTop: 6 }}><Btn s onClick={() => { setPl({ ...pl, labels: d.tenantPlan.labels, settings: { ...pl.settings, ...d.tenantPlan.settings } }); setD({ ...d, tenantPlan: null }); toast('Overgenomen uit Microsoft 365. Klik op Opslaan.', 'g'); }}>Overnemen uit Microsoft 365</Btn></div></Msg>}
+    <label className="f">Labels ({pl.labels.length})</label>
+    <LabelKaarten labels={pl.labels} setLabels={(labels) => setPl({ ...pl, labels })} sites={pl.settings.containers !== false} />
     <label className="f">Instellingen</label>
-    <div className="kp-inst">
-      <label>Standaardlabel documenten<select value={pl.settings.defaultDoc} onChange={(e) => zetS('defaultDoc', e.target.value)}><option value="">geen</option>{namen.map((n) => <option key={n}>{n}</option>)}</select></label>
-      <label>Standaardlabel e-mail<select value={pl.settings.defaultMail} onChange={(e) => zetS('defaultMail', e.target.value)}><option value="">geen</option>{namen.map((n) => <option key={n}>{n}</option>)}</select></label>
-      <label className="check"><input type="checkbox" checked={pl.settings.mandatory} onChange={(e) => zetS('mandatory', e.target.checked)} /> Labelen verplicht</label>
-      <label className="check"><input type="checkbox" checked={pl.settings.justify} onChange={(e) => zetS('justify', e.target.checked)} /> Reden vragen bij een lager label</label>
-      <label className="check"><input type="checkbox" checked={pl.settings.containers} onChange={(e) => zetS('containers', e.target.checked)} /> Labels ook voor Teams en sites</label>
-      <label className="check"><input type="checkbox" checked={pl.settings.auto} onChange={(e) => zetS('auto', e.target.checked)} /> Automatisch labelen (vraagt E5 of Purview-licentie)</label>
-    </div>
+    <PlanInstellingen s={pl.settings} zetS={zetS} namen={namen} />
     <label className="f">Impact vooraf {open ? <Chip k="o">{open} open</Chip> : <Chip k="g">beantwoord</Chip>}</label>
     <div className="kp-impact">{d.impact.map((q) => (
       <div key={q.key}><b>{q.q}</b><small>{q.tip}</small><input value={(pl.impact || {})[q.key] || ''} onChange={(e) => zetI(q.key, e.target.value)} placeholder="Antwoord van de klant, bijv. ja: huisarts en lab via Zorgmail" /></div>))}</div>
@@ -192,7 +172,7 @@ function LabelVenster({ ctx, doe, close }) {
         {d.plan?.applied?.ok ? 'Opnieuw in Microsoft 365 zetten' : 'In Microsoft 365 zetten'}</Btn>
       {pl.status === 'akkoord' && <Btn v="p" icon={Send} disabled={bezig} onClick={() => bewaar('akkoord', { kind: 'bericht', start: { kind: 'labels-mw', phaseId: 'labels-medewerkers', bijlagen: ['labels-medewerkers'] } })}>Instructie naar de medewerkers</Btn>}
       {d.plan && ['akkoord', 'geinstrueerd'].includes(d.plan.status) && <Btn icon={Megaphone} title="Aankondiging aan alle medewerkers met een complete handleiding (PDF) met deze labels, voorbeelden en schermen van Word en Outlook; ook in te plannen"
-        onClick={async () => { const m = await import('./Aankondigen.jsx'); m.aankondigen({ product: 'u:labels', klant: { companyId: ctx.project.companyId, company: ctx.project.company }, velden: { labelplan: { labels: pl.labels, settings: pl.settings, rollout: pl.rollout } } }); }}>Aankondiging met handleiding</Btn>}
+        onClick={async () => { const m = await import('./Aankondigen.jsx'); m.aankondigen({ product: 'u:labels', klant: { companyId: ctx.project.companyId, company: ctx.project.company }, velden: d.plan?.applied?.tenant ? {} : { labelplan: { labels: schoon(pl.labels), settings: pl.settings, rollout: pl.rollout } } }); }}>Aankondiging met handleiding</Btn>}
     </div>
   </>);
 }

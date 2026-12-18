@@ -5738,3 +5738,19 @@ button.prb-tegel:not(:disabled) { cursor: pointer; }
 .lab-kies label { display: inline-flex; align-items: center; gap: 6px; }
 .lab-kies i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
 .lab-twee { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+/* v2.161.12: bestaande labels buiten het labelplan */
+.lab-overig { margin-top: 12px; padding: 10px 12px; border: 1px solid #e3e8ee; border-radius: 8px; background: #fafbfc; }
+.lab-overig-alle { display: flex; gap: 10px; align-items: center; font-size: 12.5px; color: #5b6573; margin-bottom: 6px; }
+.lab-overig-alle .link { background: none; border: 0; padding: 0; color: #1b7ea9; cursor: pointer; font: inherit; }
+.lab-overig-alle .link:hover { text-decoration: underline; }
+.lab-overig-rij { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid #eef1f4; }
+.lab-overig-rij > i { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.lab-overig-rij > span { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.lab-overig-rij small { color: #6b7684; font-size: 12px; }
+.lab-overig-rij select { width: auto; flex: none; min-width: 240px; margin: 0; }
+/* v2.161.12: labelplan als kaarten (zelfde velden als het labelbeheer) */
+.lab-kaarten { display: flex; flex-direction: column; gap: 10px; }
+.lab-kaart-label { border: 1px solid var(--bd, #e3e8ee); border-left: 5px solid #00aeef; border-radius: 8px; padding: 10px 12px; background: #fff; }
+.lab-kaart-label.nieuw { display: flex; gap: 6px; align-items: center; justify-content: center; color: var(--hd, #1b7ea9); cursor: pointer; border-style: dashed; border-left-width: 1px; font: inherit; min-height: 56px; }
+.lab-kaart-label-kop { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
