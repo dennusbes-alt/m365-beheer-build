@@ -1,7 +1,7 @@
 // Back-up (servicedesk): status van Datto BCDR, Datto Endpoint Backup, Datto SaaS Protection en Unitrends per klant,
 // met een gedeelde afvinklijst (SharePoint Justdata). Vervangt de Excel-lijst.
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, XCircle, Archive, History, Pause, Play, Square, Timer, CheckCircle2, ChevronDown, ChevronRight, ClipboardCheck, KeyRound, RefreshCw, Search, Settings, ShieldCheck, ShieldPlus, Ticket, UserCheck, Undo2 } from 'lucide-react';
+import { AlertTriangle, XCircle, Archive, History, Pause, Play, Square, Timer, CheckCircle2, ChevronDown, ChevronRight, ClipboardCheck, ExternalLink, HelpCircle, KeyRound, RefreshCw, Search, Settings, ShieldCheck, ShieldPlus, Ticket, UserCheck, Undo2 } from 'lucide-react';
 import { zetActiefTicket, TicketKiezen } from './ActiefTicket.jsx';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
@@ -163,6 +163,45 @@ function PortalAdres({ soort }) {
       {open && <div className="btns" style={{ marginTop: 4 }}><input value={v} onChange={(e) => setV(e.target.value)} style={{ flex: 1, minWidth: 320 }} placeholder="https://... ({serial}, {saas} of {naam} worden ingevuld)" />
         <Btn s v="p" disabled={!v.trim().startsWith('https://')} onClick={bewaar}>Opslaan</Btn><Btn s onClick={() => setOpen(false)}>Annuleren</Btn></div>}</div>);
 }
+// Waar komt deze regel vandaan en hoe controleer je het zelf in de portal?
+const BRON = {
+  'Datto SaaS Protection': ['Datto SaaS Protection', 'De app leest via de Datto-API de back-upgeschiedenis van de afgelopen 7 dagen van deze dienst (Exchange, OneDrive, SharePoint of Teams). Bij elke back-uprun telt Datto hoeveel onderdelen (gebruikers, postvakken, sites) actief zijn, hoeveel er een back-up hebben en hoeveel een volledige back-up.',
+    ['Open de klant in Datto SaaS Protection (knop hieronder).', 'Kies de dienst uit de regel (bijvoorbeeld OneDrive) en zoek in de lijst met gebruikers wie geen recente back-up heeft.', 'Vaak is dat een nieuw account dat zijn eerste back-up nog niet af heeft, of een account zonder licentie of OneDrive. Is het na een dag of twee nog zo, maak dan een ticket.']],
+  'Datto BCDR': ['Datto BCDR', 'De app leest via de Datto-API per BCDR-toestel de beschermde servers en hun laatste back-ups (snapshots). Goed = geslaagd binnen 26 uur, waarschuwing = binnen 72 uur, daarna fout.',
+    ['Open de Datto-portal (knop hieronder) en zoek het toestel van de klant.', 'Kijk bij de beschermde machine naar de laatste snapshots en eventuele foutmeldingen.']],
+  'Datto Endpoint Backup': ['Datto Endpoint Backup', 'De app leest via de Datto-API per computer de laatste 10 back-ups en de screenshotverificatie. Goed = geslaagd binnen 26 uur, waarschuwing = binnen 72 uur, daarna fout.',
+    ['Open Endpoint Backup in de Datto-portal (knop hieronder).', 'Zoek de computer en bekijk de back-upgeschiedenis en foutmeldingen.']],
+  Unitrends: ['Unitrends (UniView)', 'De app leest via de UniView-API per beschermd systeem de laatste geslaagde back-up. Goed = binnen 26 uur, waarschuwing = binnen 72 uur, daarna fout.',
+    ['Open UniView (knop hieronder) en zoek de klant.', 'Bekijk bij het systeem de laatste back-ups en foutmeldingen.']],
+};
+BRON['UniView Endpoint Backup'] = BRON.Unitrends;
+const DATTO_NL = { perfect: 'alles volledig', partial: 'gedeeltelijk', failed: 'mislukt', 'insufficient history': 'nog te weinig historie om te beoordelen' };
+
+function BronUitleg({ item, close }) {
+  const [b, uitleg, stappen] = BRON[item.source] || BRON[Object.keys(BRON).find((k) => String(item.source || '').startsWith(k))] || [item.source, 'De app leest dit via de API van de back-upleverancier.', []];
+  const [url, setUrl] = useState(null);
+  useEffect(() => {
+    if (item.restore === 'saas') api('bk.saas.link', { saasId: item.saasId }, { quiet: true }).then((r) => setUrl(r.url || 'https://saasprotection.datto.com/')).catch(() => setUrl('https://saasprotection.datto.com/'));
+    else api('bk.portal', {}, { quiet: true }).then((r) => setUrl(r.portal[item.restore || (/uni/i.test(item.source || '') ? 'unitrends' : 'bcdr')] || '')).catch(() => setUrl(''));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const s = item.seats || {};
+  const ds = String(item.dattoStatus || '');
+  return (<>
+    <h3 style={{ marginTop: 0 }}>Waar komt dit vandaan?</h3>
+    <div className="hint" style={{ marginTop: 0 }}><b>{item.name}</b>{item.customer ? ` · ${item.customer}` : ''}</div>
+    <p><b>Bron: {b}.</b> {uitleg}</p>
+    {s.total != null && s.perfect != null && <Msg kind={s.perfect >= s.total ? 'ok' : 'warn'}>Laatste back-uprun{item.last ? ` (${tijd(item.last)})` : ''}: <b>{s.total}</b> actief, <b>{s.withBackup ?? '?'}</b> met back-up, <b>{s.perfect}</b> volledig{s.total - (s.withBackup || 0) > 0 ? `; ${s.total - (s.withBackup || 0)} nog zonder back-up` : ''}.
+      {ds && <> Datto zelf geeft als status <b>{ds}</b>{DATTO_NL[ds.toLowerCase()] ? ` (${DATTO_NL[ds.toLowerCase()]})` : ''}; de app beoordeelt op de aantallen.</>}</Msg>}
+    <p style={{ marginBottom: 4 }}>De blokjes bij <b>Afgelopen week</b> zijn de dagen: groen = alles geslaagd, oranje = een deel, rood = mislukt, grijs = geen back-up, gestreept = niet bekend.</p>
+    {stappen.length > 0 && <><b>Zelf controleren</b><ol style={{ marginTop: 4 }}>{stappen.map((x) => <li key={x}>{x}</li>)}</ol></>}
+    {item.restore === 'saas' && <div className="hint">Welk onderdeel het is, zie je ook in de lijst "SaaS Protection per onderdeel" onder deze klant (problemen staan bovenaan).</div>}
+    <div className="foot">
+      {url && <Btn v="p" icon={ExternalLink} onClick={() => openUrl(url)}>Controleren in {/uni/i.test(item.source || '') ? 'UniView' : 'Datto'}</Btn>}
+      <Btn onClick={() => close()}>Sluiten</Btn></div>
+  </>);
+}
+const bronUitleg = (item) => openModal((close) => <BronUitleg item={item} close={close} />);
+
 const UITKOMST = { OK: 'g', 'Actie nodig': 'o', Opgelost: 'g' };
 const KLEUR = { ...UITKOMST, 'Ticket aangemaakt': 'o' };   // oudere afvinkingen
 const vandaagStr = () => new Date().toDateString();
@@ -420,8 +459,8 @@ export default function Backup() {
                         <tr key={n}><td><input type="checkbox" checked={kiesItem.includes(i.key)} onChange={(e) => setKiesItem((x) => (e.target.checked ? [...x, i.key] : x.filter((y) => y !== i.key)))} /></td>
                           <td><small>{i.source}</small></td><td><b>{i.name}</b>{i.device && <><br /><small className="hint">{i.device}</small></>}
                           {i.origin && <><br /><small className="hint">toegewezen (in Datto: {i.origin})</small></>}</td>
-                          <td><Chip k={ST[i.status]?.[1]}>{ST[i.status]?.[0] || i.status}</Chip></td><td><Week w={i.week} /></td><td><small>{tijd(i.lastOk)}</small></td><td><small>{tijd(i.last)}</small></td>
-                          <td><small>{i.message}</small></td>
+                          <td><Chip k={ST[i.status]?.[1]}>{ST[i.status]?.[0] || i.status}</Chip></td><td><Week w={i.week} /></td><td><small>{!i.lastOk && i.lastPartial ? <span title="Laatste back-up waarin een deel van de onderdelen een back-up kreeg">deels: {tijd(i.lastPartial)}</span> : tijd(i.lastOk)}</small></td><td><small>{tijd(i.last)}</small></td>
+                          <td><small>{i.message}</small> <button type="button" className="linkknop" onClick={() => bronUitleg({ ...i, customer: k.name })} title="Waar komt dit vandaan en hoe controleer je het?"><HelpCircle size={12} style={{ verticalAlign: '-2px' }} /> Uitleg</button></td>
                           <td>{i.restore && i.kind !== 'Appliance' && <Btn s icon={History} onClick={() => restoreStarten({ ...i, customer: k.name })} title="Restore starten (in de Datto-portal, met ticket en tijd)">Restore</Btn>}</td></tr>))}</tbody>
                     </table>
                     {[...new Set(k.items.filter((i) => i.saasId).map((i) => String(i.saasId)))].map((sid) => <SaasSeats key={sid} id={sid} klant={k.name} />)}

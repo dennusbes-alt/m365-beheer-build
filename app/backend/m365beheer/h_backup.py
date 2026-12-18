@@ -502,7 +502,8 @@ def _week(punten: list, nu: datetime) -> list[dict]:
                 dagen[d].append(k)
     uit = []
     for d, ks in dagen.items():
-        s = 'ok' if 'ok' in ks else 'warn' if 'warn' in ks else 'err' if 'err' in ks else '?' if d < eerste else ''
+        # alleen runs zonder oordeel ('unknown') = niet bekend, niet 'geen back-up'
+        s = 'ok' if 'ok' in ks else 'warn' if 'warn' in ks else 'err' if 'err' in ks else '?' if (d < eerste or ks) else ''
         uit.append({'d': d, 's': s, 'n': len(ks)})
     return uit
 
@@ -738,6 +739,42 @@ def _historie(o: Any, pad: str = '') -> list[tuple[str, list]]:
     return gevonden
 
 
+SAAS_STATUS_NL = {'perfect': 'alles volledig', 'partial': 'gedeeltelijk', 'failed': 'mislukt',
+                  'insufficient history': 'nog te weinig historie om te beoordelen'}
+
+
+def _saas_tellers(h: dict) -> tuple:
+    """(actief, volledig, met back-up) van één back-uprun van Datto SaaS Protection."""
+    return (h.get('activeServiceCount') or h.get('totalServiceCount'), h.get('activeServiceWithPerfectBackupCount'),
+            h.get('activeServiceWithBackupCount'))
+
+
+def _saas_klasse(h: dict) -> str:
+    """Oordeel over één back-uprun. De tellers van Datto gaan voor de statustekst: 'Insufficient History' zegt niets over of de
+    back-ups gelukt zijn (bij 14 van 15 met back-up gaf Datto die status, en alle dagen werden daardoor grijs)."""
+    kk = _klasse(_veld(h, 'status', 'result', standaard=''))
+    tt, pp, mm = _saas_tellers(h)
+    if kk == 'err' or not tt or pp is None:
+        return kk
+    if pp >= tt:
+        return 'ok'
+    return 'warn' if (mm or pp) else 'err'
+
+
+def _saas_melding(st: str, totaal, perfect, met) -> str:
+    nl = SAAS_STATUS_NL.get(str(st or '').strip().lower())
+    if not totaal or perfect is None:
+        return f'Laatste status: {st or "onbekend"}{f" ({nl})" if nl else ""}.'
+    status = f'Datto: {st}.' if st else ''
+    zonder = totaal - (met or 0)
+    deel = [f'{perfect} van {totaal} volledig']
+    if zonder > 0:
+        deel.append(f'{zonder} nog zonder back-up')
+    if met is not None and met > perfect:
+        deel.append(f'{met - perfect} gedeeltelijk')
+    return f'{", ".join(deel)}. {status}'.strip()
+
+
 def _saas(nu: datetime) -> list[dict]:
     domeinen = _datto_alle('/saas/domains')
     if domeinen:
@@ -766,28 +803,23 @@ def _saas(nu: datetime) -> list[dict]:
             hist = [h for h in hist if isinstance(h, dict)]
             if hist:
                 _velden_loggen('SaaS-historie', hist[0])
-            laatste = sorted(hist, key=lambda h: str(_veld(h, 'endTime', 'startTime', 'timeWindow', 'date', standaard='')))[-1] if hist else {}
-            st = _veld(laatste, 'status', 'result', standaard='')
-            k = _klasse(st)
-            totaal = laatste.get('activeServiceCount') or laatste.get('totalServiceCount')
-            perfect = laatste.get('activeServiceWithPerfectBackupCount')
-            met = laatste.get('activeServiceWithBackupCount')
-            detail = f' ({perfect} van {totaal} volledig, {met} met back-up)' if totaal is not None and perfect is not None else ''
-            if k == 'ok' and totaal and perfect is not None and perfect < totaal:
-                k = 'warn'
+            hist = sorted(hist, key=lambda h: str(_veld(h, 'endTime', 'startTime', 'timeWindow', 'date', standaard='')))
+            laatste = hist[-1] if hist else {}
+            st = str(_veld(laatste, 'status', 'result', standaard='') or '')
+            k = _saas_klasse(laatste)
+            totaal, perfect, met = _saas_tellers(laatste)
             eind = _tijd(_veld(laatste, 'endTime', 'startTime'))
-
-            def klasse_dag(h):
-                kk = _klasse(_veld(h, 'status', 'result', standaard=''))
-                tt, pp = h.get('activeServiceCount') or h.get('totalServiceCount'), h.get('activeServiceWithPerfectBackupCount')
-                return 'warn' if kk == 'ok' and tt and pp is not None and pp < tt else kk
-            punten = [(_tijd(_veld(h, 'endTime', 'startTime', 'timeWindow', 'date')), klasse_dag(h)) for h in hist]
+            # laatste run waarin alles een volledige back-up had, en de laatste run waarin er wel back-ups waren
+            ok_t = next((_tijd(_veld(h, 'endTime', 'startTime')) for h in reversed(hist) if _saas_klasse(h) == 'ok'), None)
+            deels_t = next((_tijd(_veld(h, 'endTime', 'startTime')) for h in reversed(hist) if (_saas_tellers(h)[2] or 0) > 0), None)
+            punten = [(_tijd(_veld(h, 'endTime', 'startTime', 'timeWindow', 'date')), _saas_klasse(h)) for h in hist]
             regels.append({'source': 'Datto SaaS Protection', 'customer': klant, 'name': f'{product} - {app}', 'kind': 'SaaS', 'saasId': sid,
                            'week': _week(punten, nu), 'restore': 'saas',
-                           'seats': {'total': totaal, 'perfect': perfect, 'withBackup': met},
+                           'seats': {'total': totaal, 'perfect': perfect, 'withBackup': met}, 'dattoStatus': st,
                            'last': eind.isoformat() if eind else str(_veld(laatste, 'timeWindow', standaard='')),
-                           'lastOk': eind.isoformat() if eind and k == 'ok' else '',
-                           'status': k if k != 'unknown' else 'warn', 'message': '' if k == 'ok' else f'Laatste status: {st or "onbekend"}{detail}'})
+                           'lastOk': ok_t.isoformat() if ok_t else '',
+                           'lastPartial': deels_t.isoformat() if deels_t and deels_t != ok_t and not (ok_t and deels_t < ok_t) else '',
+                           'status': k if k != 'unknown' else 'warn', 'message': '' if k == 'ok' else _saas_melding(st, totaal, perfect, met)})
         if not regels:
             regels.append({'source': 'Datto SaaS Protection', 'customer': klant, 'name': str(product), 'kind': 'SaaS', 'saasId': sid, 'last': '', 'lastOk': '',
                            'status': 'unknown', 'message': 'Geen back-uphistorie ontvangen.'})
