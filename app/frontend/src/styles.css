@@ -5695,3 +5695,46 @@ button.prb-tegel:not(:disabled) { cursor: pointer; }
 
 /* v2.161.8: bestaande licentie upgraden (LicentieRegelen.jsx) */
 .lr-upgrade { display: grid; gap: 4px } .lr-sub { font-size: 12.5px; font-weight: 700; color: var(--mu); margin-top: 4px }
+
+/* v2.161.11: gevoeligheidslabels beheren */
+.lab-kaartkop { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.lab-kaartkop h3 { margin: 0; }
+.lab-rijen { display: flex; flex-direction: column; gap: 8px; }
+.lab-rij { display: flex; gap: 12px; align-items: center; border: 1px solid #e3e7ec; border-left: 5px solid #9aa5b1; border-radius: 6px; padding: 10px 12px; background: #fff; }
+.lab-rij.uit { opacity: .6; }
+.lab-rij-tekst { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.lab-rij-tekst > b { display: flex; align-items: center; gap: 6px; font-size: 14.5px; }
+.lab-rij-tekst > small { color: #6b7280; }
+.lab-rij-knoppen { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.lab-rij-knoppen .ikoon { border: 1px solid #e3e7ec; background: #fff; border-radius: 4px; width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: #323841; }
+.lab-rij-knoppen .ikoon:disabled { opacity: .35; cursor: default; }
+.lab-venster { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 18px; }
+@media (max-width: 860px) { .lab-venster { grid-template-columns: 1fr; } }
+.lab-velden { display: flex; flex-direction: column; }
+.lab-velden textarea { resize: vertical; }
+.lab-kleuren { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.lab-kleuren button { width: 26px; height: 26px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #d4dae1; cursor: pointer; }
+.lab-kleuren button.on { box-shadow: 0 0 0 2px #323841; }
+.lab-kleuren input[type=color] { width: 34px; height: 28px; padding: 0; border: 1px solid #d4dae1; border-radius: 4px; background: #fff; }
+.lab-keuzes { display: flex; flex-direction: column; gap: 6px; }
+.lab-keuzes button { display: flex; gap: 10px; align-items: flex-start; text-align: left; border: 1px solid #d4dae1; border-radius: 6px; padding: 8px 10px; background: #fff; cursor: pointer; color: inherit; font: inherit; }
+.lab-keuzes button svg { margin-top: 2px; color: #6b7280; flex: none; }
+.lab-keuzes button span { display: flex; flex-direction: column; }
+.lab-keuzes button small { color: #6b7280; }
+.lab-keuzes button.on { border-color: #00aeef; background: #eef9fe; box-shadow: 0 0 0 1px #00aeef; }
+.lab-keuzes button.on svg { color: #1b7ea9; }
+.lab-voorb { display: flex; flex-direction: column; }
+.lab-vb { border: 1px solid #d4dae1; border-radius: 6px; background: #eef1f4; padding: 10px; }
+.lab-vb-balk { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #6b7280; margin-bottom: 8px; }
+.lab-vb-balk b { display: inline-flex; align-items: center; gap: 4px; color: #fff; border-radius: 3px; padding: 2px 8px; font-size: 12px; }
+.lab-vb-blad { background: #fff; border-radius: 3px; box-shadow: 0 1px 3px rgba(0,0,0,.12); padding: 10px 16px; aspect-ratio: 1 / 1.1; display: flex; flex-direction: column; }
+.lab-vb-kop, .lab-vb-voet { min-height: 18px; font-size: 11px; text-align: center; color: transparent; border: 1px dashed transparent; border-radius: 2px; }
+.lab-vb-kop.aan { color: #be2828; font-weight: 700; border-color: #f3c4c4; }
+.lab-vb-voet.aan { color: #000; border-color: #d4dae1; }
+.lab-vb-tekst { flex: 1; display: flex; flex-direction: column; gap: 7px; padding: 14px 0; }
+.lab-vb-tekst i { display: block; height: 6px; border-radius: 3px; background: #e3e7ec; width: 100%; }
+.lab-vb-tip { margin-top: 8px; font-size: 12px; color: #323841; background: #fff; border: 1px solid #e3e7ec; border-radius: 4px; padding: 6px 8px; }
+.lab-kies { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.lab-kies label { display: inline-flex; align-items: center; gap: 6px; }
+.lab-kies i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.lab-twee { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

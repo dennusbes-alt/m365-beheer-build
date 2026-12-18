@@ -7121,42 +7121,136 @@ from . import h_labelsm365 as _HLAB  # noqa: E402
 
 
 class _NepIpps:
-    labels: dict = {'vertrouwelijk': {'Name': 'Vertrouwelijk', 'DisplayName': 'Vertrouwelijk', 'Guid': 'g-oud-1', 'AdvancedSettings': {'color': '#c87800'}, 'EncryptionEnabled': False}}
+    """v2.161.11: zo streng als Security & Compliance bij een klant (logboek 18-12): hashtabel alleen als GenericHashTable, geen
+    'Enabled = False' zonder tekst, alleen bestaande parameters, 'already published' bij dubbel toevoegen."""
+    labels: dict = {'vertrouwelijk': {'Name': 'Vertrouwelijk', 'DisplayName': 'Vertrouwelijk', 'Guid': 'g-oud-1', 'Priority': 2, 'Settings': ['[color, #c87800]'],
+                                      'ContentType': 'File, Email', 'LabelActions': []}}
     beleid: dict = {}
+    PARAMS = {'Name', 'Identity', 'DisplayName', 'Tooltip', 'Comment', 'AdvancedSettings', 'ContentType', 'Priority', 'EncryptionEnabled', 'EncryptionProtectionType',
+              'EncryptionRightsDefinitions', 'EncryptionContentExpiredOnDateInDaysOrNever', 'EncryptionOfflineAccessDays', 'SiteAndGroupProtectionEnabled',
+              'SiteAndGroupProtectionPrivacy', 'SiteAndGroupProtectionAllowAccessToGuestUsers'} | {f'ApplyContentMarking{k}{v}' for k in ('Footer', 'Header')
+                                                                                                 for v in ('Enabled', 'Text', 'FontSize', 'FontColor', 'Alignment')}
+
+    @staticmethod
+    def _ht(v, naam):
+        if not (isinstance(v, dict) and v.get('@odata.type') == '#Exchange.GenericHashTable'):
+            raise ApiFout(f"Cannot process argument transformation on parameter '{naam}'. Cannot convert value to type PswsHashtable.")
+        return {k: w for k, w in v.items() if not k.startswith('@')}
+
+    def _lab(self, ident):
+        return next((x for x in self.labels.values() if ident in (x['Guid'], x['Name'], x['DisplayName'])), None)
+
+    def _acties(self, x):
+        import json as _j
+        uit = [_j.dumps({'Type': 'applycontentmarking', 'SubType': sub, 'Settings': [{'Key': 'text', 'Value': x[f'_{pre}']}]})
+               for pre, sub in (('Footer', 'footer'), ('Header', 'header')) if x.get(f'_{pre}')]
+        if x.get('_enc'):
+            uit.append(_j.dumps({'Type': 'encrypt', 'SubType': None, 'Settings': [{'Key': 'rightsdefinitions', 'Value': _j.dumps(
+                [{'Identity': d.split(':')[0], 'Rights': d.split(':')[1]} for d in x['_enc'].split(';')])}]}))
+        if x.get('_pg'):
+            uit.append(_j.dumps({'Type': 'protectgroup', 'SubType': None, 'Settings': [{'Key': 'privacy', 'Value': x['_pg'][0]},
+                                                                                     {'Key': 'allowaccesstoguestusers', 'Value': str(x['_pg'][1]).lower()}]}))
+        x['LabelActions'] = uit
 
     def run(self, cmdlet, **p):
         import uuid as _u
+        p.pop('_timeout', None)
         if cmdlet == 'Get-Label':
-            return list(self.labels.values())
+            if p.get('Identity'):
+                x = self._lab(p['Identity'])
+                if not x:
+                    raise ApiFout("The operation couldn't be performed because object couldn't be found (ManagementObjectNotFound).")
+                return [dict(x)]
+            return [dict(x) for x in self.labels.values()]
         if cmdlet in ('New-Label', 'Set-Label'):
-            naam = p.get('Name') or next((x['Name'] for x in self.labels.values() if x['Guid'] == p.get('Identity')), p.get('Identity'))
-            x = self.labels.get(naam.lower()) or {'Name': naam, 'Guid': 'g-' + _u.uuid4().hex[:8]}
-            x.update({k: v for k, v in p.items() if k not in ('Identity', 'Name')})
-            import json as _j   # zoals Get-Label: LabelActions als lijst JSON-teksten (v2.161.9: nalezen)
-            x['LabelActions'] = [_j.dumps({'Type': 'applycontentmarking', 'SubType': sub, 'Settings': [{'Key': 'text', 'Value': x.get(f'ApplyContentMarking{pre}Text', '')}]})
-                                 for pre, sub in (('Footer', 'footer'), ('Header', 'header')) if x.get(f'ApplyContentMarking{pre}Enabled')] + \
-                                ([_j.dumps({'Type': 'encrypt', 'SubType': None, 'Settings': []})] if x.get('EncryptionEnabled') else [])
-            self.labels[naam.lower()] = x
-            return [x]
+            onbekend = set(p) - self.PARAMS
+            if onbekend:
+                raise ApiFout('Parameter set cannot be resolved using the specified named parameters. Invalid cmdlet parameters specified. ' + ', '.join(sorted(onbekend)))
+            x = self._lab(p['Identity']) if cmdlet == 'Set-Label' else None
+            if cmdlet == 'Set-Label' and not x:
+                raise ApiFout("The operation couldn't be performed because object couldn't be found (ManagementObjectNotFound).")
+            if cmdlet == 'New-Label':
+                if p['Name'].lower() in self.labels:
+                    raise ApiFout(f"Label {p['Name']} already exists.")
+                x = {'Name': p['Name'], 'DisplayName': p.get('DisplayName') or p['Name'], 'Guid': 'g-' + _u.uuid4().hex[:8], 'Priority': len(self.labels),
+                     'ContentType': 'File, Email', 'Settings': []}
+            nieuw = dict(x)
+            if 'AdvancedSettings' in p:
+                kl = self._ht(p['AdvancedSettings'], 'AdvancedSettings').get('color')
+                nieuw['Settings'] = [y for y in nieuw.get('Settings') or [] if not y.startswith('[color')] + ([f'[color, {kl}]'] if kl else [])
+            for pre in ('Footer', 'Header'):
+                if f'ApplyContentMarking{pre}Enabled' in p:
+                    if p[f'ApplyContentMarking{pre}Enabled']:
+                        if not (p.get(f'ApplyContentMarking{pre}Text') or nieuw.get(f'_{pre}')):
+                            raise ApiFout('The text can not be empty.')
+                        nieuw[f'_{pre}'] = p.get(f'ApplyContentMarking{pre}Text') or nieuw.get(f'_{pre}')
+                    else:
+                        if not (p.get(f'ApplyContentMarking{pre}Text') or nieuw.get(f'_{pre}')):
+                            raise ApiFout('The text can not be empty.')
+                        nieuw[f'_{pre}'] = ''
+                elif p.get(f'ApplyContentMarking{pre}Text') and nieuw.get(f'_{pre}'):
+                    nieuw[f'_{pre}'] = p[f'ApplyContentMarking{pre}Text']
+            if 'EncryptionEnabled' in p:
+                nieuw['_enc'] = p.get('EncryptionRightsDefinitions') or nieuw.get('_enc') if p['EncryptionEnabled'] else ''
+            if p.get('SiteAndGroupProtectionEnabled'):
+                nieuw['_pg'] = (p.get('SiteAndGroupProtectionPrivacy') or 'Unspecified', p.get('SiteAndGroupProtectionAllowAccessToGuestUsers', True))
+            for k in ('DisplayName', 'Tooltip', 'Comment', 'ContentType'):
+                if k in p:
+                    nieuw[k] = p[k]
+            if 'Priority' in p:
+                rest = sorted((y for y in self.labels.values() if y['Guid'] != nieuw['Guid']), key=lambda y: y.get('Priority', 99))
+                rest.insert(min(int(p['Priority']), len(rest)), nieuw)
+                for i, y in enumerate(rest):
+                    y['Priority'] = i
+            if 'site' not in str(nieuw.get('ContentType')).lower():
+                nieuw['_pg'] = None
+            self._acties(nieuw)
+            self.labels[nieuw['Name'].lower()] = nieuw
+            return [dict(nieuw)]
+        if cmdlet == 'Remove-Label':
+            x = self._lab(p['Identity'])
+            if x and any(x['Name'] in b['Labels'] for b in self.beleid.values()):
+                raise ApiFout(f"The label {x['Name']} is published in a policy and can't be removed.")
+            if x:
+                del self.labels[x['Name'].lower()]
+            return []
         if cmdlet == 'Get-LabelPolicy':
             if p.get('Identity'):
                 if p['Identity'] not in self.beleid:
                     raise ApiFout("The operation couldn't be performed because object couldn't be found (ManagementObjectNotFound).")
-                return [self.beleid[p['Identity']]]
-            return list(self.beleid.values())
+                return [dict(self.beleid[p['Identity']])]
+            return [dict(b) for b in self.beleid.values()]
         if cmdlet == 'New-LabelPolicy':
-            self.beleid[p['Name']] = {'Name': p['Name'], 'Labels': list(p.get('Labels') or []), 'Settings': p.get('Settings'), 'AdvancedSettings': p.get('AdvancedSettings')}
-            return [self.beleid[p['Name']]]
+            if 'Settings' in p or 'AdvancedSettings' in p:
+                raise ApiFout("Cannot process argument transformation on parameter 'Settings'.")
+            self.beleid[p['Name']] = {'Name': p['Name'], 'Labels': [self._lab(n)['Name'] for n in p.get('Labels') or []], 'Settings': [], 'AdvancedSettings': []}
+            return [dict(self.beleid[p['Name']])]
         if cmdlet == 'Set-LabelPolicy':
             b = self.beleid[p['Identity']]
-            b['Labels'] = sorted(set(b['Labels']) | set(p.get('AddLabels') or []))
-            b.update(Settings=p.get('Settings'), AdvancedSettings=p.get('AdvancedSettings'))
-            return [b]
-        return []
+            for n in p.get('AddLabels') or []:
+                if self._lab(n)['Name'] in b['Labels']:
+                    raise ApiFout(f"The labels '{n}' already published.")
+                b['Labels'].append(self._lab(n)['Name'])
+            for n in p.get('RemoveLabels') or []:
+                b['Labels'] = [y for y in b['Labels'] if y != (self._lab(n) or {}).get('Name', n)]
+            for k in ('Settings', 'AdvancedSettings'):
+                if k in p:
+                    d = self._ht(p[k], k)
+                    oud = {y.strip('[]').split(', ')[0]: y for y in b[k]}
+                    oud.update({kk.lower(): f'[{kk.lower()}, {vv}]' for kk, vv in d.items()})
+                    b[k] = list(oud.values())
+            return [dict(b)]
+        if cmdlet == 'Remove-LabelPolicy':
+            if p['Identity'] not in self.beleid:
+                raise ApiFout("The operation couldn't be performed because object couldn't be found (ManagementObjectNotFound).")
+            del self.beleid[p['Identity']]
+            return []
+        raise ApiFout(f'Nep: onbekend cmdlet {cmdlet}')
 
 
 _NEP_IPPS = _NepIpps()
 _HLAB._ipps = lambda c: _NEP_IPPS
+_HLAB._domeinen = lambda c: [_dom(), _dom().split('.')[0] + '.onmicrosoft.com']   # testklant: domeinen voor versleuteling
 
 
 # ---- v2.146: printers (status, printserver via Datto, uitrol via Intune) nagebootst

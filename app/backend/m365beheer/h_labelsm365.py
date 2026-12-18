@@ -166,15 +166,13 @@ def label_params(x: dict, domeinen: list[str], containers: bool) -> dict:
     """Parameters voor New-Label / Set-Label uit een label van het plan."""
     p: dict[str, Any] = {'DisplayName': x['name'], 'Tooltip': (x.get('when') or x['name'])[:1000],
                          'Comment': f"Labelplan Justdata. Voorbeelden: {x.get('examples') or '-'}"[:1000],
-                         'AdvancedSettings': {'color': x.get('color') or '#00aeef'},
                          'ContentType': 'File, Email, Site, UnifiedGroup' if containers else 'File, Email'}
     kop, voet, tekst = _markering(x.get('marking') or '')
-    p['ApplyContentMarkingFooterEnabled'] = voet and bool(tekst)
-    p['ApplyContentMarkingHeaderEnabled'] = kop and bool(tekst)
+    # v2.161.11: nooit 'Enabled = False' meesturen: Microsoft wil dan toch een tekst ('The text can not be empty') en weigerde zo de hele markering
     if voet and tekst:
-        p.update(ApplyContentMarkingFooterText=tekst, ApplyContentMarkingFooterFontSize=10, ApplyContentMarkingFooterFontColor='#000000', ApplyContentMarkingFooterAlignment='Center')
+        p.update(ApplyContentMarkingFooterEnabled=True, ApplyContentMarkingFooterText=tekst, ApplyContentMarkingFooterFontSize=10, ApplyContentMarkingFooterFontColor='#000000', ApplyContentMarkingFooterAlignment='Center')
     if kop and tekst:
-        p.update(ApplyContentMarkingHeaderText=tekst, ApplyContentMarkingHeaderFontSize=10, ApplyContentMarkingHeaderFontColor='#be2828', ApplyContentMarkingHeaderAlignment='Center')
+        p.update(ApplyContentMarkingHeaderEnabled=True, ApplyContentMarkingHeaderText=tekst, ApplyContentMarkingHeaderFontSize=10, ApplyContentMarkingHeaderFontColor='#be2828', ApplyContentMarkingHeaderAlignment='Center')
     k = soort(x)
     if k['versleuteld']:
         if domeinen:   # collega's (alle domeinen van de klant) mogen alles; externen alleen lezen na aanmelden, of helemaal niet
@@ -187,8 +185,43 @@ def label_params(x: dict, domeinen: list[str], containers: bool) -> dict:
         p['EncryptionEnabled'] = False
     if containers:   # Teams, groepen en sites: privacy en gasten volgens het label
         p.update(SiteAndGroupProtectionEnabled=True, SiteAndGroupProtectionPrivacy='Private' if k['versleuteld'] or not k['gasten'] else 'Unspecified',
-                 SiteAndGroupProtectionAllowGuestsToAccess=k['gasten'])
+                 SiteAndGroupProtectionAllowAccessToGuestUsers=k['gasten'])
     return p
+
+
+# v2.161.11: hashtabellen (AdvancedSettings, Settings) via REST. Een JSON-object en een lijst 'a=b' gaven 'cannot be converted to type
+# PswsHashtable'. Volgorde van proberen; de vorm die werkt wordt onthouden.
+HT_VORMEN = ('odata', 'tekst', 'json', 'lijst')
+_HT = {'vorm': ''}
+
+
+def _ht(d: dict, vorm: str):
+    if vorm == 'odata':
+        return {'@odata.type': '#Exchange.GenericHashTable', **d}
+    if vorm == 'tekst':
+        return '@{' + '; '.join(f'{k}="{v}"' for k, v in d.items()) + '}'
+    if vorm == 'lijst':
+        return [f'{k}={v}' for k, v in d.items()]
+    return d
+
+
+def zet_ht(cp: 'Compliance', cmdlet: str, ident: str, param: str, d: dict) -> None:
+    """Set-Label / Set-LabelPolicy met een hashtabel; probeert de schrijfwijzen tot Microsoft er een accepteert."""
+    vormen = ([_HT['vorm']] if _HT['vorm'] else []) + [v for v in HT_VORMEN if v != _HT['vorm']]
+    laatste = None
+    for vorm in vormen:
+        try:
+            cp.run(cmdlet, Identity=ident, **{param: _ht(d, vorm)})
+        except ApiFout as e:
+            laatste = e
+            if re.search(r'PswsHashtable|argument transformation|Cannot convert', str(e), re.I):
+                continue
+            raise
+        if _HT['vorm'] != vorm:
+            log.info('Security & Compliance: hashtabel werkt als %s', vorm)
+            _HT['vorm'] = vorm
+        return
+    raise laatste or ApiFout('Hashtabel niet geaccepteerd.')
 
 
 def stappen(pl: dict, bestaand: list[str]) -> list[dict]:
@@ -303,17 +336,34 @@ def _kleur(x: dict) -> str:
 @api('lab.stand')
 def lab_stand(c: Ctx, b: dict) -> dict:
     labels, beleid, bron = _labels(c, vers=bool(b.get('fresh')))
-    lijst = [{'name': _naam(x), 'id': str(x.get('Guid') or x.get('ImmutableId') or ''), 'color': _kleur(x), 'tooltip': str(x.get('Tooltip') or '')[:200],
-              'encrypt': bool(x.get('EncryptionEnabled')), 'disabled': bool(x.get('Disabled'))} for x in labels if _naam(x)]
-    bel = [{'name': _naam(x), 'labels': [str(y) for y in (x.get('Labels') or x.get('ScopedLabels') or [])], 'ours': _naam(x) == BELEID,
-            'mode': str(x.get('Mode') or '')} for x in beleid if _naam(x)]
-    return {'labels': lijst, 'policies': bel, 'source': 'ipps' if bron == 'ipps' else 'graph',
+    ipps = bron == 'ipps'
+
+    def prio(x):
+        v = str(x.get('Priority') if x.get('Priority') is not None else '')
+        return int(v) if v.lstrip('-').isdigit() else 999
+    lijst = []
+    for x in sorted((y for y in labels if _naam(y)), key=prio):
+        e = label_bewerkbaar(x) if ipps else None
+        lijst.append({'name': _naam(x), 'id': str(x.get('Guid') or x.get('ImmutableId') or ''), 'color': (e or {}).get('color') or _kleur(x),
+                      'tooltip': str(x.get('Tooltip') or '')[:400], 'encrypt': bool((e or {}).get('encrypt') or x.get('EncryptionEnabled')),
+                      'disabled': bool(x.get('Disabled')), 'edit': e, 'parent': str(x.get('ParentId') or '')})
+    bel = [beleid_bewerkbaar(x, labels) for x in beleid if _naam(x)]
+    return {'labels': lijst, 'policies': bel, 'source': 'ipps' if ipps else 'graph', 'editable': ipps,
             'reason': '' if bron == 'ipps' else ('Security & Compliance PowerShell is nu niet bereikbaar; alleen lezen via Graph. Toepassen lukt dan waarschijnlijk ook niet. '
                                                  'Controleer of de GDAP-relatie de rol Compliance Administrator bevat. Melding: ' + bron[6:])}
 
 
 def _plan(c: Ctx, b: dict) -> tuple[dict, int | None, str]:
-    from .h_labelplan import INSTELLINGEN, VOORSTEL, normaal
+    from .h_labelplan import INSTELLINGEN, VOORSTEL, normaal, schoon_labels
+    if isinstance(b.get('plan'), dict):   # v2.161.11: zelf aangepast in Gevoeligheidslabels (of het plan dat nu bij de klant staat)
+        eigen = b['plan']
+        labels = [normaal(x) for x in schoon_labels(eigen.get('labels'))]
+        namen = {x['name'].lower(): x['name'] for x in labels}
+        s0 = eigen.get('settings') or {}
+        inst = {k: bool(s0.get(k, v)) if isinstance(v, bool) else v for k, v in INSTELLINGEN.items()}
+        for k in ('defaultDoc', 'defaultMail'):   # alleen een label uit dit plan, anders geen
+            inst[k] = namen.get(str(s0.get(k) or '').strip().lower(), '')
+        return {'labels': labels, 'settings': inst, 'profile': str(eigen.get('profile') or 'eigen')[:20]}, None, ''
     if b.get('projectId'):
         from .h_projectwerk import lees
         pid = int(b['projectId'])
@@ -334,14 +384,28 @@ def lab_plan(c: Ctx, b: dict) -> dict:
         bestaand = [_naam(x) for x in _labels(c)[0]]
     except ApiFout:
         bestaand = []
-    return {'plan': pl, 'projectId': pid, 'steps': stappen(pl, bestaand), 'existing': bestaand}
+    from .h_labeluitleg import van
+    nu = van(c.t.id)   # het plan dat de app eerder bij deze klant heeft toegepast (startpunt om aan te passen)
+    if nu:
+        from .h_labelplan import normaal
+        nu = {**nu, 'labels': [normaal(x) for x in nu.get('labels') or []]}
+    return {'plan': pl, 'projectId': pid, 'steps': stappen(pl, bestaand), 'existing': bestaand, 'current': nu}
 
 
 def _domeinen(c: Ctx) -> list[str]:
+    """Domeinen van de klant (= 'de eigen organisatie' bij versleuteling). v2.161.11: zijn ze bij het openen niet binnengekomen,
+    dan via Graph; anders versleutelde 'alleen eigen organisatie' voor iedereen met een account."""
     try:
-        return [d['id'] for d in c.t.domeinen if not str(d['id']).endswith('.mail.onmicrosoft.com')][:20]
+        doms = [d['id'] for d in c.t.domeinen if not str(d['id']).endswith('.mail.onmicrosoft.com')][:20]
     except Exception:  # noqa: BLE001
-        return []
+        doms = []
+    if not doms:
+        try:
+            v = c.g.get('/domains').get('value', [])
+            doms = [d['id'] for d in v if d.get('isVerified') and not str(d.get('id')).endswith('.mail.onmicrosoft.com')][:20]
+        except Exception as e:  # noqa: BLE001
+            log.info('Domeinen voor labels bij %s: %s', getattr(c.t, 'id', ''), e)
+    return doms
 
 
 GROEPEN = [   # (naam, sleutels uit label_params) - na een minimaal label los bijgewerkt, zodat één onderdeel de rest niet tegenhoudt
@@ -349,8 +413,7 @@ GROEPEN = [   # (naam, sleutels uit label_params) - na een minimaal label los bi
                    'ApplyContentMarkingFooterFontColor', 'ApplyContentMarkingFooterAlignment', 'ApplyContentMarkingHeaderText', 'ApplyContentMarkingHeaderFontSize',
                    'ApplyContentMarkingHeaderFontColor', 'ApplyContentMarkingHeaderAlignment')),
     ('versleuteling', ('EncryptionEnabled', 'EncryptionProtectionType', 'EncryptionRightsDefinitions', 'EncryptionContentExpiredOnDateInDaysOrNever', 'EncryptionOfflineAccessDays')),
-    ('kleur', ('AdvancedSettings',)),
-    ('Teams en sites', ('ContentType', 'SiteAndGroupProtectionEnabled', 'SiteAndGroupProtectionPrivacy', 'SiteAndGroupProtectionAllowGuestsToAccess')),
+    ('Teams en sites', ('ContentType', 'SiteAndGroupProtectionEnabled', 'SiteAndGroupProtectionPrivacy', 'SiteAndGroupProtectionAllowAccessToGuestUsers')),
     ('omschrijving', ('Comment',)),
 ]
 MINIMAAL = ('DisplayName', 'Tooltip')
@@ -374,12 +437,16 @@ def _met_anker(cp: Compliance, anker: str, fn):
 
 
 def label_maken(cp: Compliance, x: dict, dom: list[str], containers: bool, oud: dict | None, c: Ctx | None = None) -> dict:
-    """Eén label aanmaken of bijwerken (v2.154). 'Invalid Operation' van Microsoft zei niet welk onderdeel; nu: eerst alles in één keer,
-    lukt dat niet dan een minimaal label (naam, weergavenaam, uitleg) en daarna per onderdeel Set-Label. Lukt zelfs het minimale label
-    niet, dan nog een keer met het eigen account als anker (schrijven kan per regio anders gerouteerd worden).
-    Geeft {ok, guid, text} met per onderdeel wat er wel en niet lukte."""
+    """Eén label aanmaken of bijwerken (v2.154, v2.161.11). Eerst alles in één keer, lukt dat niet dan een minimaal label (naam,
+    weergavenaam, uitleg) en daarna per onderdeel Set-Label. Lukt zelfs het minimale label niet, dan nog een keer met het eigen account
+    als anker. Daarna de kleur (hashtabel, `zet_ht`) en `nalopen` (wat staat er echt). Geeft {ok, guid, text, partial}."""
+    k0 = soort(x)
+    if k0['versleuteld'] and (k0['intern'] or k0['externLezen']) and not dom:
+        return {'ok': False, 'guid': '', 'text': "niet opgeslagen: de domeinen van de klant zijn niet te lezen, en zonder domeinen weet Microsoft niet "
+                                                  "wie 'de eigen organisatie' is. Klik op Vernieuwen en probeer het opnieuw."}
     p = label_params(x, dom, containers)
     naam = x['name'][:64]
+    kleur = x.get('color') or '#00aeef'
 
     def nieuw(params):
         return cp.run('New-Label', Name=naam, **params)
@@ -389,10 +456,28 @@ def label_maken(cp: Compliance, x: dict, dom: list[str], containers: bool, oud: 
 
     def guid(r):
         return str((r[0] if r else {}).get('Guid') or (r[0] if r else {}).get('ImmutableId') or (oud or {}).get('Guid') or '')
+
+    weg = []   # v2.161.11: markering die er nu staat maar niet meer hoort
+    if oud and 'LabelActions' in oud:
+        oe = label_bewerkbaar(oud)
+        for pre, soorten in (('ApplyContentMarkingFooter', ('voet', 'beide')), ('ApplyContentMarkingHeader', ('kop', 'beide'))):
+            if oe['markingKind'] in soorten and not p.get(f'{pre}Enabled'):
+                weg.append((pre, oe['markingText']))
+
+    def afronden(g_: str, tekst: str, mis_: list[str]) -> dict:
+        ident = g_ or naam
+        for pre, oude in weg:
+            f = _markering_uit(cp, ident, pre, oude)
+            if f:
+                mis_.append(f"markering uitzetten ({'voettekst' if 'Footer' in pre else 'koptekst'}): {f}")
+        try:
+            zet_ht(cp, 'Set-Label', ident, 'AdvancedSettings', {'color': kleur})
+        except ApiFout as e5:
+            mis_.append(f'kleur: {str(e5)[:150]}')
+        return nalopen(cp, x, p, ident, {'ok': True, 'guid': g_, 'text': tekst}, mis_)
     try:
         r = zet(p) if oud else nieuw(p)
-        g0 = guid(r)
-        return nalopen(cp, x, p, g0 or naam, {'ok': True, 'guid': g0, 'text': 'bijgewerkt' if oud else 'aangemaakt'})
+        return afronden(guid(r), 'bijgewerkt' if oud else 'aangemaakt', [])
     except ApiFout as e:
         eerste = str(e)
     log.info("Label '%s' in één keer lukte niet (%s); nu minimaal en per onderdeel", naam, eerste[:200])
@@ -421,19 +506,16 @@ def label_maken(cp: Compliance, x: dict, dom: list[str], containers: bool, oud: 
             zet(deel)
             goed.append(titel)
         except ApiFout as e4:
-            if titel == 'kleur':   # andere schrijfwijze van een hashtable via REST
+            if titel == 'Teams en sites' and 'AllowAccessToGuestUsers' in str(e4):   # oudere naam/zonder gastenregel
                 try:
-                    zet({'AdvancedSettings': [f"color={x.get('color') or '#00aeef'}"]})
-                    goed.append(titel)
+                    zet({k: v for k, v in deel.items() if k != 'SiteAndGroupProtectionAllowAccessToGuestUsers'})
+                    goed.append(titel + ' (zonder gastenregel)')
                     continue
                 except ApiFout:
                     pass
             mis.append(f'{titel}: {str(e4)[:150]}')
     tekst = ('aangemaakt' if g else 'bijgewerkt') + (f" ({', '.join(goed)} gezet)" if goed else '')
-    if mis:
-        tekst += '; niet gelukt: ' + '; '.join(mis)
-    g = g or str(oud.get('Guid') or '')
-    return nalopen(cp, x, p, g or naam, {'ok': True, 'guid': g, 'text': tekst, 'partial': bool(mis)})
+    return afronden(g or str(oud.get('Guid') or ''), tekst, mis)
 
 
 def _acties(lab: dict) -> list[dict] | None:
@@ -471,14 +553,19 @@ def stand_label(cp: Compliance, ident: str) -> dict | None:
             'sites': 'site' in str(lab.get('ContentType') or '').lower()}
 
 
-def nalopen(cp: Compliance, x: dict, p: dict, ident: str, uit: dict) -> dict:
+def nalopen(cp: Compliance, x: dict, p: dict, ident: str, uit: dict, vooraf: list[str] | None = None) -> dict:
     """v2.161.9: Microsoft nam bij een klant de voettekst van 'Intern' niet over terwijl het label wel 'gelukt' was. Nu wordt elk label
     na het opslaan nagelezen; ontbreekt de markering of versleuteling, dan nog een keer los (eerst eenvoudig, dan volledig) en
     staat in de uitkomst wat er niet is overgenomen."""
+    vooraf = list(vooraf or [])
     st = stand_label(cp, ident)
     if st is None:
+        if vooraf:
+            return {**uit, 'partial': True, 'text': uit['text'] + '; niet gelukt: ' + '; '.join(vooraf)}
         return uit
-    mis, hersteld = [], []
+    # markering en versleuteling worden hieronder nagelezen: een eerdere fout daarover telt alleen als het echt ontbreekt
+    mis = [m for m in vooraf if not m.startswith(('markering:', 'versleuteling:'))]
+    hersteld = []
     wil = {'voet': bool(p.get('ApplyContentMarkingFooterEnabled')), 'kop': bool(p.get('ApplyContentMarkingHeaderEnabled'))}
     for deel, naam_nl in (('voet', 'voettekst'), ('kop', 'koptekst')):
         if not wil[deel] or st[deel]:
@@ -507,53 +594,47 @@ def nalopen(cp: Compliance, x: dict, p: dict, ident: str, uit: dict) -> dict:
                 mis.append('versleuteling: Microsoft nam het niet over')
         except ApiFout as e:
             mis.append(f'versleuteling: {str(e)[:150]}')
-    if p.get('SiteAndGroupProtectionEnabled') and not st['sites']:
+    if p.get('SiteAndGroupProtectionEnabled') and not st['sites'] and not any(m.startswith('Teams en sites') for m in mis):
         mis.append('Teams en sites: niet overgenomen (staan labels voor Teams, groepen en sites aan in de tenant? Entra-instelling EnableMIPLabels)')
     if mis:
         log.info("Label '%s' nagelezen, niet overgenomen: %s", x.get('name'), '; '.join(mis))
-        uit = {**uit, 'partial': True, 'text': uit['text'] + '; nagelezen, niet overgenomen: ' + '; '.join(mis)}
+        uit = {**uit, 'partial': True, 'text': uit['text'] + (f" ({', '.join(hersteld)} opnieuw gezet)" if hersteld else '') + '; niet gelukt: ' + '; '.join(mis)}
     else:
         uit = {**uit, 'text': uit['text'] + (f" (nagelezen: klopt; {', '.join(hersteld)} opnieuw gezet)" if hersteld else ' (nagelezen: klopt)')}
     return uit
 
 
 def beleid_maken(cp: Compliance, namen: list[str], inst: dict, adv: dict) -> dict:
-    """Labelbeleid aanmaken/bijwerken (v2.154): eerst alles, anders zonder instellingen en die daarna los (Settings, AdvancedSettings)."""
-    bestaat = True
+    """Labelbeleid aanmaken/bijwerken (v2.154, v2.161.11): alleen labels toevoegen die er nog niet in staan (anders 'already published'),
+    daarna de instellingen los als hashtabel (`zet_ht`)."""
+    bestaat, huidig = True, ''
     try:
-        cp.run('Get-LabelPolicy', Identity=BELEID, _timeout=_LEES)
+        r = cp.run('Get-LabelPolicy', Identity=BELEID, _timeout=_LEES)
+        b0 = r[0] if r else {}
+        huidig = ' '.join(str(y) for y in (b0.get('Labels') or b0.get('ScopedLabels') or [])).lower()
     except ApiFout as e:
         if not re.search(r'not found|niet gevonden|couldn.t be found|ManagementObjectNotFound|doesn.t exist', str(e), re.I):
             log.info('Get-LabelPolicy %s: %s', BELEID, e)
         bestaat = False
-
-    def basis(extra):
-        if bestaat:
-            return cp.run('Set-LabelPolicy', Identity=BELEID, AddLabels=namen, **extra)
-        return cp.run('New-LabelPolicy', Name=BELEID, Labels=namen, ExchangeLocation='All', Comment='Labelplan Justdata', **extra)
     wat = 'bijgewerkt' if bestaat else 'aangemaakt'
     klaar = f"{wat} voor alle medewerkers; Microsoft zet het binnen 24 uur bij iedereen klaar."
     try:
-        basis({'Settings': inst, 'AdvancedSettings': adv})
-        return {'ok': True, 'text': klaar}
-    except ApiFout as e:
-        eerste = str(e)
-    try:
-        basis({})
+        if not bestaat:
+            cp.run('New-LabelPolicy', Name=BELEID, Labels=namen, ExchangeLocation='All', Comment='Labelplan Justdata')
+        else:
+            nieuw = [n for n in namen if n.lower() not in huidig]
+            if nieuw:
+                cp.run('Set-LabelPolicy', Identity=BELEID, AddLabels=nieuw)
     except ApiFout as e2:
-        return {'ok': False, 'text': f'{eerste[:250]} (ook zonder instellingen: {str(e2)[:200]})'}
-    bestaat = True
+        if not re.search(r'already published', str(e2), re.I):
+            return {'ok': False, 'text': str(e2)[:300]}
     mis = []
-    for titel, kw in (('instellingen (standaardlabel, verplicht, reden)', {'Settings': inst}), ('standaardlabel e-mail', {'AdvancedSettings': adv})):
+    for titel, param, d in (('instellingen (standaardlabel, verplicht, reden)', 'Settings', inst), ('standaardlabel e-mail', 'AdvancedSettings', adv)):
         try:
-            cp.run('Set-LabelPolicy', Identity=BELEID, **kw)
+            zet_ht(cp, 'Set-LabelPolicy', BELEID, param, d)
         except ApiFout as e3:
-            vorm = {k: [f'{a}={b}' for a, b in v.items()] for k, v in kw.items()}   # andere schrijfwijze van een hashtable
-            try:
-                cp.run('Set-LabelPolicy', Identity=BELEID, **vorm)
-            except ApiFout:
-                mis.append(f'{titel}: {str(e3)[:150]}')
-    return {'ok': True, 'text': klaar + (f" Niet gelukt: {'; '.join(mis)}. Zet dat in Microsoft Purview bij het labelbeleid." if mis else '')}
+            mis.append(f'{titel}: {str(e3)[:150]}')
+    return {'ok': True, 'partial': bool(mis), 'text': klaar + (f" Niet gelukt: {'; '.join(mis)}. Zet dat in Microsoft Purview bij het labelbeleid." if mis else '')}
 
 
 @api('lab.toepassen')
@@ -580,7 +661,7 @@ def lab_toepassen(c: Ctx, b: dict) -> dict:
             inst['defaultlabelid'] = guids[str(s['defaultDoc']).lower()]
         adv = {'OutlookDefaultLabel': guids.get(str(s.get('defaultMail') or '').lower()) or 'None'}
         r_ = beleid_maken(cp, namen, inst, adv)
-        uit.append({'title': f"Labelbeleid '{BELEID}'", 'ok': r_['ok'], 'text': r_['text']})
+        uit.append({'title': f"Labelbeleid '{BELEID}'", 'ok': r_['ok'], 'text': r_['text'], 'partial': bool(r_.get('partial'))})
     if s.get('auto'):
         uit.append({'title': 'Automatisch labelen', 'ok': False, 'manual': True, 'text': 'Niet door de app: vraagt E5 of Purview. Stel het in Microsoft Purview in.'})
     with _SLOT:
@@ -626,3 +707,269 @@ def _na_project(c: Ctx, pid: int, uit: list[dict]) -> None:
                 API['pr.taak'](c, {'projectId': pid, 'id': taak['id'], 'status': 5})
     except Exception as e:  # noqa: BLE001 - de labels staan er; taak bijwerken is bijzaak
         log.info('Labeltaak afronden (project %s): %s', pid, e)
+
+
+# ---------------------------------------------------------------- v2.161.11: labels en labelbeleid zelf beheren (aanmaken, wijzigen, verwijderen)
+def _inst(v) -> dict:
+    """Settings/AdvancedSettings van Get-Label(Policy): dict, lijst '[k, v]' of tekst -> {sleutel (klein): waarde}."""
+    if isinstance(v, dict):
+        return {str(k).lower(): str(w) for k, w in v.items() if not str(k).startswith('@')}
+    s = ' '.join(str(y) for y in v) if isinstance(v, list) else str(v or '')
+    return {k.strip().strip('"').lower(): w.strip().strip('"') for k, w in re.findall(r'\[\s*([^,\[\]]+?)\s*,\s*([^\[\]]*?)\s*\]', s)}
+
+
+def _instelling(a: dict | None, sleutel: str) -> str:
+    for s in (a or {}).get('settings') or []:
+        if isinstance(s, dict) and str(s.get('Key') or s.get('key') or '').lower() == sleutel:
+            w = s.get('Value') if 'Value' in s else s.get('value')
+            return '' if w is None else str(w)
+    return ''
+
+
+def _sleutels(x: dict) -> set[str]:
+    return {str(v).lower() for v in (x.get('Guid'), x.get('ImmutableId'), x.get('Name'), x.get('DisplayName')) if v}
+
+
+def label_bewerkbaar(x: dict) -> dict:
+    """Get-Label -> de velden van het bewerkvenster (zelfde vorm als een label in het labelplan)."""
+    acties = _acties(x) or []
+
+    def actie(t, sub=None):
+        return next((a for a in acties if str(a.get('type') or '').lower() == t and (sub is None or str(a.get('subtype') or '').lower() == sub)), None)
+    voet, kop = actie('applycontentmarking', 'footer'), actie('applycontentmarking', 'header')
+    if voet is None and kop is None and 'LabelActions' not in x:   # zonder LabelActions: losse velden (oudere uitvoer)
+        voet = {'settings': [{'Key': 'text', 'Value': x.get('ApplyContentMarkingFooterText')}]} if x.get('ApplyContentMarkingFooterEnabled') else None
+        kop = {'settings': [{'Key': 'text', 'Value': x.get('ApplyContentMarkingHeaderText')}]} if x.get('ApplyContentMarkingHeaderEnabled') else None
+    tekst = _instelling(voet, 'text') or _instelling(kop, 'text')
+    mk = 'beide' if voet and kop else 'kop' if kop else 'voet' if voet else 'geen'
+    enc = actie('encrypt')
+    versl = enc is not None or bool(x.get('EncryptionEnabled'))
+    rechten = (json.dumps(enc) if enc else '') + ' ' + str(x.get('EncryptionRightsDefinitions') or '')
+    ext = 'toegestaan'
+    if versl:
+        laag = rechten.lower().replace('\\', '')
+        i = laag.find('authenticatedusers')
+        if i < 0:
+            ext = 'niet'
+        else:
+            stuk = re.split(r'identity|;', laag[i + 18:i + 400])[0]
+            ext = 'toegestaan' if re.search(r'(^|[^a-z])(doc)?edit([^a-z]|$)', stuk) else 'alleen lezen na aanmelden'
+    pg = actie('protectgroup')
+    gasten = None
+    if pg is not None:
+        g = _instelling(pg, 'allowaccesstoguestusers').lower()
+        gasten = None if g == '' else g != 'false'
+    elif 'SiteAndGroupProtectionAllowAccessToGuestUsers' in x:
+        gasten = bool(x.get('SiteAndGroupProtectionAllowAccessToGuestUsers'))
+    containers = 'site' in str(x.get('ContentType') or '').lower() or pg is not None
+    return {'name': _naam(x), 'color': _kleur(x) or _inst(x.get('Settings')).get('color') or '', 'when': str(x.get('Tooltip') or ''),
+            'markingKind': mk, 'markingText': tekst, 'encrypt': versl, 'external': ext, 'internalOnly': ext == 'niet',
+            'guests': gasten, 'containers': containers}
+
+
+def beleid_bewerkbaar(pol: dict, labels: list[dict]) -> dict:
+    inst = {**_inst(pol.get('Settings')), **_inst(pol.get('AdvancedSettings'))}
+    per = {k: x for x in labels for k in _sleutels(x)}
+    gekozen = []
+    for y in pol.get('Labels') or pol.get('ScopedLabels') or []:
+        lab = per.get(str(y).lower())
+        if lab and lab not in gekozen:
+            gekozen.append(lab)
+    def lid(guid):
+        lab = per.get(str(guid or '').lower())
+        return str(lab.get('Guid') or lab.get('ImmutableId') or '') if lab else ''
+    return {'name': _naam(pol), 'ours': _naam(pol) == BELEID, 'mode': str(pol.get('Mode') or ''),
+            'labels': [_naam(x) for x in gekozen], 'labelIds': [str(x.get('Guid') or x.get('ImmutableId') or '') for x in gekozen],
+            'defaultDoc': lid(inst.get('defaultlabelid')), 'defaultMail': lid(inst.get('outlookdefaultlabel')),
+            'mandatory': inst.get('mandatory', '').lower() == 'true', 'justify': inst.get('requiredowngradejustification', '').lower() == 'true'}
+
+
+def _vind(alle: list[dict], ident: str) -> dict | None:
+    ident = str(ident or '').lower()
+    return next((x for x in alle if ident and ident in _sleutels(x)), None)
+
+
+def _vergeet(c: Ctx) -> None:
+    with _SLOT:
+        _KLAAR.pop(c.t.id, None)
+
+
+def _markering_uit(cp: Compliance, ident: str, pre: str, oude_tekst: str) -> str:
+    """Koptekst of voettekst uitzetten. Microsoft wil daarbij soms toch een tekst ('The text can not be empty'): dan met de oude tekst."""
+    fout = ''
+    for vorm in ({f'{pre}Enabled': False}, {f'{pre}Enabled': False, f'{pre}Text': oude_tekst or '-'}):
+        try:
+            cp.run('Set-Label', Identity=ident, **vorm)
+            return ''
+        except ApiFout as e:
+            fout = str(e)[:150]
+    return fout
+
+
+@api('lab.label.opslaan')
+def lab_label_opslaan(c: Ctx, b: dict) -> dict:
+    """Eén label aanmaken of wijzigen in Microsoft 365 {id?, label: {name, color, when, marking, encrypt, external, internalOnly, guests},
+    containers, policy?}. Bij een nieuw label: optioneel meteen in een labelbeleid (anders ziet niemand het)."""
+    from .h_labelplan import normaal, schoon_labels
+    x = normaal(schoon_labels([b.get('label') or {}])[0])
+    cp = _ipps(c)
+    alle = cp.run('Get-Label', _timeout=_LEES)
+    lid = str(b.get('id') or '')
+    oud = _vind(alle, lid) if lid else None
+    if lid and not oud:
+        raise ApiFout('Dit label staat niet meer in Microsoft 365. Klik op Vernieuwen.')
+    dubbel = next((y for y in alle if x['name'].lower() in (_naam(y).lower(), str(y.get('Name') or '').lower())), None)
+    if dubbel is not None and dubbel is not oud:
+        raise ApiFout(f"Er bestaat al een label '{x['name']}'. Kies een andere naam of bewerk dat label.")
+    r = label_maken(cp, x, _domeinen(c), b.get('containers') is not False, oud, c)
+    tekst = r['text']
+    if r['ok'] and not oud and b.get('policy'):
+        try:
+            cp.run('Set-LabelPolicy', Identity=str(b['policy']), AddLabels=[x['name'][:64]])
+            tekst += f"; toegevoegd aan labelbeleid '{b['policy']}'"
+        except ApiFout as e:
+            if not re.search(r'already published', str(e), re.I):
+                r = {**r, 'partial': True}
+                tekst += f"; niet in labelbeleid '{b['policy']}' gezet: {str(e)[:150]}"
+    _vergeet(c)
+    c.L(f"Gevoeligheidslabel '{x['name']}' {'gewijzigd' if oud else 'aangemaakt'}: {tekst}")
+    return {**r, 'text': tekst, 'title': f"Label '{x['name']}'"}
+
+
+def _later_weghalen(c: Ctx, ident: str, naam: str) -> None:
+    """Microsoft verwerkt 'uit het labelbeleid' soms pas na een paar minuten; tot die tijd weigert Remove-Label. Dan later opnieuw."""
+    def werk():
+        for wacht in (60, 180, 300, 600, 900):
+            time.sleep(wacht)
+            try:
+                _ipps(c).run('Remove-Label', Identity=ident)
+                log.info("Label '%s' alsnog verwijderd", naam)
+                _vergeet(c)
+                return
+            except Exception as e:  # noqa: BLE001
+                log.info("Label '%s' verwijderen (later): %s", naam, str(e)[:200])
+    threading.Thread(target=werk, daemon=True, name='label-weg').start()
+
+
+@api('lab.label.weg')
+def lab_label_weg(c: Ctx, b: dict) -> dict:
+    """Label verwijderen: eerst uit elk labelbeleid halen (anders weigert Microsoft), dan Remove-Label."""
+    cp = _ipps(c)
+    alle = cp.run('Get-Label', _timeout=_LEES)
+    lab = _vind(alle, b.get('id') or b.get('name'))
+    if not lab:
+        _vergeet(c)
+        return {'ok': True, 'text': 'Het label stond al niet meer in Microsoft 365.'}
+    naam, ident = _naam(lab), str(lab.get('Guid') or lab.get('ImmutableId') or lab.get('Name'))
+    sleutels, stappen = _sleutels(lab), []
+    for pol in cp.run('Get-LabelPolicy', _timeout=_LEES):
+        if any(str(y).lower() in sleutels for y in pol.get('Labels') or pol.get('ScopedLabels') or []):
+            try:
+                cp.run('Set-LabelPolicy', Identity=_naam(pol), RemoveLabels=[str(lab.get('Name') or naam)])
+            except ApiFout as e:
+                raise ApiFout(f"Het label staat in labelbeleid '{_naam(pol)}' en kon daar niet uit worden gehaald: {str(e)[:200]}") from e
+            stappen.append(f"uit labelbeleid '{_naam(pol)}' gehaald")
+    try:
+        cp.run('Remove-Label', Identity=ident)
+        stappen.append('verwijderd')
+        tekst, later = ', '.join(stappen), False
+    except ApiFout as e:
+        if not stappen and not re.search(r'publish|policy|beleid', str(e), re.I):
+            raise
+        _later_weghalen(c, ident, naam)
+        tekst, later = ', '.join(stappen + ['Microsoft verwerkt dat nog; de app verwijdert het label de komende 30 minuten vanzelf']), True
+        log.info("Label '%s' verwijderen: eerst %s (%s)", naam, str(e)[:200], ', '.join(stappen))
+    _vergeet(c)
+    c.L(f"Gevoeligheidslabel '{naam}' verwijderd: {tekst}")
+    return {'ok': True, 'later': later, 'text': tekst[:1].upper() + tekst[1:] + '.'}
+
+
+@api('lab.label.volgorde')
+def lab_label_volgorde(c: Ctx, b: dict) -> dict:
+    """Volgorde van de labels (Priority): bovenaan = minst gevoelig. {ids: [...]}"""
+    cp = _ipps(c)
+    mis = []
+    for i, ident in enumerate([str(y) for y in b.get('ids') or []][:50]):
+        try:
+            cp.run('Set-Label', Identity=ident, Priority=i)
+        except ApiFout as e:
+            mis.append(str(e)[:150])
+    _vergeet(c)
+    if mis:
+        raise ApiFout('Volgorde niet helemaal overgenomen: ' + '; '.join(mis[:3]))
+    c.L('Volgorde gevoeligheidslabels gewijzigd')
+    return {'ok': True}
+
+
+@api('lab.beleid.opslaan')
+def lab_beleid_opslaan(c: Ctx, b: dict) -> dict:
+    """Labelbeleid aanmaken of wijzigen {name, isNew, labels: [label-id], defaultDoc, defaultMail, mandatory, justify}."""
+    naam = str(b.get('name') or '').strip()[:64]
+    if not naam:
+        raise ApiFout('Geef het labelbeleid een naam.')
+    cp = _ipps(c)
+    alle = cp.run('Get-Label', _timeout=_LEES)
+    gekozen = [lab for lab in (_vind(alle, y) for y in b.get('labels') or []) if lab]
+    if not gekozen:
+        raise ApiFout('Kies minstens één label voor dit labelbeleid.')
+    intern = [str(x.get('Name') or _naam(x)) for x in gekozen]
+    beleid = {_naam(p).lower(): p for p in cp.run('Get-LabelPolicy', _timeout=_LEES)}
+    oud = beleid.get(naam.lower())
+    if b.get('isNew') and oud:
+        raise ApiFout(f"Er bestaat al een labelbeleid '{naam}'. Kies een andere naam of bewerk dat beleid.")
+    stappen, mis = [], []
+    if not oud:
+        cp.run('New-LabelPolicy', Name=naam, Labels=intern, ExchangeLocation='All', Comment='Justdata beheer')
+        stappen.append(f"aangemaakt met {len(intern)} label{'s' if len(intern) != 1 else ''} voor alle medewerkers")
+    else:
+        nu = {str(y).lower() for y in oud.get('Labels') or oud.get('ScopedLabels') or []}
+        erbij = [n for x, n in zip(gekozen, intern) if not (_sleutels(x) & nu)]
+        gekozen_s = set().union(*(_sleutels(x) for x in gekozen))
+        eraf = []
+        for y in oud.get('Labels') or oud.get('ScopedLabels') or []:
+            lab = _vind(alle, y)
+            if str(y).lower() not in gekozen_s and not (lab and _sleutels(lab) & gekozen_s):
+                eraf.append(str(lab.get('Name') or _naam(lab)) if lab else str(y))
+        if erbij:
+            try:
+                cp.run('Set-LabelPolicy', Identity=_naam(oud), AddLabels=erbij)
+            except ApiFout as e:
+                if not re.search(r'already published', str(e), re.I):
+                    mis.append(f'labels toevoegen: {str(e)[:150]}')
+            stappen.append(f"{len(erbij)} label{'s' if len(erbij) != 1 else ''} erbij")
+        if eraf:
+            try:
+                cp.run('Set-LabelPolicy', Identity=_naam(oud), RemoveLabels=eraf)
+                stappen.append(f"{len(eraf)} label{'s' if len(eraf) != 1 else ''} eraf")
+            except ApiFout as e:
+                mis.append(f'labels weghalen: {str(e)[:150]}')
+    guid = {k: str(x.get('Guid') or x.get('ImmutableId') or '') for x in gekozen for k in _sleutels(x)}
+    doc, mail = guid.get(str(b.get('defaultDoc') or '').lower(), ''), guid.get(str(b.get('defaultMail') or '').lower(), '')
+    inst = {'requiredowngradejustification': 'true' if b.get('justify') else 'false', 'mandatory': 'true' if b.get('mandatory') else 'false',
+            'defaultlabelid': doc or 'None'}
+    for titel, param, d in (('instellingen (standaardlabel, verplicht, reden)', 'Settings', inst), ('standaardlabel e-mail', 'AdvancedSettings', {'OutlookDefaultLabel': mail or 'None'})):
+        try:
+            zet_ht(cp, 'Set-LabelPolicy', naam if not oud else _naam(oud), param, d)
+        except ApiFout as e:
+            mis.append(f'{titel}: {str(e)[:150]}')
+    _vergeet(c)
+    tekst = ', '.join(stappen + ['instellingen bijgewerkt' if not mis else '']).strip(', ') or 'bijgewerkt'
+    if mis:
+        tekst += '; niet gelukt: ' + '; '.join(mis)
+    c.L(f"Labelbeleid '{naam}': {tekst}")
+    return {'ok': True, 'partial': bool(mis), 'title': f"Labelbeleid '{naam}'",
+            'text': tekst[:1].upper() + tekst[1:] + '. Microsoft zet wijzigingen binnen 24 uur bij de medewerkers klaar.'}
+
+
+@api('lab.beleid.weg')
+def lab_beleid_weg(c: Ctx, b: dict) -> dict:
+    naam = str(b.get('name') or '').strip()
+    cp = _ipps(c)
+    try:
+        cp.run('Remove-LabelPolicy', Identity=naam)
+    except ApiFout as e:
+        if not re.search(r'not found|couldn.t be found|ManagementObjectNotFound', str(e), re.I):
+            raise
+    _vergeet(c)
+    c.L(f"Labelbeleid '{naam}' verwijderd")
+    return {'ok': True, 'text': f"Labelbeleid '{naam}' verwijderd. De labels zelf blijven bestaan; medewerkers zien ze niet meer zodra Microsoft dit heeft verwerkt (tot 24 uur)."}

@@ -147,17 +147,12 @@ def pr_labels(c: Ctx, b: dict) -> dict:
             'statuses': STATUS_NL}
 
 
-@api('pr.labels.zet')
-def pr_labels_zet(c: Ctx, b: dict) -> dict:
-    from .h_projectklant import _ik
-    from .h_projectwerk import _bewaar, _lock, lees
-    _zet_auth(c)
-    pid = int(b['projectId'])
-    pl = b.get('plan') or {}
+def schoon_labels(lijst) -> list[dict]:
+    """Labels uit de interface nalopen (labelplan van een project of eigen plan in Gevoeligheidslabels)."""
     labels = [{'name': str(x.get('name') or '').strip()[:60], 'color': str(x.get('color') or '#00aeef')[:9], 'when': str(x.get('when') or '')[:400],
                'examples': str(x.get('examples') or '')[:400], 'marking': str(x.get('marking') or '')[:120], 'encrypt': bool(x.get('encrypt')),
                'internalOnly': bool(x.get('internalOnly')), 'external': str(x.get('external') or '')[:80],
-               **({'guests': bool(x['guests'])} if x.get('guests') is not None else {})} for x in pl.get('labels') or [] if str(x.get('name') or '').strip()]
+               **({'guests': bool(x['guests'])} if x.get('guests') is not None else {})} for x in lijst or [] if str(x.get('name') or '').strip()]
     if not labels:
         raise ApiFout('Een labelplan heeft minstens één label.')
     namen = [x['name'].lower() for x in labels]
@@ -165,6 +160,17 @@ def pr_labels_zet(c: Ctx, b: dict) -> dict:
         raise ApiFout('Twee labels hebben dezelfde naam.')
     if len(labels) > 8:
         raise ApiFout('Houd het overzichtelijk: hooguit 8 labels (Microsoft raadt er 5 aan).')
+    return labels
+
+
+@api('pr.labels.zet')
+def pr_labels_zet(c: Ctx, b: dict) -> dict:
+    from .h_projectklant import _ik
+    from .h_projectwerk import _bewaar, _lock, lees
+    _zet_auth(c)
+    pid = int(b['projectId'])
+    pl = b.get('plan') or {}
+    labels = schoon_labels(pl.get('labels'))
     status = pl.get('status') if pl.get('status') in STATUS else 'concept'
     door = _ik(c)
     schoon = {'profile': str(pl.get('profile') or 'algemeen'), 'labels': labels,
