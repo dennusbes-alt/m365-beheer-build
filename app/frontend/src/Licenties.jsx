@@ -10,7 +10,7 @@ import { Filterbalk, KpiStrook, StatusPill, Uitlegblok, UitlegKnop, WbKeuze } fr
 import { VrijWaarschuwing } from './VrijeLicenties.jsx';
 
 const isTel = (x) => x && x.soort === 'telefonie';
-const wat = (x) => `${x.qty > 0 ? 'Bestellen: +' : 'Opzeggen: '}${x.qty} ${x.product}${x.termLabel && !String(x.product).includes('(') ? ` (${x.termLabel})` : ''}${x.forWho ? ` voor ${x.forWho}` : ''}`;
+const wat = (x) => `${x.upgrade ? `Upgrade van ${x.upgrade.from} naar ${x.upgrade.to}: ${x.qty > 0 ? 'nieuwe erbij +' : 'oude eraf '}` : (x.qty > 0 ? 'Bestellen: +' : 'Opzeggen: ')}${x.qty} ${x.product}${x.termLabel && !String(x.product).includes('(') ? ` (${x.termLabel})` : ''}${x.forWho ? ` voor ${x.forWho}` : ''}`;
 
 // ---------------------------------------------------------------- Telefonie (IPOne): aanvragen zoals licenties
 // Eerstelijns medewerkers weten vaak niet welk IPOne-product het moet zijn. Daarom eerst de vraag 'wat is er nodig?' en per

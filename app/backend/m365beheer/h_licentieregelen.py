@@ -151,7 +151,8 @@ def lic_regelen_voorstel(c: Ctx, b: dict) -> dict:
     meld += lk.get('messages') or []
     lic = lk.get('licenses') or []
     return {'situation': sit, 'situations': SITUATIES, 'items': regels(sit, lic, bun, tel, abo_lijst()),
-            'licenses': [{k: x.get(k) for k in ('product', 'qty', 'used', 'free', 'short')} for x in lic], 'messages': meld}
+            'licenses': [{k: x.get(k) for k in ('key', 'source', 'product', 'productId', 'term', 'short', 'qty', 'used', 'free', 'end', 'serviceId', 'until')} for x in lic],
+            'messages': meld}
 
 
 @api('lic.regelen')
@@ -184,6 +185,24 @@ def lic_regelen(c: Ctx, b: dict) -> dict:
                     r.pop('ticketId')
                 y = API['lic.aanvragen'](c, r)
                 uit.append({'title': titel, 'ok': True, 'text': ('Aangevraagd bij de directie' if r['qty'] > 0 else 'Opzegging doorgegeven aan de directie')
+                            + (f". {y['waitError']}" if (y or {}).get('waitError') else '.')})
+            elif a.get('kind') == 'upgrade':   # v2.161.8: bestaande licentie upgraden = twee gekoppelde aanvragen (oude eraf, nieuwe erbij)
+                van = a.get('from') if isinstance(a.get('from'), dict) else {}
+                n = abs(int(a.get('qty') or 0))
+                naar, oud = str(a.get('product') or '').strip(), str(van.get('product') or '').strip()
+                if not n or not naar or not oud:
+                    raise ApiFout('Kies van welke licentie naar welke licentie, en hoeveel.')
+                up = {'from': oud, 'to': naar, 'qty': n}
+                dienst = ('serviceId', 'productId', 'term', 'termLabel')
+                erbij = {**basis, 'qty': n, 'note': note, 'product': naar, 'upgrade': up, **{k: a[k] for k in dienst if a.get(k)}}
+                eraf = {**basis, 'qty': -n, 'note': note, 'product': oud, 'upgrade': up, **{k: van[k] for k in dienst if van.get(k)},
+                        **({'subscription': van['subscription']} if isinstance(van.get('subscription'), dict) else {})}
+                for r in (erbij, eraf):
+                    if not r['ticketId']:
+                        r.pop('ticketId')
+                y = API['lic.aanvragen'](c, erbij)
+                API['lic.aanvragen'](c, eraf)
+                uit.append({'title': titel, 'ok': True, 'text': f"Upgrade aangevraagd bij de directie ({n}x {oud} naar {naar})"
                             + (f". {y['waitError']}" if (y or {}).get('waitError') else '.')})
             elif a.get('kind') == 'abo':
                 if (a.get('type') or 'abonnement') == 'abonnement':

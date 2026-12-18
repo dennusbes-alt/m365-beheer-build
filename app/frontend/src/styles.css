@@ -5692,3 +5692,6 @@ button.prb-tegel:not(:disabled) { cursor: pointer; }
 /* v2.161.7: interne notitie */
 .tv-intern { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--navy); cursor: pointer; margin: 6px 0 }
 .tv-chip-intern { display: inline-block; font-size: 11px; font-weight: 700; color: #7a4a00; background: #fff1d6; border-radius: 4px; padding: 0 6px; margin-right: 6px }
+
+/* v2.161.8: bestaande licentie upgraden (LicentieRegelen.jsx) */
+.lr-upgrade { display: grid; gap: 4px } .lr-sub { font-size: 12.5px; font-weight: 700; color: var(--mu); margin-top: 4px }

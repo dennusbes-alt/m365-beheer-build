@@ -85,7 +85,10 @@ def opzegbaar(term: str, eind: str = '') -> str:
 def wijziging_tekst(o: dict, fase: str, wie: str = '', extra: list | None = None) -> tuple[str, str]:
     """(titel, tekst) van de notitie bij een bestelling of opzegging. fase: aangevraagd | opgepakt | verwerkt."""
     qty = int(o.get('qty') or 0)
+    up = o.get('upgrade') if isinstance(o.get('upgrade'), dict) else None
     actie = ('Bestellen' if qty > 0 else 'Opzeggen') if fase != 'verwerkt' else ('Besteld' if qty > 0 else 'Opgezegd')
+    if up:   # v2.161.8: onderdeel van een upgrade (twee aanvragen: oude eraf, nieuwe erbij)
+        actie = 'Upgrade' if fase != 'verwerkt' else 'Geupgraded'
     soort = 'Telefonie (IPOne)' if is_tel(o) else 'Licentie (Pax8)'
     sub = o.get('subscription') or {}
     term = str(o.get('term') or sub.get('term') or '')
@@ -93,11 +96,17 @@ def wijziging_tekst(o: dict, fase: str, wie: str = '', extra: list | None = None
     vorm = TERM_UITLEG.get(term)
     regels = [f"{soort.upper()} - {actie.upper()} ({qty:+d})",
               f"Product: {o.get('product') or ''}"]
+    if up:
+        regels.append(f"Upgrade: {up.get('qty') or abs(qty)}x van {up.get('from') or ''} naar {up.get('to') or ''}. In Pax8 het lopende abonnement omzetten "
+                      "(upgrade), niet los opzeggen en opnieuw bestellen. Er is een aparte aanvraag voor de oude (eraf) en de nieuwe licentie (erbij), "
+                      "zodat het contract voor allebei klopt.")
     if vorm:
         regels.append(f"Vorm: {vorm[0]} ({vorm[1]})")
     elif o.get('termLabel'):
         regels.append(f"Vorm: {o['termLabel']}")
-    if qty < 0 and not is_tel(o):
+    if qty < 0 and not is_tel(o) and up:
+        regels.append('Looptijd: bij een upgrade loopt het abonnement door in de nieuwe licentie; Microsoft staat upgraden binnen de looptijd toe.')
+    elif qty < 0 and not is_tel(o):
         regels.append(f"Looptijd: {opzegbaar(term, eind)}")
         if sub.get('qty') is not None and fase != 'verwerkt':
             regels.append(f"Nu bij de klant: {sub.get('qty')} stuks" + (f" ({sub.get('used')} in gebruik, {sub.get('free')} vrij)" if sub.get('used') is not None else '')
@@ -117,7 +126,9 @@ def wijziging_tekst(o: dict, fase: str, wie: str = '', extra: list | None = None
         regels.append(f"Voor: {o['forWho']}")
     if o.get('company'):
         regels.append(f"Klant: {o['company']}")
-    if fase == 'aangevraagd':
+    if fase == 'aangevraagd' and up:
+        regels.append(f"Status: aangevraagd door {o.get('by') or wie}; de directie voert de upgrade uit in {bron(o)} en past het contract aan.")
+    elif fase == 'aangevraagd':
         regels.append(f"Status: aangevraagd door {o.get('by') or wie}; de directie {'bestelt' if qty > 0 else 'zegt op'} in {bron(o)} en past het contract aan.")
     elif fase == 'opgepakt':
         regels.append(f"Status: opgepakt door {wie}; wordt {'besteld' if qty > 0 else 'opgezegd'} in {bron(o)}.")
@@ -126,7 +137,8 @@ def wijziging_tekst(o: dict, fase: str, wie: str = '', extra: list | None = None
     regels += [x for x in (extra or []) if x]
     if o.get('note'):
         regels.append(f"Opmerking: {o['note']}")
-    titel = f"{'Telefonie' if is_tel(o) else 'Licentie'} {actie.lower()}: {qty:+d} {o.get('product') or ''}"[:250]
+    titel = (f"Licentie {'upgrade' if fase != 'verwerkt' else 'geupgraded'} ({'oude eraf' if qty < 0 else 'nieuwe erbij'}): {qty:+d} {o.get('product') or ''}" if up
+             else f"{'Telefonie' if is_tel(o) else 'Licentie'} {actie.lower()}: {qty:+d} {o.get('product') or ''}")[:250]
     return titel, '\n'.join(regels)
 
 
@@ -226,6 +238,9 @@ def lic_aanvragen(c: Ctx, b: dict) -> dict:
     if b.get('serviceId'):   # gekozen uit de Pax8-licenties: product, termijn en de Autotask-dienst liggen vast
         o.update(serviceId=int(b['serviceId']), productId=str(b.get('productId') or ''), term=str(b.get('term') or ''),
                  termLabel=str(b.get('termLabel') or '')[:80])
+    up = b.get('upgrade')
+    if isinstance(up, dict) and up.get('from') and up.get('to'):   # v2.161.8: hoort bij een upgrade (oude eraf + nieuwe erbij)
+        o['upgrade'] = {'from': str(up['from'])[:150], 'to': str(up['to'])[:150], 'qty': abs(int(up.get('qty') or qty or 0))}
     ab = b.get('subscription')
     if isinstance(ab, dict):   # ophogen of minderen: precies dit lopende abonnement (voor wie het in Pax8 doet)
         o['subscription'] = {k_: ab.get(k_) for k_ in ('key', 'source', 'qty', 'used', 'free', 'end')}
@@ -233,7 +248,7 @@ def lic_aanvragen(c: Ctx, b: dict) -> dict:
             o.update(productId=str(ab['productId']), term=str(ab.get('term') or ''), termLabel=str(ab.get('termLabel') or '')[:80])
         if ab.get('term') and not o.get('term'):
             o['term'] = str(ab.get('term'))
-        if qty < 0:
+        if qty < 0 and not o.get('upgrade'):
             o['until'] = opzegbaar(str(ab.get('term') or o.get('term') or ''), str(ab.get('end') or ''))   # ook voor het overzicht en Ready to Invoice
     nu_ = b.get('newUser')
     if isinstance(nu_, dict) and (nu_.get('given') or nu_.get('sur')):   # nieuwe medewerker: na het bestellen verder met aanmaken
