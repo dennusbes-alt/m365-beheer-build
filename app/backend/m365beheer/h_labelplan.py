@@ -29,24 +29,37 @@ from .h_backup import _zet_auth
 log = logging.getLogger('m365beheer')
 
 # kleur, naam, wanneer, voorbeelden, bescherming
-_L = lambda naam, kleur, wanneer, voorbeelden, markering='', versleuteld=False, intern=False, extern='toegestaan': {  # noqa: E731
-    'name': naam, 'color': kleur, 'when': wanneer, 'examples': voorbeelden, 'marking': markering, 'encrypt': versleuteld, 'internalOnly': intern, 'external': extern}
+_L = lambda naam, kleur, wanneer, voorbeelden, markering='', versleuteld=False, intern=False, extern='toegestaan', gasten=True: {  # noqa: E731
+    'name': naam, 'color': kleur, 'when': wanneer, 'examples': voorbeelden, 'marking': markering, 'encrypt': versleuteld, 'internalOnly': intern, 'external': extern,
+    'guests': gasten}
+
+
+def normaal(x: dict) -> dict:
+    """v2.161.9 (Microsoft-standaard, keuze Justdata): 'alleen met aanmelden' bij delen met externen betekent versleuteld (collega's
+    bewerken, externen alleen lezen na aanmelden); zonder versleuteling deed het niets. Intern: Teams en sites zonder gasten.
+    Ook voor labelplannen die al bewaard zijn."""
+    x = dict(x)
+    if 'aanmeld' in str(x.get('external') or '').lower() and not x.get('internalOnly'):
+        x['encrypt'] = True
+    if x.get('guests') is None or x.get('internalOnly'):
+        x['guests'] = not x.get('internalOnly') and str(x.get('name') or '').strip().lower() != 'intern'
+    return x
 
 VOORSTEL = {
     'zorg': [
         _L('Openbaar', '#1b8a55', 'Informatie die iedereen mag zien en die al openbaar is.', 'Folders, website-teksten, vacatures, openingstijden.'),
         _L('Intern', '#00aeef', 'Gewone werkinformatie voor collega\'s; geen persoonsgegevens van cliënten of patiënten.', 'Werkroosters, interne nieuwsbrief, notulen teamoverleg.',
-           'Voettekst "Intern"'),
+           'Voettekst "Intern"', gasten=False),
         _L('Vertrouwelijk', '#c87800', 'Gevoelige bedrijfsinformatie of persoonsgegevens van medewerkers.', 'Contracten, personeelsdossiers, financiële overzichten, offertes.',
-           'Voettekst "Vertrouwelijk"', False, False, 'alleen met aanmelden'),
+           'Voettekst "Vertrouwelijk"', True, False, 'alleen lezen na aanmelden'),
         _L('Medisch', '#be2828', 'Alles met gegevens over de gezondheid of zorg van een cliënt of patiënt, of een BSN.', 'Verwijsbrieven, behandelverslagen, uitslagen, '
            'zorgplannen, overzichten met BSN.', 'Kop- en voettekst "Medisch - vertrouwelijk"', True, False, 'alleen met aanmelden (versleuteld)'),
     ],
     'algemeen': [
         _L('Openbaar', '#1b8a55', 'Informatie die iedereen mag zien.', 'Brochures, website-teksten, persberichten.'),
-        _L('Intern', '#00aeef', 'Gewone werkinformatie voor collega\'s.', 'Werkinstructies, planning, notulen.', 'Voettekst "Intern"'),
+        _L('Intern', '#00aeef', 'Gewone werkinformatie voor collega\'s.', 'Werkinstructies, planning, notulen.', 'Voettekst "Intern"', gasten=False),
         _L('Vertrouwelijk', '#c87800', 'Gevoelige informatie: klanten, personeel, financiën.', 'Offertes, contracten, personeelsdossiers, klantgegevens.',
-           'Voettekst "Vertrouwelijk"', False, False, 'alleen met aanmelden'),
+           'Voettekst "Vertrouwelijk"', True, False, 'alleen lezen na aanmelden'),
         _L('Strikt vertrouwelijk', '#be2828', 'Informatie die grote schade geeft als ze uitlekt; alleen voor een kleine groep.', 'Directiestukken, fusies, beveiligingsrapporten, '
            'wachtwoordoverzichten.', 'Kop- en voettekst "Strikt vertrouwelijk"', True, True, 'niet toegestaan'),
     ],
@@ -143,7 +156,8 @@ def pr_labels_zet(c: Ctx, b: dict) -> dict:
     pl = b.get('plan') or {}
     labels = [{'name': str(x.get('name') or '').strip()[:60], 'color': str(x.get('color') or '#00aeef')[:9], 'when': str(x.get('when') or '')[:400],
                'examples': str(x.get('examples') or '')[:400], 'marking': str(x.get('marking') or '')[:120], 'encrypt': bool(x.get('encrypt')),
-               'internalOnly': bool(x.get('internalOnly')), 'external': str(x.get('external') or '')[:80]} for x in pl.get('labels') or [] if str(x.get('name') or '').strip()]
+               'internalOnly': bool(x.get('internalOnly')), 'external': str(x.get('external') or '')[:80],
+               **({'guests': bool(x['guests'])} if x.get('guests') is not None else {})} for x in pl.get('labels') or [] if str(x.get('name') or '').strip()]
     if not labels:
         raise ApiFout('Een labelplan heeft minstens één label.')
     namen = [x['name'].lower() for x in labels]

@@ -65,7 +65,7 @@ export default function Labels() {
           <div className="btns" style={{ marginTop: 10 }}><Btn v="p" icon={Wand2} disabled={bezig} onClick={toepassen}>In Microsoft 365 zetten</Btn></div>
         </>}
         {uit && <div className="lab-uit">{uit.results.map((u, i) => (
-          <div key={i} className={u.ok ? 'ok' : u.manual ? 'hand' : 'fout'}>{u.ok ? <CheckCircle2 size={15} /> : <CircleAlert size={15} />}<span><b>{u.title}</b> {u.text}</span></div>))}</div>}
+          <div key={i} className={u.ok && !u.partial ? 'ok' : u.manual || u.partial ? 'hand' : 'fout'}>{u.ok && !u.partial ? <CheckCircle2 size={15} /> : <CircleAlert size={15} />}<span><b>{u.title}</b> {u.text}</span></div>))}</div>}
       </section>
 
       {((d && !d.error && d.labels.length > 0) || uit?.ok > 0) && <section className="lab-kaart">

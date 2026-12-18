@@ -7132,6 +7132,10 @@ class _NepIpps:
             naam = p.get('Name') or next((x['Name'] for x in self.labels.values() if x['Guid'] == p.get('Identity')), p.get('Identity'))
             x = self.labels.get(naam.lower()) or {'Name': naam, 'Guid': 'g-' + _u.uuid4().hex[:8]}
             x.update({k: v for k, v in p.items() if k not in ('Identity', 'Name')})
+            import json as _j   # zoals Get-Label: LabelActions als lijst JSON-teksten (v2.161.9: nalezen)
+            x['LabelActions'] = [_j.dumps({'Type': 'applycontentmarking', 'SubType': sub, 'Settings': [{'Key': 'text', 'Value': x.get(f'ApplyContentMarking{pre}Text', '')}]})
+                                 for pre, sub in (('Footer', 'footer'), ('Header', 'header')) if x.get(f'ApplyContentMarking{pre}Enabled')] + \
+                                ([_j.dumps({'Type': 'encrypt', 'SubType': None, 'Settings': []})] if x.get('EncryptionEnabled') else [])
             self.labels[naam.lower()] = x
             return [x]
         if cmdlet == 'Get-LabelPolicy':

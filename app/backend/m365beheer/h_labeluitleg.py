@@ -48,12 +48,19 @@ def _effect(x: dict) -> str:
     d = []
     if x.get('marking'):
         d.append(f"je ziet {x['marking'][0].lower() + x['marking'][1:]}" if x['marking'][:1].isupper() else f"je ziet {x['marking']}")
+    ext = str(x.get('external') or '')
     if x.get('internalOnly'):
         d.append('alleen collega\'s binnen de organisatie kunnen het openen')
+    elif x.get('encrypt') and 'aanmeld' in ext.lower():
+        d.append('het wordt versleuteld: collega\'s kunnen het openen en bewerken, mensen buiten de organisatie alleen lezen '
+                 'nadat ze zich aanmelden met hun e-mailadres')
+        ext = ''
     elif x.get('encrypt'):
         d.append('het wordt versleuteld: alleen wie aangemeld is en rechten heeft kan het openen')
-    if x.get('external') and not x.get('internalOnly'):
-        d.append(f"delen met externen: {x['external']}")
+    if ext and not x.get('internalOnly'):
+        d.append(f"delen met externen: {ext}")
+    if x.get('guests') is False and not x.get('internalOnly'):
+        d.append('Teams en SharePoint-sites met dit label: geen gasten van buiten')
     return '; '.join(d) or 'geen markering of versleuteling: het label laat alleen zien hoe gevoelig het is'
 
 

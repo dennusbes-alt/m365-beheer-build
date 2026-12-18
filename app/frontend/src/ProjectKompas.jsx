@@ -152,10 +152,11 @@ function LabelVenster({ ctx, doe, close }) {
         <label className="f">Voorbeelden</label><input value={x.examples} onChange={(e) => zetL(i, 'examples', e.target.value)} />
         <div className="kp-label-2">
           <div><label className="f">Markering op document/mail</label><input value={x.marking} onChange={(e) => zetL(i, 'marking', e.target.value)} placeholder="Bijv. voettekst Vertrouwelijk" /></div>
-          <div><label className="f">Delen met externen</label><input value={x.external} onChange={(e) => zetL(i, 'external', e.target.value)} placeholder="toegestaan / alleen met aanmelden / niet" /></div>
+          <div><label className="f">Delen met externen</label><input value={x.external} onChange={(e) => zetL(i, 'external', e.target.value)} placeholder="toegestaan / alleen lezen na aanmelden / niet" title="'alleen lezen na aanmelden' = versleuteld: collega's bewerken, externen alleen lezen na aanmelden; 'niet' = alleen de eigen organisatie" /></div>
         </div>
         <label className="check"><input type="checkbox" checked={x.encrypt} onChange={(e) => zetL(i, 'encrypt', e.target.checked)} /> Versleutelen (alleen bevoegden kunnen openen)</label>
         <label className="check"><input type="checkbox" checked={x.internalOnly} onChange={(e) => zetL(i, 'internalOnly', e.target.checked)} /> Alleen binnen de organisatie</label>
+        <label className="check"><input type="checkbox" checked={x.internalOnly || x.guests === false || (x.guests == null && /^intern$/i.test((x.name || '').trim()))} disabled={x.internalOnly} onChange={(e) => zetL(i, 'guests', !e.target.checked)} /> Teams en SharePoint-sites met dit label: geen gasten</label>
       </div>))}
       {pl.labels.length < 8 && <button type="button" className="kp-label nieuw" onClick={() => setPl({ ...pl, labels: [...pl.labels, { name: '', color: '#00aeef', when: '', examples: '', marking: '', encrypt: false, internalOnly: false, external: '' }] })}><Plus size={16} /> Label toevoegen</button>}
     </div>

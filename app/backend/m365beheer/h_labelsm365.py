@@ -17,6 +17,7 @@ Microsoft publiceert labels en beleid binnen 24 uur bij de gebruikers. NIET gete
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 import threading
@@ -32,6 +33,7 @@ from .context import Ctx, api
 log = logging.getLogger('m365beheer')
 BELEID = 'Justdata - Gevoeligheidslabels'
 RECHTEN = 'VIEW,VIEWRIGHTSDATA,DOCEDIT,EDIT,PRINT,EXTRACT,REPLY,REPLYALL,FORWARD,OBJMODEL'
+EXTERN_LEZEN = 'VIEW,VIEWRIGHTSDATA,REPLY,REPLYALL'   # externen na aanmelden: alleen lezen en antwoorden
 TAAK_RE = r'gevoeligheidslabel|sensitivity label|\blabels?\b|classificatie'
 
 
@@ -147,6 +149,19 @@ def _markering(tekst: str) -> tuple[bool, bool, str]:
     return kop, voet, tekst_[:100]
 
 
+def soort(x: dict) -> dict:
+    """Wat een label doet (v2.161.9, Microsoft-standaard). 'Delen met externen' uit het plan telt mee:
+    'niet' = alleen de eigen organisatie, 'alleen met aanmelden' = versleuteld, collega's bewerken en externen lezen na aanmelden
+    (zo stond het al in het plan, maar zonder versleuteling deed het niets). Intern: Teams en sites zonder gasten."""
+    ext = str(x.get('external') or '').strip().lower()
+    intern = bool(x.get('internalOnly')) or ext in ('niet', 'niet toegestaan', 'nee')
+    lezen = not intern and 'aanmeld' in ext
+    gasten = x.get('guests')
+    if gasten is None:
+        gasten = not intern and str(x.get('name') or '').strip().lower() != 'intern'
+    return {'versleuteld': bool(x.get('encrypt')) or intern or lezen, 'intern': intern, 'externLezen': lezen, 'gasten': bool(gasten) and not intern}
+
+
 def label_params(x: dict, domeinen: list[str], containers: bool) -> dict:
     """Parameters voor New-Label / Set-Label uit een label van het plan."""
     p: dict[str, Any] = {'DisplayName': x['name'], 'Tooltip': (x.get('when') or x['name'])[:1000],
@@ -160,15 +175,19 @@ def label_params(x: dict, domeinen: list[str], containers: bool) -> dict:
         p.update(ApplyContentMarkingFooterText=tekst, ApplyContentMarkingFooterFontSize=10, ApplyContentMarkingFooterFontColor='#000000', ApplyContentMarkingFooterAlignment='Center')
     if kop and tekst:
         p.update(ApplyContentMarkingHeaderText=tekst, ApplyContentMarkingHeaderFontSize=10, ApplyContentMarkingHeaderFontColor='#be2828', ApplyContentMarkingHeaderAlignment='Center')
-    if x.get('encrypt') or x.get('internalOnly'):
-        wie = [f'{d}:{RECHTEN}' for d in domeinen] if x.get('internalOnly') and domeinen else [f'AuthenticatedUsers:{RECHTEN}']
+    k = soort(x)
+    if k['versleuteld']:
+        if domeinen:   # collega's (alle domeinen van de klant) mogen alles; externen alleen lezen na aanmelden, of helemaal niet
+            wie = [f'{d}:{RECHTEN}' for d in domeinen] + ([] if k['intern'] else [f"AuthenticatedUsers:{EXTERN_LEZEN if k['externLezen'] else RECHTEN}"])
+        else:
+            wie = [f'AuthenticatedUsers:{RECHTEN}']
         p.update(EncryptionEnabled=True, EncryptionProtectionType='Template', EncryptionRightsDefinitions=';'.join(wie),
                  EncryptionContentExpiredOnDateInDaysOrNever='Never', EncryptionOfflineAccessDays=-1)
     else:
         p['EncryptionEnabled'] = False
-    if containers:   # Teams, groepen en sites: privacy en extern delen volgens het label
-        p.update(SiteAndGroupProtectionEnabled=True, SiteAndGroupProtectionPrivacy='Private' if (x.get('encrypt') or x.get('internalOnly')) else 'Unspecified',
-                 SiteAndGroupProtectionAllowGuestsToAccess=not x.get('internalOnly'))
+    if containers:   # Teams, groepen en sites: privacy en gasten volgens het label
+        p.update(SiteAndGroupProtectionEnabled=True, SiteAndGroupProtectionPrivacy='Private' if k['versleuteld'] or not k['gasten'] else 'Unspecified',
+                 SiteAndGroupProtectionAllowGuestsToAccess=k['gasten'])
     return p
 
 
@@ -178,7 +197,10 @@ def stappen(pl: dict, bestaand: list[str]) -> list[dict]:
     s = pl.get('settings') or {}
     uit = []
     for x in pl.get('labels') or []:
-        bits = [x.get('marking') or '', 'versleuteld' if x.get('encrypt') else '', 'alleen binnen de organisatie' if x.get('internalOnly') else '']
+        k = soort(x)
+        bits = [x.get('marking') or '', 'versleuteld' if k['versleuteld'] else '',
+                'alleen binnen de organisatie' if k['intern'] else 'externen alleen lezen na aanmelden' if k['externLezen'] else '',
+                'Teams en sites zonder gasten' if not k['gasten'] and not k['intern'] else '']
         uit.append({'key': 'label:' + x['name'], 'title': f"Label '{x['name']}' {'bijwerken' if x['name'].lower() in best else 'aanmaken'}",
                     'text': ', '.join(b for b in bits if b) or 'alleen het label (geen markering of versleuteling)', 'color': x.get('color')})
     inst = [f"standaardlabel documenten: {s.get('defaultDoc') or 'geen'}", f"standaardlabel e-mail: {s.get('defaultMail') or 'geen'}",
@@ -291,7 +313,7 @@ def lab_stand(c: Ctx, b: dict) -> dict:
 
 
 def _plan(c: Ctx, b: dict) -> tuple[dict, int | None, str]:
-    from .h_labelplan import INSTELLINGEN, VOORSTEL
+    from .h_labelplan import INSTELLINGEN, VOORSTEL, normaal
     if b.get('projectId'):
         from .h_projectwerk import lees
         pid = int(b['projectId'])
@@ -300,9 +322,9 @@ def _plan(c: Ctx, b: dict) -> tuple[dict, int | None, str]:
             raise ApiFout('Dit project heeft nog geen labelplan.')
         if pl.get('status') not in ('akkoord', 'geinstrueerd'):
             raise ApiFout('De klant heeft het labelplan nog niet goedgekeurd. Stuur het eerst naar de klant en zet het op "Klant is akkoord".')
-        return pl, pid, str(b.get('projectName') or '')
+        return {**pl, 'labels': [normaal(x) for x in pl.get('labels') or []]}, pid, str(b.get('projectName') or '')
     prof = 'zorg' if b.get('profile') == 'zorg' else 'algemeen'
-    return {'labels': VOORSTEL[prof], 'settings': dict(INSTELLINGEN), 'profile': prof}, None, ''
+    return {'labels': [normaal(x) for x in VOORSTEL[prof]], 'settings': dict(INSTELLINGEN), 'profile': prof}, None, ''
 
 
 @api('lab.plan')
@@ -369,7 +391,8 @@ def label_maken(cp: Compliance, x: dict, dom: list[str], containers: bool, oud: 
         return str((r[0] if r else {}).get('Guid') or (r[0] if r else {}).get('ImmutableId') or (oud or {}).get('Guid') or '')
     try:
         r = zet(p) if oud else nieuw(p)
-        return {'ok': True, 'guid': guid(r), 'text': 'bijgewerkt' if oud else 'aangemaakt'}
+        g0 = guid(r)
+        return nalopen(cp, x, p, g0 or naam, {'ok': True, 'guid': g0, 'text': 'bijgewerkt' if oud else 'aangemaakt'})
     except ApiFout as e:
         eerste = str(e)
     log.info("Label '%s' in één keer lukte niet (%s); nu minimaal en per onderdeel", naam, eerste[:200])
@@ -409,7 +432,89 @@ def label_maken(cp: Compliance, x: dict, dom: list[str], containers: bool, oud: 
     tekst = ('aangemaakt' if g else 'bijgewerkt') + (f" ({', '.join(goed)} gezet)" if goed else '')
     if mis:
         tekst += '; niet gelukt: ' + '; '.join(mis)
-    return {'ok': True, 'guid': g or str(oud.get('Guid') or ''), 'text': tekst, 'partial': bool(mis)}
+    g = g or str(oud.get('Guid') or '')
+    return nalopen(cp, x, p, g or naam, {'ok': True, 'guid': g, 'text': tekst, 'partial': bool(mis)})
+
+
+def _acties(lab: dict) -> list[dict] | None:
+    """LabelActions van Get-Label (lijst JSON-teksten) als dicts; None = het veld ontbreekt (dan niet te controleren)."""
+    if 'LabelActions' not in lab:
+        return None
+    uit = []
+    for a in lab.get('LabelActions') or []:
+        try:
+            a = json.loads(a) if isinstance(a, str) else a
+        except ValueError:
+            continue
+        if isinstance(a, dict):
+            uit.append({str(k).lower(): v for k, v in a.items()})
+    return uit
+
+
+def stand_label(cp: Compliance, ident: str) -> dict | None:
+    """Wat Microsoft echt bij het label heeft staan: voettekst, koptekst, versleuteling, Teams en sites (None = niet te lezen)."""
+    try:
+        r = cp.run('Get-Label', Identity=ident, _timeout=_LEES)
+    except ApiFout as e:
+        log.info('Label %s nalezen lukte niet: %s', ident, str(e)[:200])
+        return None
+    lab = next((x for x in r if ident in (str(x.get('Guid') or ''), str(x.get('ImmutableId') or ''), _naam(x), str(x.get('Name') or ''))), r[0] if len(r) == 1 else None)
+    if not lab:
+        return None
+    acties = _acties(lab)
+    if acties is None:
+        log.info('Label nalezen: geen LabelActions; velden %s', sorted(lab.keys())[:60])
+        return None
+    sub = {str(a.get('subtype') or '').lower() for a in acties if str(a.get('type') or '').lower() == 'applycontentmarking'}
+    return {'voet': 'footer' in sub, 'kop': 'header' in sub,
+            'versleuteld': any(str(a.get('type') or '').lower() == 'encrypt' for a in acties) or bool(lab.get('EncryptionEnabled')),
+            'sites': 'site' in str(lab.get('ContentType') or '').lower()}
+
+
+def nalopen(cp: Compliance, x: dict, p: dict, ident: str, uit: dict) -> dict:
+    """v2.161.9: Microsoft nam bij een klant de voettekst van 'Intern' niet over terwijl het label wel 'gelukt' was. Nu wordt elk label
+    na het opslaan nagelezen; ontbreekt de markering of versleuteling, dan nog een keer los (eerst eenvoudig, dan volledig) en
+    staat in de uitkomst wat er niet is overgenomen."""
+    st = stand_label(cp, ident)
+    if st is None:
+        return uit
+    mis, hersteld = [], []
+    wil = {'voet': bool(p.get('ApplyContentMarkingFooterEnabled')), 'kop': bool(p.get('ApplyContentMarkingHeaderEnabled'))}
+    for deel, naam_nl in (('voet', 'voettekst'), ('kop', 'koptekst')):
+        if not wil[deel] or st[deel]:
+            continue
+        pre = 'ApplyContentMarkingFooter' if deel == 'voet' else 'ApplyContentMarkingHeader'
+        fout = ''
+        for vorm in ({f'{pre}Enabled': True, f'{pre}Text': p[f'{pre}Text']}, {k: v for k, v in p.items() if k.startswith(pre)}):
+            try:
+                cp.run('Set-Label', Identity=ident, **vorm)
+            except ApiFout as e:
+                fout = str(e)[:150]
+                continue
+            st2 = stand_label(cp, ident)
+            if st2 and st2[deel]:
+                fout = ''
+                hersteld.append(naam_nl)
+                break
+            fout = fout or 'Microsoft nam het niet over'
+        if fout:
+            mis.append(f'{naam_nl}: {fout}')
+    if p.get('EncryptionEnabled') and not st['versleuteld']:
+        try:
+            cp.run('Set-Label', Identity=ident, **{k: v for k, v in p.items() if k.startswith('Encryption')})
+            st3 = stand_label(cp, ident)
+            if st3 and not st3['versleuteld']:
+                mis.append('versleuteling: Microsoft nam het niet over')
+        except ApiFout as e:
+            mis.append(f'versleuteling: {str(e)[:150]}')
+    if p.get('SiteAndGroupProtectionEnabled') and not st['sites']:
+        mis.append('Teams en sites: niet overgenomen (staan labels voor Teams, groepen en sites aan in de tenant? Entra-instelling EnableMIPLabels)')
+    if mis:
+        log.info("Label '%s' nagelezen, niet overgenomen: %s", x.get('name'), '; '.join(mis))
+        uit = {**uit, 'partial': True, 'text': uit['text'] + '; nagelezen, niet overgenomen: ' + '; '.join(mis)}
+    else:
+        uit = {**uit, 'text': uit['text'] + (f" (nagelezen: klopt; {', '.join(hersteld)} opnieuw gezet)" if hersteld else ' (nagelezen: klopt)')}
+    return uit
 
 
 def beleid_maken(cp: Compliance, namen: list[str], inst: dict, adv: dict) -> dict:
@@ -467,7 +572,7 @@ def lab_toepassen(c: Ctx, b: dict) -> dict:
     for x in pl.get('labels') or []:
         r_ = label_maken(cp, x, dom, containers, bestaand.get(x['name'].lower()), c)
         guids[x['name'].lower()] = r_['guid']
-        uit.append({'title': f"Label '{x['name']}'", 'ok': r_['ok'], 'text': r_['text']})
+        uit.append({'title': f"Label '{x['name']}'", 'ok': r_['ok'], 'text': r_['text'], 'partial': bool(r_.get('partial'))})
     namen = [x['name'] for x in pl.get('labels') or [] if guids.get(x['name'].lower()) is not None and any(u['ok'] and u['title'] == f"Label '{x['name']}'" for u in uit)]
     if namen:
         inst = {'requiredowngradejustification': 'true' if s.get('justify') else 'false', 'mandatory': 'true' if s.get('mandatory') else 'false'}
