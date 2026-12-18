@@ -90,6 +90,32 @@ def _fout(e: ApiFout) -> str:
     return t
 
 
+LANDCODE = {'NL': '31', 'BE': '32', 'DE': '49', 'LU': '352', 'FR': '33', 'GB': '44', 'UK': '44', 'ES': '34', 'IT': '39', 'AT': '43', 'CH': '41', 'DK': '45',
+            'SE': '46', 'NO': '47', 'PL': '48', 'IE': '353', 'PT': '351', 'US': '1', 'CA': '1'}
+
+
+def tel_varianten(nummer: str, land: str = 'NL') -> list[str]:
+    """v2.161.13: Pax8 weigert telefoonnummers met spaties of streepjes ('Invalid phone number', ook bij +31 299 235 205). Geeft de schrijfwijzen
+    om te proberen: internationaal zonder tekens (+31299235205) eerst, dan alleen cijfers met landcode, dan nationaal (0299235205), dan het origineel."""
+    t = str(nummer or '').strip()
+    t = re.split(r'(?i)\s*(?:toestel|tst\.?|ext\.?|x)\s*\d+$', t)[0]   # toestelnummer eraf
+    cijfers = re.sub(r'\D', '', t)
+    if not cijfers:
+        return [t] if t else []
+    lc = LANDCODE.get((land or 'NL').upper()[:2], '31')
+    if t.startswith('+'):
+        intl = cijfers
+    elif cijfers.startswith('00'):
+        intl = cijfers[2:]
+    elif cijfers.startswith('0'):
+        intl = lc + cijfers[1:]
+    else:
+        intl = cijfers if cijfers.startswith(lc) and len(cijfers) > 9 else lc + cijfers
+    nationaal = '0' + intl[len(lc):] if intl.startswith(lc) else ''
+    uit = ['+' + intl, intl, nationaal, t]
+    return [x for i, x in enumerate(uit) if x and x not in uit[:i]]
+
+
 VERTALING = [
     ('domain already exists', 'dit websiteadres (domein) staat al bij een ander bedrijf in Pax8'),
     ('website', 'het websiteadres wordt niet geaccepteerd'),
@@ -903,6 +929,27 @@ def _bedrijf_met_domein(website: str) -> dict | None:
     return None
 
 
+def _post_bedrijf(body: dict, tel_bedrijf: str, tel_contact: str, land: str) -> dict:
+    """POST /companies; weigert Pax8 het telefoonnummer, dan de volgende schrijfwijze (tel_varianten) voor bedrijf en contactpersoon. Een geweigerde
+    aanvraag maakt niets aan, dus opnieuw proberen is veilig."""
+    vb, vc = tel_varianten(tel_bedrijf, land), tel_varianten(tel_contact, land)
+    laatste = None
+    for i in range(max(len(vb), len(vc), 1)):
+        body['phone'] = vb[min(i, len(vb) - 1)] if vb else str(tel_bedrijf).strip()
+        body['contacts'][0]['phone'] = vc[min(i, len(vc) - 1)] if vc else str(tel_contact).strip()
+        try:
+            r = P._req('POST', '/companies', body=body) or {}   # noqa: SLF001
+            if i:
+                log.info('Pax8-bedrijf: telefoonnummer geaccepteerd in schrijfwijze %d', i + 1)
+            return r
+        except ApiFout as e:
+            if 'phone' not in str(e).lower():
+                raise
+            laatste = e
+            log.info('Pax8-bedrijf: telefoonnummer geweigerd in schrijfwijze %d, volgende proberen', i + 1)
+    raise laatste
+
+
 @api('px.inkoop.bedrijf.nieuw')
 def px_inkoop_bedrijf_nieuw(c: Ctx, b: dict) -> dict:
     """{autotaskCompanyId?, company: {...}, contact: {firstName, lastName, email, phone}}: Pax8-bedrijf aanmaken (direct actief: de contactpersoon is
@@ -926,7 +973,7 @@ def px_inkoop_bedrijf_nieuw(c: Ctx, b: dict) -> dict:
     if co.get('externalId'):
         body['externalId'] = str(co['externalId'])
     try:
-        r = P._req('POST', '/companies', body=body) or {}   # noqa: SLF001
+        r = _post_bedrijf(body, co['phone'], ct['phone'], land)
     except ApiFout as e:
         if 'domain already exists' not in str(e).lower():
             raise ApiFout(_fout_nl(e)) from e
