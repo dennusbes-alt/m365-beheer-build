@@ -21,6 +21,7 @@ import time
 from . import h_baselinebeleid as BL
 from . import h_baselineregels as B
 from . import h_baselines as H
+from . import h_beleiduitleg as U
 from . import h_beleidsoorten as X
 from . import h_m365standaard as M
 from . import klussen
@@ -92,7 +93,8 @@ def _volgorde(items: list[dict]) -> list[dict]:
 
 def _titel(it: dict) -> str:
     t = BL.SOORTEN.get(it['kind'], ('?',))[0]
-    return f"{t}: {it.get('name') or it.get('id')}" + (f" ({it['sub']})" if it.get('sub') else '')
+    n = it.get('name') or it.get('id')
+    return (t if n == t else f"{t}: {n}") + (f" ({it['sub']})" if it.get('sub') else '')
 
 
 def _lic_mist(soort: str, kan: dict) -> bool:
@@ -123,8 +125,9 @@ def bl_oz_bekijk(c: Ctx, b: dict) -> dict:
     it = bron_items(c, tid, [(soort, pid)], vers=bool(b.get('fresh')))[0]
     if it.get('error'):
         raise ApiFout(it['error'])
+    namen = U.labels_sc(H._ctx_klant(c, tid, H._naam(c, tid)), pid) if soort == 'sc' else {}
     return {'title': _titel(it), 'kind': soort, 'name': it['name'], 'content': {k: v for k, v in it.items() if k in H.INHOUD},
-            'warn': it.get('warn') or [], 'skip': it.get('skip') or ''}
+            'warn': it.get('warn') or [], 'skip': it.get('skip') or '', 'explain': U.uitleg(it, namen)}
 
 
 def _plan(k: Ctx, items: list[dict], kan: dict, conflict: str) -> list[dict]:
@@ -133,6 +136,9 @@ def _plan(k: Ctx, items: list[dict], kan: dict, conflict: str) -> list[dict]:
     rij = []
     for it in _volgorde(items):
         r = {'kind': it['kind'], 'id': it.get('id'), 'name': it.get('name') or '', 'title': _titel(it), 'sub': it.get('sub') or ''}
+        if not it.get('error'):
+            u = U.uitleg(it)
+            r['short'], r['impact'] = u['kort'], (u['merk'] or [''])[0]
         if it.get('error'):
             rij.append({**r, 'status': 'fout', 'text': f"Bij de bronklant niet te lezen: {it['error']}"})
             continue

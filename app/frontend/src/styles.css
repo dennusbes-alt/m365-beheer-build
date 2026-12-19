@@ -5824,6 +5824,20 @@ button.prb-tegel:not(:disabled) { cursor: pointer; }
 .bl-ozrij { width: 100%; margin-top: 6px; border-collapse: collapse }
 .bl-ozrij td { padding: 5px 6px; border-top: 1px solid var(--bd); vertical-align: top }
 .bl-ozrij td:first-child { width: 1%; white-space: nowrap }
+.bl-uit-kort { font-size: 15px; font-weight: 700; color: var(--navy, #003f6b); margin: 4px 0 10px }
+.bl-uit { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; margin-bottom: 10px }
+.bl-uit-blok { border: 1px solid var(--bd); border-radius: 8px; padding: 10px 14px; background: var(--card) }
+.bl-uit-blok.accent { border-left: 4px solid #00aeef }
+.bl-uit-blok.warn { border-left: 4px solid #e8a33d }
+.bl-uit-blok h4 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .03em; color: var(--mu, #6b7380) }
+.bl-uit-blok ul { margin: 0; padding-left: 18px }
+.bl-uit-blok li { margin: 3px 0; line-height: 1.4 }
+.bl-uit-blok li.in { margin-left: 16px; list-style: circle }
+.bl-uit-tech { margin-top: 8px }
+.bl-uit-tech > summary { cursor: pointer; color: var(--mu, #6b7380); font-size: 13px }
+.bl-uit-code { max-height: 360px; overflow: auto; background: var(--bg2, #f5f7f9); padding: 10px; border-radius: 6px; font-size: 12px; white-space: pre-wrap }
+.bl-ozrij .bl-kort { color: var(--tx, #323841) }
+.bl-ozrij .bl-merk { color: #8a5a00 }
 .bl-polgroep h5 { margin: 6px 0 4px; font-size: 12px; color: var(--mu) }
 .bl-lijst { margin: 4px 0 0 18px; padding: 0; line-height: 1.6 }
 .bl-regel.klaar { border-left: 3px solid var(--gr) }

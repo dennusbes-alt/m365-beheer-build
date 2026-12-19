@@ -12,6 +12,15 @@ const STATUS = { nieuw: ['nieuw', 'g'], bijwerken: ['wordt bijgewerkt', 'o'], ko
   'kan niet': ['kan niet', 'r'], fout: ['fout', 'r'] };
 const sleutel = (p) => `${p.kind}|${p.id}`;
 
+function UitlegBlok({ titel, regels, accent, warn }) {
+  if (!regels?.length) return null;
+  return (
+    <section className={cx('bl-uit-blok', accent && 'accent', warn && 'warn')}>
+      <h4>{titel}</h4>
+      <ul>{regels.map((r, i) => <li key={i} className={/^\s/.test(r) ? 'in' : ''}>{r.trim()}</li>)}</ul>
+    </section>);
+}
+
 function Bekijken({ tid, p, close }) {
   const [d, setD] = useState(null);
   const [fout, setFout] = useState('');
@@ -21,11 +30,23 @@ function Bekijken({ tid, p, close }) {
       <h3>{d?.title || p.name}</h3>
       {fout ? <Msg kind="err">{fout}</Msg> : !d ? <Loading /> : (
         <>
-          <p className="mu">Zo gaat het naar de doelklant: groepen, filters, apps en locaties op naam (grp:, flt:, loc:), zonder ids, adressen of domeinen van de bronklant.
-            '@eigen' in een regel wordt bij de doelklant zijn eigen domeinen.</p>
+          {d.explain?.kort && <p className="bl-uit-kort">{d.explain.kort}</p>}
           {d.skip && <Msg kind="warn">{d.skip}</Msg>}
-          {d.warn?.length > 0 && <Msg kind="info">{d.warn.join(' ')}</Msg>}
-          <JsonBlok data={d.content} />
+          <div className="bl-uit">
+            <UitlegBlok titel="Wat doet het?" regels={d.explain?.wat} />
+            <UitlegBlok titel="Voor wie geldt het?" regels={d.explain?.voor} />
+            <UitlegBlok titel="Wat merken medewerkers?" regels={d.explain?.merk} />
+            <UitlegBlok titel="Wat gebeurt er bij overzetten?" regels={d.explain?.over} accent />
+            {d.warn?.length > 0 && <UitlegBlok titel="Let op" regels={d.warn} warn />}
+          </div>
+          {d.explain?.code && (
+            <details className="bl-uit-tech"><summary>Script bekijken</summary><pre className="bl-uit-code">{d.explain.code}</pre></details>)}
+          <details className="bl-uit-tech">
+            <summary>Technische inhoud (voor de specialist)</summary>
+            <p className="mu">Groepen, filters, apps en locaties staan op naam (grp:, flt:, loc:), zonder ids, adressen of domeinen van de bronklant;
+              '@eigen' wordt bij de doelklant zijn eigen domeinen.</p>
+            <JsonBlok data={d.content} />
+          </details>
         </>)}
       <div className="foot"><Btn v="p" onClick={() => close()}>Sluiten</Btn></div>
     </>);
@@ -189,7 +210,8 @@ export function Overzetten({ ov }) {
                 <Chip key={s} k={(STATUS[s] || ['', 'mu'])[1]}>{n} {(STATUS[s] || [s])[0]}</Chip>))}</summary>
               <table className="bl-ozrij"><tbody>{r.rows.map((x) => (
                 <tr key={`${x.kind}|${x.id}`}><td><Chip k={(STATUS[x.status] || ['', 'mu'])[1]}>{(STATUS[x.status] || [x.status])[0]}</Chip></td>
-                  <td><b>{x.title}</b><small className="bl-sub">{x.text}</small></td></tr>))}</tbody></table>
+                  <td><b>{x.title}</b>{x.short && <small className="bl-sub bl-kort">{x.short}</small>}<small className="bl-sub">{x.text}</small>
+                    {x.impact && ['nieuw', 'bijwerken', 'kopie'].includes(x.status) && <small className="bl-sub bl-merk">Merkbaar: {x.impact}</small>}</td></tr>))}</tbody></table>
             </details>))}
         </div>))}
 

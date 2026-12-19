@@ -334,8 +334,10 @@ class _X:
             s.st['Get-SafeLinksPolicy'] = [{'Name': 'Safe Links iedereen', 'EnableSafeLinksForEmail': True, 'TrackClicks': True, 'Guid': 'sl1'}]
             s.st['Get-SafeLinksRule'] = [{'Name': 'Safe Links iedereen', 'SafeLinksPolicy': 'Safe Links iedereen', 'RecipientDomainIs': ['voorbeeld.nl'], 'State': 'Enabled'}]
         s.ipps = {'Get-DlpCompliancePolicy': [], 'Get-DlpComplianceRule': [], 'Get-RetentionCompliancePolicy': [], 'Get-RetentionComplianceRule': [],
-                  'Get-Label': [], 'Get-LabelPolicy': []}
+                  'Get-Label': [], 'Get-LabelPolicy': [], 'Get-UnifiedAuditLogRetentionPolicy': []}
         if soort == 'premium' and nr % 2 == 0:
+            s.ipps['Get-UnifiedAuditLogRetentionPolicy'] = [{'Name': 'Aanmeldingen 1 jaar bewaren', 'RetentionDuration': 'TwelveMonths', 'Priority': 100,
+                                                             'RecordTypes': ['AzureActiveDirectoryStsLogon'], 'UserIds': ['iemand@voorbeeld.nl'], 'Guid': 'aud1'}]
             s.ipps['Get-RetentionCompliancePolicy'] = [{'Name': 'E-mail 7 jaar bewaren', 'ExchangeLocation': [{'Name': 'All'}], 'Enabled': True, 'Guid': 'ret1'}]
             s.ipps['Get-RetentionComplianceRule'] = [{'Name': 'E-mail 7 jaar bewaren', 'Policy': 'E-mail 7 jaar bewaren', 'RetentionDuration': 2555,
                                                       'RetentionComplianceAction': 'Keep'}]

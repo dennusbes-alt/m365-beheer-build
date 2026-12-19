@@ -663,6 +663,62 @@ class Cmdlets(Soort):
                     w.append(f'Regel aan/uit: {str(e)[:120]}')
 
 
+class Audit(Soort):
+    """Auditlogboek (v2.163.1): Unified Audit Log en postvak-audit. Bestaat bij elke klant (één item). Alleen aanzetten wordt overgezet:
+    staat het bij de bronklant uit, dan zet de app het bij een andere klant niet uit."""
+    key, titel, product, kort, groep, lic = 'paud', 'Auditlogboek', 'Purview', 'auditlogboek', 'Purview', ['exo']
+
+    def lijst(self, c):
+        a = c.x.run('Get-AdminAuditLogConfig') or []
+        a = (a[0] if isinstance(a, list) and a else a) or {}
+        try:
+            o = c.x.run('Get-OrganizationConfig') or []
+            o = (o[0] if isinstance(o, list) and o else o) or {}
+        except ApiFout:
+            o = {}
+        aan = a.get('UnifiedAuditLogIngestionEnabled')
+        return [{'id': 'auditlog', 'Name': 'Auditlogboek', 'UnifiedAuditLogIngestionEnabled': bool(aan),
+                 'MailboxAuditing': not o.get('AuditDisabled') if o else None}]
+
+    def zoek(self, lijst, item):
+        return lijst[0] if lijst else None
+
+    def info(self, x):
+        return 'aan' if x.get('UnifiedAuditLogIngestionEnabled') else 'uit'
+
+    def noot(self, x):
+        if not x.get('UnifiedAuditLogIngestionEnabled'):
+            return 'Staat bij deze klant uit; uitzetten bij een andere klant doet de app niet.', True
+        return 'Bestaat bij elke klant: wordt bij de doelklant aangezet.', False
+
+    def neutraal(self, c, x, ids, nm, w, item):
+        item['default'] = True
+        item['body'] = {'UnifiedAuditLogIngestionEnabled': bool(x.get('UnifiedAuditLogIngestionEnabled')),
+                        'MailboxAuditing': x.get('MailboxAuditing') is not False}
+
+    def zet(self, c, item, keus, nm, bestaand):
+        b, gedaan = item['body'], []
+        if b.get('UnifiedAuditLogIngestionEnabled') and not (bestaand or {}).get('UnifiedAuditLogIngestionEnabled'):
+            c.x.run('Set-AdminAuditLogConfig', UnifiedAuditLogIngestionEnabled=True)
+            gedaan.append('auditlogboek aangezet (zichtbaar in Purview binnen ongeveer een uur)')
+        if b.get('MailboxAuditing') and (bestaand or {}).get('MailboxAuditing') is False:
+            try:
+                c.x.run('Set-OrganizationConfig', AuditDisabled=False)
+                gedaan.append('postvak-audit aangezet')
+            except ApiFout as e:
+                nm.waarsch.append(f'Postvak-audit aanzetten lukte niet: {str(e)[:140]}')
+        return ', '.join(gedaan) or 'stond al aan'
+
+
+class AuditBewaar(Cmdlets):
+    """Bewaarbeleid voor het auditlogboek (Audit Premium). Losse gebruikers (UserIds) gaan niet mee."""
+
+    def neutraal(self, c, x, ids, nm, w, item):
+        super().neutraal(c, {k: v for k, v in x.items() if k != 'UserIds'}, ids, nm, w, item)
+        if x.get('UserIds'):
+            w.append('Losse gebruikers in het bewaarbeleid zijn niet overgenomen (die bestaan bij een andere klant niet): het geldt bij de doelklant voor iedereen.')
+
+
 class Labels(Soort):
     key, titel, product, kort, groep, lic = 'plab', 'Gevoeligheidslabel', 'Purview', 'gevoeligheidslabel', 'Purview', ['exo']
 
@@ -815,6 +871,9 @@ _SOORTEN: list[Soort] = [
     Cmdlets('pret', 'Retentiebeleid', 'retentiebeleid', 'Purview', ['exo'], 'ipps',
             ('Get-RetentionCompliancePolicy', 'New-RetentionCompliancePolicy', 'Set-RetentionCompliancePolicy'),
             ('Get-RetentionComplianceRule', 'New-RetentionComplianceRule', 'Set-RetentionComplianceRule'), 'Policy', meer=True),
+    Audit(),
+    AuditBewaar('paur', 'Bewaartermijn auditlogboek', 'bewaarbeleid voor het auditlogboek', 'Purview', ['exo'], 'ipps',
+                ('Get-UnifiedAuditLogRetentionPolicy', 'New-UnifiedAuditLogRetentionPolicy', 'Set-UnifiedAuditLogRetentionPolicy')),
 ]
 SOORT: dict[str, Soort] = {s.key: s for s in _SOORTEN}
 META = {s.key: (s.titel, s.product, s.lic, s.kort) for s in _SOORTEN}
