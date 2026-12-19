@@ -7735,3 +7735,7 @@ _RAW.setdefault('contractdocs:102', json.dumps({'data': {'naam': 'Advocatenkanto
 _RAW.setdefault('contractdocs:103', json.dumps({'data': {'naam': 'Installatiebedrijf Bos'}, 'history': [
     {'id': 'v103a', 'at': '2026-11-30T09:00', 'by': 'Collega Test', 'docs': ['nda', 'vwo', 'sla'], 'formats': ['pdf']}],
     'signed': {'nda': {'at': '2026-12-02', 'via': 'e-mail'}, 'vwo': {'at': '2026-12-02', 'via': 'e-mail'}, 'sla': {'at': '2026-12-03', 'via': 'post'}}}))
+
+
+# ---------- v2.162: Baselines (nep-tenants per klant, echte meet- en zetlogica) ----------
+from . import mock_baselines  # noqa: E402,F401

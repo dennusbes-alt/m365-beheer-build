@@ -35,11 +35,12 @@ const START_IMPORTS = {
   documentatie: () => import('./Documentatie.jsx'), voorraad: () => import('./Voorraad.jsx'), backup: () => import('./Backup.jsx'),
   dmarc: () => import('./Dmarc.jsx'), edr: () => import('./Edr.jsx'), winupdates: () => import('./WinUpdates.jsx'), unifi: () => import('./Unifi.jsx'), siem: () => import('./Siem.jsx'), darkweb: () => import('./DarkWeb.jsx'), bullphish: () => import('./BullPhish.jsx'), sales: () => import('./Sales.jsx'), management: () => import('./Management.jsx'),
   facturatie: () => import('./Facturatie.jsx'), pax8: () => import('./Pax8Inkoop.jsx'), instellingen: () => import('./Instellingen.jsx'), declaraties: () => import('./Declaraties.jsx'), wachtwoord: () => import('./Wachtwoordmanager.jsx'),
+  baselines: () => import('./Baselines.jsx'),
   timesheet: () => import('./Timesheet.jsx'), rmm: () => import('./Rmm.jsx').then((m) => ({ default: m.Apparaten })),
 };
 const [Servicedesk, Bedrijven, Projecten, Documentatie, Voorraad, Backup, Dmarc, Edr, Siem, DarkWeb, BullPhish, Sales, Management, Facturatie, Instellingen, Declaraties, Pax8Inkoop, Unifi, WinUpdates, Wachtwoordmanager] =
   ['servicedesk', 'bedrijven', 'projecten', 'documentatie', 'voorraad', 'backup', 'dmarc', 'edr', 'siem', 'darkweb', 'bullphish', 'sales', 'management', 'facturatie', 'instellingen', 'declaraties', 'pax8', 'unifi', 'winupdates', 'wachtwoord'].map((k) => lazy(START_IMPORTS[k]));
-const [TimesheetStart, RmmStart] = ['timesheet', 'rmm'].map((k) => lazy(START_IMPORTS[k]));   // v2.157: eigen plek in het menu (was een tabblad van Servicedesk)
+const [TimesheetStart, RmmStart, Baselines] = ['timesheet', 'rmm', 'baselines'].map((k) => lazy(START_IMPORTS[k]));   // v2.157: eigen plek in het menu (was een tabblad van Servicedesk)
 // Onderdelen die vroeger een Servicedesk-tabblad waren: oude links (meldingen, zoekfuncties, koppelingen) gaan naar de nieuwe plek
 const SD_NAAR_START = { timesheet: 'timesheet', apparaten: 'rmm' };
 const ServicedeskIcon = Headset;
@@ -581,7 +582,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
   const naarMelding = (x) => {
     setFase('klanten');
     if (x.go === 'voorraad' && !x.ticketId) { setEerste('voorraad'); return; }
-    if (x.go === 'siem' || x.go === 'darkweb') { setEerste(x.go); return; }
+    if (x.go === 'siem' || x.go === 'darkweb' || x.go === 'baselines') { setEerste(x.go); return; }
     if (x.go === 'draytek' || x.go === 'orbi' || x.go === 'pfsense') { localStorage.setItem('net.soort', x.go); window.dispatchEvent(new CustomEvent('jd-net', { detail: x.go })); setEerste('unifi'); return; }
     if (x.go === 'offertes') { doorgeven.offerte = x.offerId || null; }
     if (x.go === 'bedrijf' && x.companyId != null) { openBedrijf(x.companyId, 'contracten'); return; }
@@ -617,7 +618,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     ...(info ? MENU.flatMap(([g, items]) => items.map(([k, l, I]) => ({ key: k, label: l, group: `${g} · ${info.tenant}`, icon: I, run: () => { setView(k); setFase('app'); } }))) : []),
   ];
   // Alle functies uit functies.js: startscherm-onderdelen alleen als je ze mag zien; functies bij een klant vragen eerst om een klant
-  const startMag = { timesheet: justdata, rmm: justdata, dashboard: justdata, technisch: true, servicedesk: justdata, bedrijven: justdata, projecten: justdata, documentatie: justdata, voorraad: justdata, sales: justdata && sales, backup: justdata, dmarc: justdata, edr: justdata, unifi: justdata, siem: justdata, darkweb: justdata, bullphish: justdata, management: justdata && directie, facturatie: justdata && billing, instellingen: justdata && directie, declaraties: justdata && (administratie || directie) };
+  const startMag = { timesheet: justdata, rmm: justdata, dashboard: justdata, technisch: true, servicedesk: justdata, bedrijven: justdata, projecten: justdata, documentatie: justdata, voorraad: justdata, sales: justdata && sales, backup: justdata, dmarc: justdata, edr: justdata, unifi: justdata, siem: justdata, darkweb: justdata, bullphish: justdata, baselines: justdata, management: justdata && directie, facturatie: justdata && billing, instellingen: justdata && directie, declaraties: justdata && (administratie || directie) };
   const menuIcoon = Object.fromEntries(MENU.flatMap(([, items]) => items.map(([k, , I]) => [k, I])));
   const menuNaam = Object.fromEntries(MENU.flatMap(([g, items]) => items.map(([k, l]) => [k, `${g} › ${l}`])));
   const functies = FUNCTIES.filter((f) => !f.v.startsWith('start:') || startMag[f.v.slice(6)]).map((f, i) => {
@@ -648,7 +649,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     ['Mijn werk', [...(justdata ? [['dashboard', 'Mijn dag', CalendarCheck], ['servicedesk', 'Servicedesk', ServicedeskIcon], ['projecten', 'Projecten', BriefcaseBusiness], ['timesheet', 'Timesheet', CalendarClock]] : [])]],
     ['Klanten', [...(justdata ? [['bedrijven', 'Bedrijven', Building2]] : []), ['technisch', 'Microsoft 365 beheer', Wrench], ...(justdata ? [['rmm', 'Computers (Datto RMM)', MonitorSmartphone], ['documentatie', 'Documentatie', BookOpen], ['wachtwoord', 'Wachtwoordmanager', LockKeyhole]] : [])]],
     ['Bewaking', justdata ? [['backup', 'Back-up', DatabaseBackup], ['winupdates', 'Windows-updates', MonitorUp], ['unifi', 'Netwerk', Network]] : []],
-    ['Beveiliging', justdata ? [['edr', 'Datto EDR', ShieldAlert], ['dmarc', 'E-mailbeveiliging', MailCheck], ['siem', 'Kaseya SIEM', ShieldHalf], ['darkweb', 'Dark Web ID', KeyRound], ['bullphish', 'BullPhish ID', GraduationCap]] : []],
+    ['Beveiliging', justdata ? [['baselines', 'Baselines', ShieldCheck], ['edr', 'Datto EDR', ShieldAlert], ['dmarc', 'E-mailbeveiliging', MailCheck], ['siem', 'Kaseya SIEM', ShieldHalf], ['darkweb', 'Dark Web ID', KeyRound], ['bullphish', 'BullPhish ID', GraduationCap]] : []],
     ['Commercieel', [...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata && pax8Inkoop ? [['pax8', 'Pax8', KeyRound]] : []), ...(justdata ? [['voorraad', 'Voorraad', Package]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(justdata && (administratie || directie) ? [['declaraties', 'Declaraties', Receipt]] : [])]],
     ['Beheer', [...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && appBeheer ? [['instellingen', 'Instellingen', Settings]] : [])]],
   ];
@@ -696,6 +697,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
             : eerste === 'bedrijven' && justdata ? <Bedrijven />
             : eerste === 'backup' && justdata ? <Backup />
             : eerste === 'dmarc' && justdata ? <Dmarc />
+      : eerste === 'baselines' && justdata ? <Baselines klanten={klanten} />
       : eerste === 'edr' && justdata ? <Edr />
       : eerste === 'unifi' && justdata ? <Unifi />
       : eerste === 'winupdates' && justdata ? <WinUpdates klanten={klanten} />

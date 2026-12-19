@@ -1461,6 +1461,11 @@ def opwarmen(staat) -> None:
     except Exception:  # noqa: BLE001
         pass
     try:
+        from .h_baselinebewaking import start as baselines
+        baselines(staat)   # baselines: dagelijkse back-up en controle (na 01:00, één app tegelijk)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         try:
             from .h_aankondiging import planner as akplanner
             akplanner(staat)   # geplande aankondigingen aan medewerkers van klanten versturen (elke 5 minuten kijken)
