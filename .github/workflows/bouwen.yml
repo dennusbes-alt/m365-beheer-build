@@ -30,8 +30,14 @@ jobs:
         with:
           node-version: '22'
       - run: python -m pip install -r requirements.txt
-      - run: python bouwen.py
+      - if: runner.os == 'Linux'
+        run: bash bouwen-oud.sh
+      - if: runner.os != 'Linux'
+        run: python bouwen.py
+      - if: runner.os == 'Linux'
+        run: bash bouwtest-linux.sh
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: m365-beheer-${{ matrix.os }}
           path: app/uitvoer/**
