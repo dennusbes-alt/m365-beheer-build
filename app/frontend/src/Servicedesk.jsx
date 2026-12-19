@@ -48,8 +48,8 @@ const SD_GROEPEN = [
   ['Overzicht', ['klant', 'changes', 'monitor']],
 ];
 
-// v2.161: tabbladen van de servicedesk in één rij van ca. 40 px. De groepen (Tickets, Aanvragen, Planning, Overzicht) staan als
-// scheiding met een kleine naam in de rij. Ctrl+klik / middenklik opent een tabblad in een nieuw venster (data-naast), net als GroepTabs.
+// v2.161: tabbladen van de servicedesk in één rij van ca. 40 px. De groepen (Tickets, Aanvragen, Planning, Overzicht) zijn alleen een
+// scheidingsstreep (v2.161.15: zonder naam; de grijze namen leken uitgeschakelde knoppen). Ctrl+klik / middenklik opent een tabblad in een nieuw venster (data-naast), net als GroepTabs.
 const NAAST_TIP = 'Ctrl+klik of middenklik: in een nieuw venster';
 function SdTabs({ groepen, value, onChange }) {
   const zicht = groepen.filter(([, l]) => l.length);
@@ -57,7 +57,6 @@ function SdTabs({ groepen, value, onChange }) {
     <div className="sd-tabs" role="tablist" aria-label="Onderdelen van de servicedesk">
       {zicht.map(([g, l]) => (
         <div key={g} className="sd-tabgroep" role="presentation">
-          <span className="sd-tabnaam" aria-hidden="true">{g}</span>
           {l.map(([k, lab]) => (
             <button key={k} type="button" role="tab" aria-selected={value === k} className={value === k ? 'on' : ''} onClick={() => onChange(k)}
               data-naast={naastDoel('servicedesk', k)} title={`${g}: ${lab}. ${NAAST_TIP}`}>{lab}</button>))}

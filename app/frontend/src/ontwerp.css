@@ -990,13 +990,11 @@ select.wb-keuze.on:not([multiple]) { background-color: var(--acl); border-color:
 .sd-tabgroep { display: flex; align-items: stretch; position: relative; padding-left: 9px; margin-left: 2px }
 .sd-tabgroep:first-child { padding-left: 0; margin-left: 0 }
 .sd-tabgroep + .sd-tabgroep::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 1px; background: var(--bd2) }
-.sd-tabnaam { display: none; align-self: center; font-size: 11px; font-weight: 700; color: var(--mu2); padding: 0 4px 0 2px; white-space: nowrap }
 .sd-tabs button { display: inline-flex; align-items: center; min-height: 40px; padding: 0 8px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px;
   background: none; font: inherit; font-size: 13px; font-weight: 700; color: var(--mu); white-space: nowrap; cursor: pointer }
 .sd-tabs button:hover { color: var(--navy) }
 .sd-tabs button.on { color: var(--navy); border-bottom-color: var(--cy) }
 .sd-tabs button:focus-visible { outline: 0; box-shadow: inset 0 0 0 2px var(--cy) }
-@container (min-width: 1240px) { .sd-tabnaam { display: inline } }
 .sd-inhoud { min-width: 0 }
 
 /* ---------- v2.161 gedeeld: tekst alleen voor schermlezers; tellerstrook met groepen, menu en knoppen rechts ---------- */
@@ -1032,6 +1030,12 @@ select.wb-keuze.on:not([multiple]) { background-color: var(--acl); border-color:
 .qd { display: grid; gap: 6px; margin: 0 0 6px }
 .qd-strook { container-type: inline-size }
 .qd-strook .ks-it { flex: 1 1 auto; padding: 6px 10px; gap: 6px; container-type: normal }
+/* v2.161.15: in een smaller venster liepen label en getal over de volgende teller heen (labels breken niet af). Nu gaat een teller
+   nooit smaller dan zijn inhoud; past de rij niet, dan loopt hij door op een tweede regel (met een lijn erboven). */
+.kpi-strook.qd-strook { flex-wrap: wrap }
+.qd-strook .ks-it { min-width: max-content; box-shadow: 0 -1px 0 var(--bd) }
+.qd-strook .ks-it.on { box-shadow: 0 -1px 0 var(--bd), inset 0 -2px 0 var(--cy) }
+.qd-strook .ks-it.groep { box-shadow: 0 -1px 0 var(--bd), inset 1px 0 0 var(--bd) }
 .qd-strook .ks-s { display: none }
 /* brede schermen: de toelichting onder label en getal (naast elkaar paste niet: afgekapt); smaller staat ze in de tooltip */
 @container (min-width: 1300px) {
