@@ -20,6 +20,7 @@ DELEN = {
     1: ('ExternalUserSharingOnly', 'Nieuwe en bestaande gasten'),
     2: ('ExternalUserAndGuestSharing', 'Iedereen (ook anonieme links)'),
 }
+log = logging.getLogger('m365beheer')
 TENANT_TYPE = '{268004ae-ef6b-4e9b-8425-127220d84719}'   # Microsoft.Online.SharePoint.TenantAdministration.Tenant
 FOUT_ROL = 'Hiervoor heb je bij deze klant de rol SharePoint Administrator nodig. Controleer de GDAP-relatie.'
 
@@ -127,6 +128,66 @@ def sp_sites(c: Ctx, b: dict) -> dict:
         pass
     return {'sites': uit, 'tenantSharing': tenant.get('SharingCapability'), 'tenantSharingText': _naam_delen(tenant.get('SharingCapability')),
             'tenantQuotaMb': tenant.get('StorageQuota'), 'options': [{'value': k, 'label': v[1]} for k, v in DELEN.items()]}
+
+
+# Systeemsites van Microsoft (zoekcentrum, app-catalogus, Viva-/publishing-portals, MySite-host): geen eigenaar nodig
+SYSTEEM_TEMPLATES = ('SRCHCEN', 'SPSMSITEHOST', 'POINTPUBLISHING', 'APPCATALOG', 'REDIRECTSITE', 'TENANTADMIN', 'SPSPERS')
+
+
+def _naam_eigenaar(x: dict) -> str:
+    return str(x.get('displayName') or x.get('mail') or x.get('userPrincipalName') or '')
+
+
+def eigenaren(c: Ctx, sites: list[dict], max_los: int = 60) -> None:
+    """Vult 'owner'/'owners' aan (in place). De beheer-API geeft bij groepssites (Teams/Microsoft 365-groep) geen eigenaar: daar zijn de
+    eigenaren van de groep de eigenaar (Graph, $batch). Overige sites zonder eigenaar: sitebeheerder via GetSitePropertiesByUrl (CSOM,
+    hooguit `max_los`). Systeemsites krijgen system=True en tellen niet als 'zonder eigenaar'."""
+    for s in sites:
+        s['system'] = str(s.get('template') or '').upper().startswith(SYSTEEM_TEMPLATES) or s.get('url', '').rstrip('/').endswith('/search')
+    groep = [s for s in sites if s.get('groupId')]
+    if groep:
+        try:
+            res = c.g.batch_all([f"/groups/{s['groupId']}/owners?$select=displayName,mail,userPrincipalName" for s in groep])
+        except ApiFout as e:
+            log.info('Groepseigenaren ophalen: %s', e)
+            res = [None] * len(groep)
+        for s, r in zip(groep, res):
+            if isinstance(r, list):
+                namen = [n for n in (_naam_eigenaar(x) for x in r) if n]
+                s['owners'] = namen
+                s['owner'] = ', '.join(namen[:3]) + (f' +{len(namen) - 3}' if len(namen) > 3 else '')
+            elif isinstance(r, ApiFout) and r.status == 404:
+                s['owner'], s['owners'] = '', []      # groep bestaat niet meer
+    los = [s for s in sites if not s.get('groupId') and not s.get('owner') and not s.get('system')][:max_los]
+
+    def een(s: dict) -> None:
+        xml = (f'<Request AddExpandoFieldTypeSuffix="true" SchemaVersion="15.0.0.0" LibraryVersion="16.0.0.0" ApplicationName="M365Beheer" '
+               f'xmlns="http://schemas.microsoft.com/sharepoint/clientquery/2009"><Actions>'
+               f'<ObjectPath Id="2" ObjectPathId="1" /><ObjectPath Id="4" ObjectPathId="3" />'
+               f'<Query Id="5" ObjectPathId="3"><Query SelectAllProperties="false"><Properties>'
+               f'<Property Name="Owner" ScalarProperty="true" /><Property Name="OwnerEmail" ScalarProperty="true" />'
+               f'<Property Name="OwnerName" ScalarProperty="true" /><Property Name="OwnerLoginName" ScalarProperty="true" />'
+               f'</Properties></Query></Query></Actions><ObjectPaths><Constructor Id="1" TypeId="{TENANT_TYPE}" />'
+               f'<Method Id="3" ParentId="1" Name="GetSitePropertiesByUrl"><Parameters><Parameter Type="String">{escape(s["url"])}</Parameter>'
+               f'<Parameter Type="Boolean">true</Parameter></Parameters></Method></ObjectPaths></Request>')
+        try:
+            j = _sp(c, 'POST', '/_vti_bin/client.svc/ProcessQuery', data=xml.encode('utf-8'), ctype='text/xml').json()
+        except (ApiFout, ValueError) as e:
+            log.info('Site-eigenaar %s: %s', s['url'], e)
+            return
+        for x in j if isinstance(j, list) else []:
+            if isinstance(x, dict) and ('OwnerEmail' in x or 'Owner' in x):
+                n = x.get('OwnerName') or x.get('OwnerEmail') or ''
+                login = str(x.get('OwnerLoginName') or x.get('Owner') or '')
+                if not n and login and '|' not in login:
+                    n = login
+                if n:
+                    s['owner'], s['owners'] = n, [n]
+                return
+    if los:
+        from .clients import Draden
+        with Draden(max_workers=4) as ex:
+            list(ex.map(een, los))
 
 
 @api('sp.sharing.set')

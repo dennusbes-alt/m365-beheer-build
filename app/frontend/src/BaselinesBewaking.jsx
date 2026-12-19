@@ -203,7 +203,7 @@ export function SharePoint({ ov }) {
       </div>);
   }
   const zicht = sites.filter((s) => (!q || norm(`${s.title} ${s.url} ${s.klant} ${s.owner}`).includes(norm(q)))
-    && (filter === 'iedereen' ? s.sharing === 2 : filter === 'eigenaar' ? !s.owner : filter === 'vol' ? s.maxMb && s.usedMb >= 0.9 * s.maxMb : true));
+    && (filter === 'iedereen' ? s.sharing === 2 : filter === 'eigenaar' ? !s.owner && !s.system : filter === 'vol' ? s.maxMb && s.usedMb >= 0.9 * s.maxMb : true));
   const sleutel = (s) => `${s.tid}|${s.url}`;
   const zet = async (waarde) => {
     const items = sites.filter((s) => gekozen.has(sleutel(s))).map((s) => ({ tid: s.tid, url: s.url }));
@@ -221,7 +221,7 @@ export function SharePoint({ ov }) {
         { key: 'k', l: 'Klanten', n: res.length },
         { key: 's', l: 'Sites', n: sites.length, onClick: () => setFilter(''), on: !filter },
         { key: 'i', l: 'Delen met iedereen', n: tel((s) => s.sharing === 2), k: 'r', stil: !tel((s) => s.sharing === 2), onClick: () => setFilter('iedereen'), on: filter === 'iedereen' },
-        { key: 'e', l: 'Zonder eigenaar', n: tel((s) => !s.owner), k: 'o', stil: !tel((s) => !s.owner), onClick: () => setFilter('eigenaar'), on: filter === 'eigenaar' },
+        { key: 'e', l: 'Zonder eigenaar', n: tel((s) => !s.owner && !s.system), k: 'o', stil: !tel((s) => !s.owner && !s.system), onClick: () => setFilter('eigenaar'), on: filter === 'eigenaar' },
         { key: 'v', l: 'Bijna vol', n: tel((s) => s.maxMb && s.usedMb >= 0.9 * s.maxMb), k: 'o', onClick: () => setFilter('vol'), on: filter === 'vol' },
       ]} />
       <div className="bl-balk"><SearchBox value={q} onChange={setQ} placeholder="Site, klant of eigenaar..." /><span className="sp" />
@@ -240,7 +240,7 @@ export function SharePoint({ ov }) {
               <td><b>{s.title}</b><small className="bl-sub">{s.url.replace(/^https:\/\//, '')}</small></td>
               <td>{s.klant}</td>
               <td>{s.sharing === 2 ? <Chip k="r">{s.sharingText}</Chip> : <Chip k={s.sharing === 0 ? 'g' : 'mu'}>{s.sharingText}</Chip>}</td>
-              <td>{s.owner || <Chip k="o">geen</Chip>}</td>
+              <td title={(s.owners || []).join(', ') || undefined}>{s.owner || (s.system ? <Chip>systeem</Chip> : <Chip k="o">{s.groupId ? 'groep zonder eigenaar' : 'geen'}</Chip>)}</td>
               <td className="r">{(s.usedMb / 1024).toFixed(1)} GB{s.maxMb && s.usedMb >= 0.9 * s.maxMb ? <> <Chip k="o">bijna vol</Chip></> : ''}</td>
               <td>{s.modified ? relatief(s.modified).t : ''}</td></tr>))}</tbody>
         </table>

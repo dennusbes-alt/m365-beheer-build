@@ -2,7 +2,9 @@
 echte meet- en zetlogica van h_baselineregels/h_baselines draait. Wijzigingen blijven in het geheugen. Geen echte namen of domeinen."""
 from __future__ import annotations
 
+import re
 import time
+import uuid
 import zlib
 from datetime import datetime, timedelta, timezone
 
@@ -39,6 +41,35 @@ class _G:
                      {'id': 'g3', 'displayName': 'Alle medewerkers', 'visibility': 'Private'}]
         # Eigen inrichting (om een baseline uit vast te leggen): alleen bij Premium, met kleine verschillen per klant
         s.loc, s.dc, s.gp, s.defs = [], [], [], {}
+        s.col = {d: [] for d in COLS}
+        s.col['deviceEnrollmentConfigurations'] = [{'id': f'enr-def{nr}', '@odata.type': '#microsoft.graph.deviceEnrollmentLimitConfiguration', 'priority': 0,
+                                                    'displayName': 'All users and all devices', 'limit': 5 if nr % 2 else 15, 'assignments': []}]
+        if soort == 'premium' and nr % 2 == 0:   # een voorbeeldklant met van alles om over te zetten
+            s.col['assignmentFilters'] = [{'id': 'flt1', 'displayName': 'Alleen bedrijfsapparaten', 'platform': 'windows10AndLater', 'rule': '(device.deviceOwnership -eq "Corporate")'}]
+            s.col['mobileApps'] = [
+                {'id': 'app1', '@odata.type': '#microsoft.graph.winGetApp', 'displayName': 'Company Portal', 'packageIdentifier': '9WZDNCRFJ3PZ', 'publisher': 'Microsoft',
+                 'installExperience': {'runAsAccount': 'user'}, 'isAssigned': True,
+                 'assignments': [{'intent': 'required', 'target': {'@odata.type': '#microsoft.graph.groupAssignmentTarget', 'groupId': 'g3',
+                                                                    'deviceAndAppManagementAssignmentFilterId': 'flt1', 'deviceAndAppManagementAssignmentFilterType': 'include'}}]},
+                {'id': 'app2', '@odata.type': '#microsoft.graph.win32LobApp', 'displayName': 'Boekhoudpakket', 'fileName': 'setup.intunewin', 'assignments': []}]
+            s.col['iosManagedAppProtections'] = [{'id': 'mam1', 'displayName': 'Outlook beveiligen', 'pinRequired': True, 'appGroupType': 'selectedPublicApps',
+                                                  'apps': [{'id': 'x', 'mobileAppIdentifier': {'@odata.type': '#microsoft.graph.iosMobileAppIdentifier', 'bundleId': 'com.microsoft.Office.Outlook'}}],
+                                                  'assignments': [{'target': {'@odata.type': '#microsoft.graph.groupAssignmentTarget', 'groupId': 'g3'}}]}]
+            s.col['androidManagedAppProtections'] = [{'id': 'mam2', 'displayName': 'Outlook beveiligen', 'pinRequired': False, 'appGroupType': 'selectedPublicApps', 'apps': [], 'assignments': []}]
+            s.col['deviceManagementScripts'] = [{'id': 'scr1', 'displayName': 'Snelkoppeling intranet', 'scriptContent': 'V3JpdGUtSG9zdCAnaGFsbG8n', 'runAsAccount': 'user',
+                                                 'fileName': 'snelkoppeling.ps1', 'assignments': [{'target': {'@odata.type': '#microsoft.graph.allDevicesAssignmentTarget'}}]}]
+            s.col['deviceHealthScripts'] = [{'id': 'rem1', 'displayName': 'Schijfruimte opruimen', 'detectionScriptContent': 'ZXhpdCAx', 'remediationScriptContent': 'ZXhpdCAw',
+                                             'isGlobalScript': False, 'assignments': [{'target': {'@odata.type': '#microsoft.graph.allDevicesAssignmentTarget'},
+                                                                                       'runRemediationScript': True, 'runSchedule': {'@odata.type': '#microsoft.graph.deviceHealthScriptDailySchedule', 'interval': 1, 'time': '09:00:00'}}]},
+                                            {'id': 'rem-ms', 'displayName': 'Microsoft-script', 'isGlobalScript': True, 'assignments': []}]
+            s.col['windowsFeatureUpdateProfiles'] = [{'id': 'upd1', 'displayName': 'Windows 11 24H2', 'featureUpdateVersion': 'Windows 11, version 24H2',
+                                                      'endOfSupportDate': '2027-10-01', 'assignments': [{'target': {'@odata.type': '#microsoft.graph.groupAssignmentTarget', 'groupId': 'g3'}}]}]
+            s.col['deviceEnrollmentConfigurations'][0]['limit'] = 10
+            s.col['deviceEnrollmentConfigurations'].append({'id': 'enr-esp', '@odata.type': '#microsoft.graph.windows10EnrollmentCompletionPageConfiguration', 'priority': 1,
+                                                            'displayName': 'Inschrijvingsstatus', 'showInstallationProgress': True, 'selectedMobileAppIds': ['app1'],
+                                                            'assignments': [{'target': {'@odata.type': '#microsoft.graph.groupAssignmentTarget', 'groupId': 'g3'}}]})
+            s.col['windowsAutopilotDeploymentProfiles'] = [{'id': 'apf1', 'displayName': 'Standaard Autopilot', 'deviceNameTemplate': 'JD-%RAND:5%',
+                                                            'assignments': [{'target': {'@odata.type': '#microsoft.graph.groupAssignmentTarget', 'groupId': 'g2'}}]}]
         if soort == 'premium':
             s.loc = [{'@odata.type': '#microsoft.graph.countryNamedLocation', 'id': f'loc{nr}', 'displayName': 'Nederland en Belgie',
                       'countriesAndRegions': ['NL', 'BE'], 'includeUnknownCountriesAndRegions': False}]
@@ -64,8 +95,31 @@ class _G:
                                    'presentationValues': [{'@odata.type': '#microsoft.graph.groupPolicyPresentationValueText', 'value': 'tenant-id',
                                                            'presentation': {'id': 'pres-kfm'}}]}]
 
+    def _col(s, p):
+        """Generieke Intune-verzameling (overzetten, v2.163): (lijst, id of '', rest) of None."""
+        p = p.split('?')[0].replace('https://graph.microsoft.com/beta', '')
+        delen = [d for d in p.split('/') if d]
+        for i, d in enumerate(delen):
+            if d in COLS:
+                return s.col.setdefault(d, []), (delen[i + 1] if len(delen) > i + 1 else ''), '/'.join(delen[i + 2:]), d
+        return None
+
+    def batch_all(s, paden, tegelijk=4):
+        """Groepseigenaren van sites (zoals Graph $batch): g2 (Archief) heeft geen eigenaar."""
+        uit = []
+        for p in paden:
+            g = p.split('/')[2]
+            uit.append([] if g == 'g2' else [{'displayName': 'Eigenaar Voorbeeld', 'mail': 'eigenaar@voorbeeld.nl'}, {'displayName': 'Tweede Eigenaar'}][:1 + (g == 'g0')])
+        return uit
+
     def all(s, p):
         time.sleep(0.05)
+        col = s._col(p)
+        if col:
+            l, pid, rest, _n = col
+            if pid and rest == 'assignments':
+                return [dict(a) for x in l if x['id'] == pid for a in x.get('assignments') or []]
+            return [dict(x) for x in l]
         if p.startswith('/subscribedSkus'):
             return s.skus
         if 'namedLocations' in p:
@@ -103,6 +157,11 @@ class _G:
 
     def get(s, p):
         time.sleep(0.05)
+        col = s._col(p)
+        if col and col[1]:
+            return dict(next((x for x in col[0] if x['id'] == col[1]), {}))
+        if '/authenticationMethodConfigurations/' in p:
+            return dict(next((x for x in s.methoden if x['id'] == p.rsplit('/', 1)[-1]), {}))
         if 'identitySecurityDefaults' in p:
             return {'isEnabled': s.sd}
         if p.startswith('/groups?$filter=displayName eq'):
@@ -129,6 +188,12 @@ class _G:
 
     def patch(s, p, body):
         time.sleep(0.1)
+        col = s._col(p)
+        if col and col[1]:
+            for x in col[0]:
+                if x['id'] == col[1]:
+                    x.update({k: v for k, v in body.items() if k != 'id'})
+            return {}
         if 'authorizationPolicy' in p:
             for k, v in body.items():
                 (s.authz['defaultUserRolePermissions'].update(v) if k == 'defaultUserRolePermissions' else s.authz.__setitem__(k, v))
@@ -152,6 +217,21 @@ class _G:
 
     def post(s, p, body=None):
         time.sleep(0.1)
+        col = s._col(p)
+        if col:
+            l, pid, rest, naam = col
+            if not pid:
+                x = {**body, 'id': f'{naam}-n{len(l) + 1}', 'assignments': []}
+                l.append(x)
+                return x
+            obj = next((x for x in l if x['id'] == pid), None)
+            if obj is not None and rest == 'assign':
+                obj['assignments'] = next(iter(body.values()))
+            elif obj is not None and rest == 'assignments':
+                obj.setdefault('assignments', []).append(body)
+            elif obj is not None and rest == 'targetApps':
+                obj['apps'] = body['apps']
+            return {}
         if p == '/directoryObjects/getByIds':
             return {'value': [g for g in s.groepen if g['id'] in body.get('ids', [])]}
         if p == '/groups':
@@ -195,6 +275,38 @@ class _G:
         return {}
 
 
+COLS = ('assignmentFilters', 'mobileApps', 'iosManagedAppProtections', 'androidManagedAppProtections', 'windowsManagedAppProtections',
+        'targetedManagedAppConfigurations', 'mobileAppConfigurations', 'deviceManagementScripts', 'deviceShellScripts', 'deviceHealthScripts',
+        'windowsFeatureUpdateProfiles', 'windowsQualityUpdateProfiles', 'windowsDriverUpdateProfiles', 'deviceEnrollmentConfigurations',
+        'windowsAutopilotDeploymentProfiles', 'intents')
+_PS_RE = re.compile(r'^(New|Set|Enable|Disable)-(\w+)$')
+
+
+def _ps_generiek(st: dict, cmd: str, kw: dict) -> None:
+    """New-/Set-/Enable-/Disable- voor cmdlets zonder eigen afhandeling (overzetten): werkt op st['Get-<zelfde>']."""
+    if 'NietBestaand' in kw:
+        raise ApiFout("A parameter cannot be found that matches parameter name 'NietBestaand'.")
+    m = _PS_RE.match(cmd)
+    if not m:
+        return
+    werk, naam = m.groups()
+    l = st.setdefault('Get-' + naam, [])
+    if werk == 'New':
+        oud = next((x for x in l if x.get('Name') == kw.get('Name')), None)
+        if oud:
+            raise ApiFout(f"Er bestaat al een object met de naam {kw.get('Name')}.")
+        l.append({'Name': kw.get('Name'), **kw, 'Guid': uuid.uuid4().hex, **({'State': 'Enabled'} if naam.endswith('Rule') else {})})
+        return
+    ident = str(kw.get('Identity') or '')
+    x = next((x for x in l if ident in (str(x.get('Name')), str(x.get('Identity')), str(x.get('Guid')))), None)
+    if x is None:
+        raise ApiFout(f"Couldn't find object \"{ident}\".")
+    if werk == 'Set':
+        x.update({k: v for k, v in kw.items() if k != 'Identity'})
+    else:
+        x['State'] = 'Enabled' if werk == 'Enable' else 'Disabled'
+
+
 class _X:
     def __init__(s, soort, nr):
         s.mdo = soort == 'premium'
@@ -212,6 +324,21 @@ class _X:
                 'Get-AcceptedDomain': [{'DomainName': 'voorbeeld.nl'}, {'DomainName': 'voorbeeld.onmicrosoft.com'}],
                 'Get-SafeLinksPolicy': [], 'Get-SafeLinksRule': [], 'Get-SafeAttachmentPolicy': [], 'Get-SafeAttachmentRule': [],
                 'Get-AtpPolicyForO365': [{'EnableATPForSPOTeamsODB': False}]}
+        if soort == 'premium' and nr % 2 == 0:   # voorbeeldklant voor overzetten
+            s.st['Get-AntiPhishPolicy'].append({'Name': 'Anti-phishing directie', 'IsDefault': False, 'EnableMailboxIntelligence': True, 'PhishThresholdLevel': 3,
+                                                'TargetedUsersToProtect': ['directeur@voorbeeld.nl'], 'Guid': 'aph1'})
+            s.st['Get-AntiPhishRule'] = [{'Name': 'Anti-phishing directie', 'AntiPhishPolicy': 'Anti-phishing directie', 'RecipientDomainIs': ['voorbeeld.nl'],
+                                          'State': 'Enabled', 'Priority': 0}]
+            s.st['Get-TransportRule'] = [{'Name': 'Waarschuwing externe afzender', 'State': 'Enabled', 'FromScope': 'NotInOrganization',
+                                          'PrependSubject': '[Extern] ', 'NietBestaand': 'x', 'Guid': 'tr1'}]
+            s.st['Get-SafeLinksPolicy'] = [{'Name': 'Safe Links iedereen', 'EnableSafeLinksForEmail': True, 'TrackClicks': True, 'Guid': 'sl1'}]
+            s.st['Get-SafeLinksRule'] = [{'Name': 'Safe Links iedereen', 'SafeLinksPolicy': 'Safe Links iedereen', 'RecipientDomainIs': ['voorbeeld.nl'], 'State': 'Enabled'}]
+        s.ipps = {'Get-DlpCompliancePolicy': [], 'Get-DlpComplianceRule': [], 'Get-RetentionCompliancePolicy': [], 'Get-RetentionComplianceRule': [],
+                  'Get-Label': [], 'Get-LabelPolicy': []}
+        if soort == 'premium' and nr % 2 == 0:
+            s.ipps['Get-RetentionCompliancePolicy'] = [{'Name': 'E-mail 7 jaar bewaren', 'ExchangeLocation': [{'Name': 'All'}], 'Enabled': True, 'Guid': 'ret1'}]
+            s.ipps['Get-RetentionComplianceRule'] = [{'Name': 'E-mail 7 jaar bewaren', 'Policy': 'E-mail 7 jaar bewaren', 'RetentionDuration': 2555,
+                                                      'RetentionComplianceAction': 'Keep'}]
 
     def run(s, cmd, **kw):
         time.sleep(0.05)
@@ -224,21 +351,31 @@ class _X:
                'Set-OwaMailboxPolicy': ('Get-OwaMailboxPolicy', kw), 'Set-AtpPolicyForO365': ('Get-AtpPolicyForO365', kw)}
         if cmd in zet:
             k, w = zet[cmd]
-            s.st[k][0].update({a: b for a, b in w.items() if a != 'Identity'})
+            doel = next((x for x in s.st[k] if kw.get('Identity') and kw.get('Identity') in (x.get('Name'), x.get('Guid'))), s.st[k][0])
+            doel.update({a: b for a, b in w.items() if a != 'Identity'})
         if cmd == 'Set-ExternalInOutlook':
             s.st['Get-ExternalInOutlook'] = [{'Enabled': True}]
         if cmd == 'Set-DkimSigningConfig' or cmd == 'New-DkimSigningConfig':
             s.st['Get-DkimSigningConfig'] = [{'Domain': 'voorbeeld.nl', 'Enabled': True}]
-        for soort in ('SafeLinks', 'SafeAttachment'):
-            if cmd == f'New-{soort}Policy':
-                s.st[f'Get-{soort}Policy'] = [{'Name': kw['Name'], **kw}]
-            if cmd == f'New-{soort}Rule':
-                s.st[f'Get-{soort}Rule'] = [{'Name': kw['Name'], f'{soort}Policy': kw[f'{soort}Policy'], 'State': 'Enabled'}]
+        if cmd not in zet and cmd not in ('Set-ExternalInOutlook', 'Set-DkimSigningConfig', 'New-DkimSigningConfig'):
+            _ps_generiek(s.st, cmd, kw)
         return [dict(x) for x in s.st.get(cmd, [])]
 
     def een(s, cmd, **kw):
         r = s.run(cmd, **kw)
         return r[0] if r else None
+
+
+class _IP:
+    """Security & Compliance (Purview) van een nep-klant."""
+
+    def __init__(s, x):
+        s.x = x
+
+    def run(s, cmd, **kw):
+        time.sleep(0.05)
+        _ps_generiek(s.x.ipps, cmd, kw)
+        return [dict(y) for y in s.x.ipps.get(cmd, [])]
 
 
 class _T:
@@ -262,7 +399,7 @@ class _C:
                 'ExternalUserExpirationRequired': False, 'ExternalUserExpireInDays': 60}
         s.std = {k: ('ok' if (nr + i) % 3 else 'mist') for i, k in enumerate(B.STD_DELEN.values())}
         s.sites = [{'url': f'https://voorbeeld{nr}.sharepoint.com/sites/{n.lower()}', 'title': n, 'template': 'GROUP#0', 'usedMb': u, 'maxMb': 1048576 if n != 'Archief' else u * 1.05,
-                    'sharing': (2 if (nr + i) % 3 == 0 else 1) if n != 'Directie' else 0, 'modified': '2026-12-01T10:00:00Z', 'owner': '' if n == 'Archief' else 'a@voorbeeld.nl',
+                    'sharing': (2 if (nr + i) % 3 == 0 else 1) if n != 'Directie' else 0, 'modified': '2026-12-01T10:00:00Z', 'owner': '',
                     'group': True, 'groupId': f'g{i}'} for i, (n, u) in enumerate((('Projecten', 2400.0), ('Directie', 380.0), ('Archief', 51000.0), ('Marketing', 900.0)))]
 
     def L(s, t):
@@ -377,3 +514,34 @@ def _sp_delen(c, b):
 
 
 _SP.sp_sites, _SP.sp_sharing_set = _sp_sites, _sp_delen
+
+
+
+# ------------------------------------------------------------------ v2.163 overzetten: Purview van de nep-klanten
+from . import h_beleidsoorten as _BS  # noqa: E402
+
+_IPPS_ECHT = _BS._ipps
+
+
+def _ipps(c):
+    return _IP(c.x) if isinstance(c, _C) else _IPPS_ECHT(c)
+
+
+_BS._ipps = _ipps
+
+# mock.py vervangt _ca_beleid voor zijn eigen testklant; de nep-klanten van Baselines gebruiken hun eigen beleid
+from . import h_m365standaard as _M  # noqa: E402
+
+_CA_ECHT = _M._ca_beleid
+
+
+def _ca_beleid(c):
+    if not isinstance(c, _C):
+        return _CA_ECHT(c)
+    try:
+        return c.g.all('/identity/conditionalAccess/policies')
+    except ApiFout:
+        return None
+
+
+_M._ca_beleid = _ca_beleid

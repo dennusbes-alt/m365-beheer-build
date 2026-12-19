@@ -5817,6 +5817,13 @@ button.prb-tegel:not(:disabled) { cursor: pointer; }
 .bl-velden label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 700; color: var(--mu) }
 .bl-velden input, .bl-velden select { font-weight: 400 }
 .bl-polgroep { margin-bottom: 10px }
+.bl-ozgroep { border: 1px solid var(--bd); border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; background: var(--card) }
+.bl-ozgroep > summary { cursor: pointer; display: flex; gap: 8px; align-items: center; font-size: 14px; padding: 2px 0 }
+.bl-ozgroep .bl-r1 { display: flex; gap: 6px; align-items: center; flex-wrap: wrap }
+.bl-ozgroep .bl-r1 .sp { flex: 1 }
+.bl-ozrij { width: 100%; margin-top: 6px; border-collapse: collapse }
+.bl-ozrij td { padding: 5px 6px; border-top: 1px solid var(--bd); vertical-align: top }
+.bl-ozrij td:first-child { width: 1%; white-space: nowrap }
 .bl-polgroep h5 { margin: 6px 0 4px; font-size: 12px; color: var(--mu) }
 .bl-lijst { margin: 4px 0 0 18px; padding: 0; line-height: 1.6 }
 .bl-regel.klaar { border-left: 3px solid var(--gr) }

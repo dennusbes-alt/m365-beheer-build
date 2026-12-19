@@ -65,7 +65,7 @@ LEES = SNEL | {'ak.producten', 'pr.planvoorstel', 'ak.handleiding', 'ak.voorbere
                'ik.status', 'ik.teams', 'ik.overzicht', 'ik.gemeld', 'ik.gemeld.voorstellen', 'ik.berichten', 'ik.bericht',
                'ik.soorten', 'ik.lijst', 'ik.dmarc', 'ik.rapport', 'edr.bulk.opties',
                # v2.162 Baselines: lezen, meten en het voorbeeld veranderen niets bij de klant
-               'bl.catalogus', 'bl.overzicht', 'bl.klant', 'bl.meten', 'bl.voorbeeld', 'bl.rapportcheck', 'bl.vastleggen.lijst', 'bl.beleid', 'bl.nacht.status', 'bl.nacht.klanten', 'bl.historie', 'bl.backups', 'bl.backup', 'bl.backup.object', 'bl.sp.overzicht'}
+               'bl.oz.lijst', 'bl.oz.voorbeeld', 'bl.oz.bekijk', 'bl.catalogus', 'bl.overzicht', 'bl.klant', 'bl.meten', 'bl.voorbeeld', 'bl.rapportcheck', 'bl.vastleggen.lijst', 'bl.beleid', 'bl.nacht.status', 'bl.nacht.klanten', 'bl.historie', 'bl.backups', 'bl.backup', 'bl.backup.object', 'bl.sp.overzicht'}
 
 
 # Direct tonen, daarna verversen: van deze leesacties onthoudt de server het laatste antwoord (alleen in het geheugen). Tot VERS_S oud telt

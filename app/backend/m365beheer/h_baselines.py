@@ -647,7 +647,7 @@ def bl_vastleggen(c: Ctx, b: dict) -> dict:
                 if fout:
                     fouten.append(fout)
                 elif it:
-                    items[_pol_sleutel(bid, it['kind'], it['name'])] = it
+                    items[_pol_sleutel(bid, it['kind'], it['name'] + (f"|{it['sub']}" if it.get('sub') else ''))] = it
         klussen.stap(k, 'Opslaan', 0.9)
         bestaand = (F.lees(f'sjablonen/{bid}.bin') or {}) if b.get('id') else {}
         alle = {**bestaand, **items}
@@ -683,6 +683,9 @@ def bl_vastleggen(c: Ctx, b: dict) -> dict:
     return klussen.start(c, 'Baseline vastleggen', [tid], een, lambda t: bron, tegelijk=1)
 
 
+INHOUD = ('body', 'assign', 'acties', 'defs', 'locs', 'rules', 'apps', 'appnames', 'filters')
+
+
 @api('bl.beleid')
 def bl_beleid(c: Ctx, b: dict) -> dict:
     """Inhoud van een vastgelegde policy (zoals in de baseline), om te bekijken."""
@@ -693,7 +696,7 @@ def bl_beleid(c: Ctx, b: dict) -> dict:
     it = _sjabloon(r['pol']['bid']).get(r['key'])
     if not it:
         raise ApiFout('De vastgelegde policy ontbreekt; leg hem opnieuw vast.')
-    return {'title': r['title'], 'kind': it['kind'], 'name': it['name'], 'content': {k: v for k, v in it.items() if k in ('body', 'assign', 'acties', 'defs', 'locs')},
+    return {'title': r['title'], 'kind': it['kind'], 'name': it['name'], 'content': {k: v for k, v in it.items() if k in INHOUD},
             'warn': it.get('warn') or [], 'skip': it.get('skip') or ''}
 
 

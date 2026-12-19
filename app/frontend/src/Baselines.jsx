@@ -14,6 +14,7 @@ import { Btn, Check, Chip, cx, Leeg, Loading, norm, SearchBox, SubNav } from './
 import { BulkBalk, Hero, KpiStrook, relatief } from './Rijk.jsx';
 import { OrgChip, Score, SOORT, StatusChip, useKlusStand, Voorbeeld, VOLG } from './baselinesDeel.jsx';
 import { Catalogus } from './BaselinesBeheer.jsx';
+import { Overzetten } from './BaselinesOverzetten.jsx';
 import { Backups, Historie, NachtBalk, rapportenAlle, rapportPdf, SharePoint } from './BaselinesBewaking.jsx';
 
 export default function Baselines({ klanten }) {
@@ -35,10 +36,11 @@ export default function Baselines({ klanten }) {
   return (
     <div className="bl">
       <Hero icon={ShieldCheck} titel="Baselines" sub="Vaste inrichting per klant: meten, vergelijken, herstellen en uitrollen. Wat de licentie van een klant niet kan, telt niet mee." />
-      <SubNav value={tab === 'herstel' ? 'overzicht' : tab} onChange={setTab} items={[['overzicht', 'Overzicht klanten'], ['baselines', 'Baselines'], ['uitrollen', 'Uitrollen'], ['sharepoint', 'SharePoint']]} />
+      <SubNav value={tab === 'herstel' ? 'overzicht' : tab} onChange={setTab} items={[['overzicht', 'Overzicht klanten'], ['baselines', 'Baselines'], ['uitrollen', 'Uitrollen'], ['overzetten', 'Overzetten'], ['sharepoint', 'SharePoint']]} />
       {!cat ? <Loading /> : tab === 'overzicht' ? <Overzicht cat={cat} ov={ov} laad={laad} naarUitrollen={naarUitrollen} naarHerstel={naarHerstel} />
         : tab === 'baselines' ? <Catalogus cat={cat} ov={ov} naarUitrollen={naarUitrollen} herlaad={herlaad} />
           : tab === 'sharepoint' ? <SharePoint ov={ov} />
+            : tab === 'overzetten' ? <Overzetten ov={ov} />
             : tab === 'herstel' ? <HerstelBulk key={herstel?.t || 0} cat={cat} ov={ov} tids={herstel?.tids || []} klaar={() => { laad(); setTab('overzicht'); }} />
               : <Wizard key={uitrol?.t || 0} cat={cat} ov={ov} start={uitrol} klaar={() => { laad(); setTab('overzicht'); }} />}
     </div>);

@@ -46,12 +46,15 @@ META = {'id', 'createdDateTime', 'modifiedDateTime', 'lastModifiedDateTime', 've
         'supportsScopeTags', 'settingCount', 'creationSource', 'isAssigned', 'priorityMetaData', 'roleScopeTagIds', 'deviceStatusOverview',
         'partialEnablementStrategy', 'definitionValues', 'policyConfigurationIngestionType', 'deviceManagementApplicabilityRuleDeviceMode'}
 SLEUTELWOORD = {'All', 'None', 'GuestsOrExternalUsers'}
+NUL_ID = '00000000-0000-0000-0000-000000000000'
 GDAP = 'serviceProvider'
 ALLE_TENANTS = {'@odata.type': '#microsoft.graph.conditionalAccessAllExternalTenants', 'membershipKind': 'all'}
 
 
 def naam(soort: str, x: dict) -> str:
-    return str(x.get('displayName') or x.get('name') or '')
+    if soort in X.SOORT and soort:
+        return X.SOORT[soort].naam(x)
+    return str(x.get('displayName') or x.get('name') or x.get('Name') or '')
 
 
 def _schoon(x):
@@ -75,6 +78,8 @@ def lijst(c, soort: str) -> list[dict]:
 
 
 def _lijst(c, soort: str) -> list[dict]:
+    if soort in X.SOORT:
+        return X.SOORT[soort].lijst(c)
     if soort == 'ca':
         b = M._ca_beleid(c)
         if b is None:
@@ -95,6 +100,8 @@ def _lijst(c, soort: str) -> list[dict]:
 
 def vol(c, soort: str, x: dict) -> dict:
     """Het hele object, met wat de lijst niet meegeeft (instellingen, nalevingsacties, ADMX-waarden)."""
+    if soort in X.SOORT:
+        return X.SOORT[soort].vol(c, x)
     x = dict(x)
     if soort == 'sc':
         r = c.g.get(f"{DM}/configurationPolicies/{x['id']}?$expand=settings")
@@ -122,6 +129,11 @@ class Namen:
         self._loc: list | None = None
         self._sterkte: list | None = None
         self.gemaakt: list[str] = []
+        self.maak = True            # ontbrekende groepen aanmaken (overzetten: keuze)
+        self.assign = True          # toewijzingen meenemen (overzetten: keuze)
+        self.waarsch: list[str] = []
+        self._flt: list | None = None
+        self._apps: list | None = None
 
     def groepen(self, ids) -> None:
         nieuw = [i for i in {str(i) for i in ids if i} if i not in self.groep and i not in SLEUTELWOORD and not i.startswith('grp:')]
@@ -182,26 +194,74 @@ class Namen:
     def sterkte_id(self, n: str) -> str | None:
         return next((x['id'] for x in self.sterktes() if x.get('displayName') == n), None)
 
+    # ---- toewijzingsfilters en apps (Intune), op naam
+    def filters(self) -> list[dict]:
+        if self._flt is None:
+            try:
+                self._flt = self.c.g.all(DM + '/assignmentFilters')
+            except ApiFout:
+                self._flt = []
+        return self._flt
+
+    def filter_id(self, n: str, body: dict | None) -> str | None:
+        x = next((x for x in self.filters() if x.get('displayName') == n), None)
+        if x:
+            return x['id']
+        if not body:
+            return None
+        x = self.c.g.post(DM + '/assignmentFilters', {**body, 'displayName': n})
+        self.filters().append(x)
+        self.waarsch.append(f"Toewijzingsfilter '{n}' aangemaakt.")
+        return x.get('id')
+
+    def apps(self) -> list[dict]:
+        if self._apps is None:
+            try:
+                self._apps = self.c.g.all(BETA + '/deviceAppManagement/mobileApps?$select=id,displayName')
+            except ApiFout:
+                self._apps = []
+        return self._apps
+
+    def app_namen(self) -> dict[str, str]:
+        return {x['id']: x.get('displayName') or x['id'] for x in self.apps() if x.get('id')}
+
+    def app_id(self, n: str) -> str | None:
+        return next((x['id'] for x in self.apps() if x.get('displayName') == n), None)
+
 
 def _ingebouwd_sterkte(i: str) -> bool:
     return str(i).startswith('00000000-0000-0000-0000-00000000000')
 
 
 # ------------------------------------------------------------------------------------------------ neutraal maken
-def _toewijzing(a: list, nm: Namen, ids: bool, waarsch: list) -> list[dict]:
+def _toewijzing(a: list, nm: Namen, ids: bool, waarsch: list, item: dict | None = None, extra=()) -> list[dict]:
+    """Toewijzingen tenant-onafhankelijk: groepen als 'grp:Naam', toewijzingsfilters als 'flt:Naam' (de filter zelf gaat mee in
+    item['filters'] en wordt bij de doelklant aangemaakt als hij ontbreekt). `extra` = velden naast target (intent, settings, schema)."""
     nm.groepen([((x.get('target') or {}).get('groupId')) for x in a or [] if (x.get('target') or {}).get('groupId')])
     uit = []
     for x in a or []:
         t = dict(x.get('target') or {})
         soort = str(t.get('@odata.type') or '')
-        if t.get('deviceAndAppManagementAssignmentFilterId') and not ids:
-            waarsch.append('Een toewijzingsfilter is niet overgenomen (filters zijn per klant).')
-            t.pop('deviceAndAppManagementAssignmentFilterId', None)
-            t.pop('deviceAndAppManagementAssignmentFilterType', None)
+        fid = t.get('deviceAndAppManagementAssignmentFilterId')
+        if fid and fid != NUL_ID and not ids:
+            f = next((y for y in nm.filters() if y.get('id') == fid), None)
+            if f and item is not None:
+                n = f.get('displayName') or fid
+                item.setdefault('filters', {})[n] = {k: v for k, v in _schoon(f).items() if k in ('@odata.type', 'description', 'platform', 'rule',
+                                                                                                    'assignmentFilterManagementType')}
+                t['deviceAndAppManagementAssignmentFilterId'] = 'flt:' + n
+            else:
+                waarsch.append('Een toewijzingsfilter is niet overgenomen (niet gevonden).')
+                t.pop('deviceAndAppManagementAssignmentFilterId', None)
+                t.pop('deviceAndAppManagementAssignmentFilterType', None)
         if 'groupId' in t and not ids:
             t['groupId'] = 'grp:' + nm.groep.get(t['groupId'], t['groupId'])
-        uit.append({'target': _schoon({k: v for k, v in t.items() if k in ('@odata.type', 'groupId', 'deviceAndAppManagementAssignmentFilterId',
-                                                                             'deviceAndAppManagementAssignmentFilterType')}), 'soort': soort})
+        y = {'target': _schoon({k: v for k, v in t.items() if k in ('@odata.type', 'groupId', 'deviceAndAppManagementAssignmentFilterId',
+                                                                     'deviceAndAppManagementAssignmentFilterType')}), 'soort': soort}
+        ex = {k: _schoon(x[k]) for k in extra if x.get(k) is not None}
+        if ex:
+            y['extra'] = ex
+        uit.append(y)
     return uit
 
 
@@ -210,6 +270,15 @@ def neutraal(c, soort: str, x: dict, ids: bool = False, nm: Namen | None = None)
     nm = nm or Namen(c)
     w: list[str] = []
     item = {'kind': soort, 'name': naam(soort, x), 'warn': w, 'locs': {}, 'assign': [], 'skip': ''}
+    if soort in X.SOORT:
+        S = X.SOORT[soort]
+        tekst, skip = S.noot(x)
+        if skip:
+            item['skip'] = tekst
+        S.neutraal(c, x, ids, nm, w, item)
+        item['warn'] = sorted(set(w))
+        item['fp'] = vinger(item)
+        return item
     if soort == 'ca':
         body = {k: copy.deepcopy(x.get(k)) for k in ('displayName', 'state', 'conditions', 'grantControls', 'sessionControls')}
         body = _schoon(body)
@@ -260,7 +329,7 @@ def neutraal(c, soort: str, x: dict, ids: bool = False, nm: Namen | None = None)
         tr = (x.get('templateReference') or {}).get('templateId') or ''
         item['body'] = _schoon({'name': x.get('name'), 'description': x.get('description') or '', 'platforms': x.get('platforms'),
                                 'technologies': x.get('technologies'), 'templateReference': {'templateId': tr} if tr else None, 'settings': inst})
-        item['assign'] = _toewijzing(x.get('assignments'), nm, ids, w)
+        item['assign'] = _toewijzing(x.get('assignments'), nm, ids, w, item=item)
     elif soort == 'cp':
         item['body'] = _zonder_meta(x)
         acties = []
@@ -276,13 +345,13 @@ def neutraal(c, soort: str, x: dict, ids: bool = False, nm: Namen | None = None)
             acties.append({'ruleName': r.get('ruleName') or 'PasswordRequired', 'scheduledActionConfigurations': conf})
         item['acties'] = acties or [{'ruleName': 'PasswordRequired', 'scheduledActionConfigurations': [
             {'actionType': 'block', 'gracePeriodHours': 0, 'notificationTemplateId': '00000000-0000-0000-0000-000000000000', 'notificationMessageCCList': []}]}]
-        item['assign'] = _toewijzing(x.get('assignments'), nm, ids, w)
+        item['assign'] = _toewijzing(x.get('assignments'), nm, ids, w, item=item)
     elif soort == 'dc':
         body = _zonder_meta(x)
         if any(o.get('isEncrypted') for o in body.get('omaSettings') or []):
             item['skip'] = 'Bevat versleutelde instellingen (bijvoorbeeld een sleutel of wachtwoord); die geeft Microsoft niet terug.'
         item['body'] = body
-        item['assign'] = _toewijzing(x.get('assignments'), nm, ids, w)
+        item['assign'] = _toewijzing(x.get('assignments'), nm, ids, w, item=item)
     elif soort == 'gp':
         item['body'] = {'displayName': x.get('displayName'), 'description': x.get('description') or ''}
         defs = []
@@ -295,7 +364,7 @@ def neutraal(c, soort: str, x: dict, ids: bool = False, nm: Namen | None = None)
             defs.append({'def': (d.get('definition') or {}).get('id'), 'name': (d.get('definition') or {}).get('displayName') or '',
                          'enabled': bool(d.get('enabled')), 'pres': sorted(pres, key=lambda q: str(q.get('pid')))})
         item['defs'] = sorted(defs, key=lambda d: str(d['def']))
-        item['assign'] = _toewijzing(x.get('assignments'), nm, ids, w)
+        item['assign'] = _toewijzing(x.get('assignments'), nm, ids, w, item=item)
     else:
         raise ApiFout('Onbekende soort policy.')
     item['fp'] = vinger(item)
@@ -314,6 +383,8 @@ def _sorteer(x):
 def kern(item: dict):
     """Wat telt bij vergelijken (zonder naam, status en de uitzonderingen die de app zelf toevoegt)."""
     s, b = item['kind'], item.get('body') or {}
+    if s in X.SOORT:
+        return X.SOORT[s].kern(item)
     if s == 'ca':
         cnd = copy.deepcopy(b.get('conditions') or {})
         u = cnd.get('users') or {}
@@ -362,17 +433,29 @@ class Stand:
     def zoek(self, soort: str, n: str) -> dict | None:
         return next((x for x in self.lijst(soort) if naam(soort, x) == n), None)
 
+    def zoek_item(self, item: dict) -> dict | None:
+        return zoek(self.lijst(item['kind']), item)
+
     def neutraal(self, soort: str, x: dict) -> dict:
-        if x['id'] not in self._v:
-            self._v[x['id']] = neutraal(self.c, soort, vol(self.c, soort, x), nm=self.nm)
-        return self._v[x['id']]
+        k = (soort, x.get('_c', 0), x['id'])     # ids zijn alleen uniek per verzameling
+        if k not in self._v:
+            self._v[k] = neutraal(self.c, soort, vol(self.c, soort, x), nm=self.nm)
+        return self._v[k]
+
+
+def zoek(lijst_: list[dict], item: dict) -> dict | None:
+    """Het object bij de klant dat bij dit item hoort (op naam; per soort kan dat anders zijn, zoals standaardbeleid)."""
+    s = item['kind']
+    if s in X.SOORT:
+        return X.SOORT[s].zoek(lijst_, item)
+    return next((x for x in lijst_ if naam(s, x) == item['name']), None)
 
 
 def meet(stand: Stand, item: dict) -> tuple[str, str]:
     soort, n = item['kind'], item['name']
     s = SOORTEN[soort][3]
     try:
-        x = stand.zoek(soort, n)
+        x = stand.zoek_item(item)
     except ApiFout as e:
         return 'onbekend', f'Kon niet worden gelezen: {str(e)[:160]}'
     if not x:
@@ -389,24 +472,51 @@ def meet(stand: Stand, item: dict) -> tuple[str, str]:
             return 'rapport', f"'{n}' is gelijk aan de baseline, maar kijkt nog alleen mee (alleen rapporteren)."
         if x.get('state') != 'enabled':
             return 'afwijking', f"'{n}' is gelijk aan de baseline, maar staat uit."
-    if soort in ('sc', 'cp', 'dc', 'gp') and item.get('assign') and not x.get('assignments'):
+    if soort in ('sc', 'cp', 'dc', 'gp') + tuple(k for k, v in X.SOORT.items() if v.assign) and item.get('assign') and 'assignments' in x \
+            and not x.get('assignments'):
         return 'afwijking', f"'{n}' is gelijk aan de baseline, maar nergens toegewezen."
     return 'ok', f"'{n}' is gelijk aan de baseline."
 
 
 # ------------------------------------------------------------------------------------------------ zetten
-def _doel(target: dict, nm: Namen) -> dict:
+def _doel(target: dict, nm: Namen, filters: dict | None = None) -> dict | None:
+    """Doel bij deze klant: groep op naam (zo nodig aanmaken, behalve als nm.maak uit staat: dan None) en filter op naam."""
     t = dict(target)
     g = str(t.get('groupId') or '')
     if g.startswith('grp:'):
-        t['groupId'] = nm.groep_id(g[4:])
+        t['groupId'] = nm.groep_id(g[4:], maak=nm.maak)
+        if not t['groupId']:
+            nm.waarsch.append(f"Groep '{g[4:]}' ontbreekt bij deze klant: die toewijzing is overgeslagen.")
+            return None
+    f = str(t.get('deviceAndAppManagementAssignmentFilterId') or '')
+    if f.startswith('flt:'):
+        fid = nm.filter_id(f[4:], (filters or {}).get(f[4:]))
+        if fid:
+            t['deviceAndAppManagementAssignmentFilterId'] = fid
+        else:
+            nm.waarsch.append(f"Toewijzingsfilter '{f[4:]}' ontbreekt: toegewezen zonder filter.")
+            t.pop('deviceAndAppManagementAssignmentFilterId', None)
+            t.pop('deviceAndAppManagementAssignmentFilterType', None)
     return t
 
 
-def _toewijzen(c, pad: str, item: dict, nm: Namen) -> None:
-    if not item.get('assign'):
+def _toewijzen(c, pad: str, item: dict, nm: Namen, sleutel: str = 'assignments', odata: str | None = None, los: bool = False) -> None:
+    if not item.get('assign') or not nm.assign:
         return
-    c.g.post(pad + '/assign', {'assignments': [{'target': _doel(a['target'], nm)} for a in item['assign']]})
+    lijst_ = []
+    for a in item['assign']:
+        t = _doel(a['target'], nm, item.get('filters'))
+        if t is None:
+            continue
+        y = {'target': t, **(a.get('extra') or {})}
+        if odata:
+            y['@odata.type'] = odata
+        lijst_.append(y)
+    if los:
+        for y in lijst_:
+            c.g.post(pad + '/assignments', y)
+        return
+    c.g.post(pad + '/assign', {sleutel: lijst_})
 
 
 def _ca_body(c, item: dict, keus: dict, nm: Namen, bestaand: dict | None) -> dict:
@@ -414,7 +524,7 @@ def _ca_body(c, item: dict, keus: dict, nm: Namen, bestaand: dict | None) -> dic
     cnd = b.setdefault('conditions', {})
     u = cnd.setdefault('users', {})
     for k in ('includeGroups', 'excludeGroups'):
-        u[k] = [nm.groep_id(i[4:], maak=True) if str(i).startswith('grp:') else i for i in u.get(k) or []]
+        u[k] = [x for x in (nm.groep_id(i[4:], maak=nm.maak) if str(i).startswith('grp:') else i for i in u.get(k) or []) if x]
     lo = cnd.get('locations') or {}
     for k in ('includeLocations', 'excludeLocations'):
         if lo.get(k):
@@ -449,11 +559,20 @@ def zet(c, item: dict, keus: dict | None = None) -> str:
     if item.get('skip'):
         raise ApiFout(f"'{n}' kan niet worden overgezet: {item['skip']}")
     nm = Namen(c)
+    nm.maak, nm.assign = keus.get('groups', True), keus.get('assign', True)
     bestaand = None
+    alle = lijst(c, soort)
     if keus.get('restore') and keus.get('id'):
-        bestaand = next((x for x in lijst(c, soort) if x.get('id') == keus['id']), None)
-    bestaand = bestaand or next((x for x in lijst(c, soort) if naam(soort, x) == n), None)
+        bestaand = next((x for x in alle if x.get('id') == keus['id']), None)
+    bestaand = bestaand or zoek(alle, item)
     extra = ''
+    if soort in X.SOORT:
+        tekst = X.SOORT[soort].zet(c, item, keus, nm, bestaand)
+        if nm.gemaakt:
+            tekst += f"; lege groep(en) aangemaakt, vul de leden aan: {', '.join(nm.gemaakt)}"
+        if nm.waarsch:
+            tekst += '; ' + '; '.join(dict.fromkeys(nm.waarsch))[:600]
+        return tekst
     if soort == 'ca':
         body = _ca_body(c, item, keus, nm, bestaand)
         M._ca_post(c, bestaand['id'] if bestaand else None, body)
@@ -510,29 +629,40 @@ def zet(c, item: dict, keus: dict | None = None) -> str:
         raise ApiFout('Onbekende soort policy.')
     if nm.gemaakt:
         extra += f"; lege groep(en) aangemaakt, vul de leden aan: {', '.join(nm.gemaakt)}"
+    if nm.waarsch:
+        extra += '; ' + '; '.join(dict.fromkeys(nm.waarsch))[:600]
     return f"{'bijgewerkt' if bestaand else 'aangemaakt'}{extra}"
 
 
 # ------------------------------------------------------------------------------------------------ vastleggen en back-up
 def beschikbaar(c, kan: dict) -> list[dict]:
     """Wat er bij een (voorbeeld)klant vast te leggen is, per soort (alleen wat de licentie toestaat)."""
-    uit = []
-    for soort, (titel, _p, lic, _k) in SOORTEN.items():
-        if not all(kan.get(x) for x in lic):
-            continue
+    from .clients import Draden
+    soorten = [(s, v) for s, v in SOORTEN.items() if all(kan.get(x) for x in v[2])]
+
+    def een(sv) -> list[dict]:
+        soort, (titel, _p, _lic, _k) = sv
+        uit = []
         try:
             for x in lijst(c, soort):
                 n = naam(soort, x)
-                noot = ''
-                if soort == 'ca' and n.startswith('Justdata - '):
+                noot, skip, info = '', False, ''
+                if soort in X.SOORT:
+                    noot, skip = X.SOORT[soort].noot(x)
+                    info = X.SOORT[soort].info(x)
+                elif soort == 'ca' and n.startswith('Justdata - '):
                     noot = 'Zit al in de pakketten van de app.'
                 elif soort == 'dc' and any(o.get('isEncrypted') for o in x.get('omaSettings') or []):
-                    noot = 'Bevat versleutelde instellingen: kan niet worden overgezet.'
-                uit.append({'kind': soort, 'kindText': titel, 'id': x['id'], 'name': n, 'note': noot,
-                            'state': x.get('state') or '', 'assigned': bool(x.get('assignments'))})
-        except ApiFout as e:
-            uit.append({'kind': soort, 'kindText': titel, 'id': '', 'name': '', 'error': str(e)[:200]})
-    return uit
+                    noot, skip = 'Bevat versleutelde instellingen: kan niet worden overgezet.', True
+                if soort == 'ca':
+                    info = {'enabled': 'aan', 'disabled': 'uit', RAPPORT: 'alleen rapporteren'}.get(x.get('state') or '', '')
+                uit.append({'kind': soort, 'kindText': titel, 'group': X.GROEP.get(soort, ''), 'id': x['id'], 'name': n, 'note': noot, 'skip': skip,
+                            'info': info, 'state': x.get('state') or '', 'assigned': bool(x.get('assignments'))})
+        except Exception as e:  # noqa: BLE001 - één soort mag de rest niet tegenhouden
+            uit.append({'kind': soort, 'kindText': titel, 'group': X.GROEP.get(soort, ''), 'id': '', 'name': '', 'error': str(e)[:200]})
+        return uit
+    with Draden(max_workers=6) as ex:
+        return [x for deel in ex.map(een, soorten) for x in deel]
 
 
 def vastleggen(c, soort: str, pid: str) -> dict:
@@ -547,7 +677,7 @@ def lees_alles(c, kan: dict) -> dict:
     from .clients import Draden
     uit: dict = {}
     for soort, (_t, _p, lic, _k) in SOORTEN.items():
-        if not all(kan.get(x) for x in lic):
+        if soort not in BASIS or not all(kan.get(x) for x in lic):   # v2.163: de extra soorten (overzetten) niet in de nachtelijke back-up
             continue
         try:
             l = lijst(c, soort)
@@ -564,3 +694,9 @@ def herstel(c, soort: str, obj: dict) -> str:
     if soort == 'ca':
         item['body']['state'] = obj.get('state') or RAPPORT
     return zet(c, item, {'restore': True, 'id': obj.get('id')})
+
+
+# ------------------------------------------------------------------------------------------------ extra soorten (v2.163)
+BASIS = frozenset(SOORTEN)   # de soorten van v2.162 (back-up en bewaking)
+from . import h_beleidsoorten as X  # noqa: E402 - onderaan: h_beleidsoorten gebruikt de functies hierboven
+SOORTEN.update(X.META)

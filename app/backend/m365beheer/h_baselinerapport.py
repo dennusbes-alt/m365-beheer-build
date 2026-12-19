@@ -28,7 +28,7 @@ STATUS_NL = {'ok': 'In orde', 'afwijking': 'Afwijking', 'rapport': 'Alleen rappo
 @api('bl.sp.overzicht')
 def bl_sp_overzicht(c: Ctx, b: dict) -> dict:
     """{tids?}: deelinstellingen en sites van de gekozen klanten (standaard: alle klanten met een baseline)."""
-    from .h_sharepoint import sp_sites
+    from .h_sharepoint import eigenaren, sp_sites
     toe = H._laad(c).get('toewijzing') or {}
     tids = [str(x) for x in b.get('tids') or [] if x] or sorted(toe)
     if not tids:
@@ -38,10 +38,12 @@ def bl_sp_overzicht(c: Ctx, b: dict) -> dict:
         k = H._ctx_klant(sub, tid, H._naam(c, tid))
         klussen.stap(k, 'Sites lezen', 0.3)
         r = sp_sites(k, {'fresh': True})
-        sites = r['sites']
+        sites = [dict(x) for x in r['sites']]
+        klussen.stap(k, 'Eigenaren lezen', 0.6)
+        eigenaren(k, sites)
         return {'tid': tid, 'tenantSharing': r.get('tenantSharing'), 'tenantSharingText': r.get('tenantSharingText') or '', 'sites': sites[:2000],
                 'n': f"{len(sites)} sites", 'anyone': sum(1 for s in sites if s.get('sharing') == 2),
-                'noOwner': sum(1 for s in sites if not s.get('owner')),
+                'noOwner': sum(1 for s in sites if not s.get('owner') and not s.get('system')),
                 'full': sum(1 for s in sites if s.get('maxMb') and s['usedMb'] >= 0.9 * s['maxMb']),
                 'usedGb': round(sum(s['usedMb'] for s in sites) / 1024, 1), 'options': r.get('options') or []}
     return klussen.start(c, 'SharePoint bij alle klanten', tids, een, lambda t: H._naam(c, t), tegelijk=4)
