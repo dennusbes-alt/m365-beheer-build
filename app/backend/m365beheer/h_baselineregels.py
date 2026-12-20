@@ -340,6 +340,16 @@ def _ca_meet(sleutel: str):
     return meet
 
 
+def _ca_meet_sd(sleutel: str):
+    """Zoals _ca_meet, met de opmerking dat Security Defaults dit nu al regelt (bij het aanzetten van het beleid gaat dat uit)."""
+    meet = _ca_meet(sleutel)
+
+    def m(f: dict):
+        s, t = meet(f)
+        return s, t + (' Security Defaults staat nu aan en regelt dit intussen.' if s != 'ok' and f.get('sd') else '')
+    return m
+
+
 def _ca_regel(sleutel: str):
     return lambda c, k: ca_zet(c, sleutel, k['mode'], k['exclude'])
 
@@ -1061,10 +1071,10 @@ REGELS: list[dict] = [
     r('sd', E, 'MFA via Security Defaults', 'Security Defaults aan: iedereen registreert MFA, beheerders altijd met MFA, oude aanmeldmethoden geblokkeerd.',
       'Medewerkers zonder MFA stellen bij de volgende aanmelding de Authenticator-app in.', ['geen_p1'], ['sd', 'ca'], _sd_meet, _sd_zet),
     r('ca_mfa', E, 'MFA voor alle gebruikers', M.CA_BELEID['ca_mfa'][1], 'Medewerkers zonder MFA stellen bij de volgende aanmelding de Authenticator-app in.',
-      ['p1'], ['ca'], _ca_meet('ca_mfa'), _ca_regel('ca_mfa')),
-    r('ca_admin', E, 'MFA voor beheerders', M.CA_BELEID['ca_admin'][1], 'Niets voor gewone medewerkers.', ['p1'], ['ca'], _ca_meet('ca_admin'), _ca_regel('ca_admin')),
+      ['p1'], ['ca', 'sd'], _ca_meet_sd('ca_mfa'), _ca_regel('ca_mfa')),
+    r('ca_admin', E, 'MFA voor beheerders', M.CA_BELEID['ca_admin'][1], 'Niets voor gewone medewerkers.', ['p1'], ['ca', 'sd'], _ca_meet_sd('ca_admin'), _ca_regel('ca_admin')),
     r('ca_legacy', E, 'Oude aanmeldmethoden blokkeren', M.CA_BELEID['ca_legacy'][1], 'Oude mailprogramma\'s (POP/IMAP, oude ActiveSync) werken niet meer.',
-      ['p1'], ['ca'], _ca_meet('ca_legacy'), _ca_regel('ca_legacy')),
+      ['p1'], ['ca', 'sd'], _ca_meet_sd('ca_legacy'), _ca_regel('ca_legacy')),
     r('ca_apparaat', E, 'Alleen beheerde computers', CA_EXTRA['ca_apparaat'][1],
       'Op een eigen (niet beheerde) Windows- of Mac-computer kan niet meer worden aangemeld bij Microsoft 365. Telefoons en het web op een telefoon werken gewoon.',
       ['p1', 'intune'], ['ca'], _ca_meet('ca_apparaat'), _ca_regel('ca_apparaat')),

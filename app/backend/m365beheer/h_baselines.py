@@ -13,13 +13,14 @@
 - Metingen gedeeld per klant, compact (alleen de stand per regel), verdeeld over 16 items 'baselines-metingen-<0..f>'.
 - Score per baseline: gewogen ok=1, rapport=0,5, afwijking=0, geaccepteerd=1; niet in licentie en onbekend tellen niet mee.
 - Uitrollen en herstellen: altijd met een klik (per klant of in bulk), eerst een voorbeeld; nooit automatisch (keuze Justdata: te
-  foutgevoelig). Voorwaardelijke toegang begint altijd als 'Alleen rapporteren' en sluit het noodaccount en de GDAP-beheerders uit; zonder
-  noodaccount slaat de app voorwaardelijke toegang over, tenzij bewust gekozen. Na 7 dagen toont `bl.rapportcheck` wie geblokkeerd zou
+  foutgevoelig). Voorwaardelijke toegang begint altijd als 'Alleen rapporteren' (dat blokkeert niemand, dus ook zonder noodaccount) en sluit het
+  noodaccount en de GDAP-beheerders uit; pas bij het aanzetten (`bl.aanzetten`) is een noodaccount of een bewuste keuze nodig. Na 7 dagen toont `bl.rapportcheck` wie geblokkeerd zou
   worden; `bl.aanzetten` zet het aan (en Security Defaults uit). Afwijkingen geven GEEN tickets (keuze Justdata).
 NIET getest met een echte klant.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -338,6 +339,7 @@ def meet_klant(c: Ctx, tid: str, sleutels: list[str] | None = None) -> dict:
         sleutels = _toegewezen_sleutels(c, d, tid) or [r['key'] for r in B.REGELS]
     klussen.stap(k, 'Instellingen lezen', 0.2)
     f, uit = _meten(k, sleutels)
+    _net_bevestigd(tid, uit)
     klussen.stap(k, 'Beoordelen', 0.8)
     m = _bewaar_meting(c, tid, naam, f, {s: v[0] for s, v in uit.items()})
     return {'tid': tid, 'name': naam, 'f': f, 'uit': uit, 'meting': m}
@@ -497,6 +499,7 @@ def bl_klant(c: Ctx, b: dict) -> dict:
     sleutels = sorted({r for x in bls for r in x['rules']}) or [r['key'] for r in B.REGELS]
     r = meet_klant(c, tid, sleutels)
     k = r['f']['kan']
+    log.info('Baseline gemeten: %s', '; '.join(f'{x}={s} ({t[:110]})' for x, (s, t) in r['uit'].items() if s != 'ok' and not B.licentie_mist(R(x), k)) or 'alles in orde')
     regels = []
     for key in sleutels:
         regel = R(key)
@@ -763,7 +766,30 @@ NAKIJKEN = (3, 6, 10)   # seconden tussen de controles na het toepassen: Microso
 WACHT = {'ual': 'Microsoft doet er tot een uur over voordat het auditlog als aan wordt gemeld.'}
 
 
-def _nakijken(k: Ctx, sleutels: list[str]) -> dict:
+_BEVESTIGD: dict = {}   # (tid, regel) -> (tijd, stand, tekst): net na het toepassen door Microsoft bevestigd
+BEVESTIGD_SEC = 600
+
+
+def _net_bevestigd(tid: str, uit: dict) -> None:
+    """Microsoft werkt met meerdere kopieën: een andere kopie kan vlak na een bevestigde wijziging nog even de oude stand geven. Dan telt de
+    bevestiging (10 minuten), zodat een punt niet terugspringt in de score en de lijst."""
+    for key, (s, _) in list(uit.items()):
+        b = _BEVESTIGD.get((tid, key))
+        if not b:
+            continue
+        if time.time() - b[0] > BEVESTIGD_SEC:
+            _BEVESTIGD.pop((tid, key), None)
+        elif s == 'afwijking' or (s == 'rapport' and b[1] == 'ok'):
+            uit[key] = (b[1], b[2])
+
+
+def vergeet_bevestigd(tid: str) -> None:
+    """Na terugzetten van een back-up telt alleen nog wat er echt gemeten wordt."""
+    for x in [x for x in _BEVESTIGD if x[0] == tid]:
+        _BEVESTIGD.pop(x, None)
+
+
+def _nakijken(k: Ctx, sleutels: list[str], goed: tuple = ('ok', 'rapport')) -> dict:
     """De net toegepaste regels opnieuw meten tot alles goed staat (of de tijd om is). Geeft {regel: (stand, tekst)} van de laatste meting."""
     uit: dict = {}
     nog = [s for s in sleutels if s not in WACHT]
@@ -777,7 +803,7 @@ def _nakijken(k: Ctx, sleutels: list[str]) -> dict:
         except Exception as e:  # noqa: BLE001 - de laatste meting hierna telt
             log.info('Baseline nakijken: %s', e)
             continue
-        nog = [s for s in nog if uit.get(s, ('onbekend',))[0] not in ('ok', 'rapport')]
+        nog = [s for s in nog if uit.get(s, ('onbekend',))[0] not in goed]
     return uit
 
 
@@ -819,18 +845,18 @@ def _uitrollen_klant(c: Ctx, tid: str, sleutels: list[str], keus: dict) -> dict:
     uitsluiten = [x['id'] for x in nood]
     if keus.get('exclude', {}).get(tid):
         uitsluiten = sorted(set(uitsluiten) | {str(x) for x in keus['exclude'][tid]})
-    regelkeus = {'mode': 'report', 'exclude': uitsluiten}   # voorwaardelijke toegang altijd eerst alleen rapporteren
-    gedaan, overgeslagen, fouten, paren = [], [], [], []
+    # voorwaardelijke toegang altijd eerst alleen rapporteren: dat blokkeert niemand en kan dus ook zonder noodaccount
+    regelkeus = {'mode': 'report', 'exclude': uitsluiten, 'noBreakglass': bool(keus.get('noBreakglass'))}
+    gedaan, fouten, paren = [], [], []
     te_doen = [r for r in regels if not B.licentie_mist(r, kan) and r['zet'] is not None and uit.get(r['key'], ('onbekend',))[0] not in ('ok', 'rapport')]
     if any(r['key'] == 'asr_streng' for r in te_doen):   # streng omvat standaard: anders zet de een de ander terug
         te_doen = [r for r in te_doen if r['key'] != 'asr']
     te_doen.sort(key=lambda r: 0 if (r.get('pol') or {}).get('kind') == 'loc' else 1)   # locaties vóór het beleid dat ze gebruikt
+    for r in te_doen:   # een nieuwe poging telt op zichzelf, niet op een eerdere bevestiging
+        _BEVESTIGD.pop((tid, r['key']), None)
     toegepast: dict = {}
     for i, r in enumerate(te_doen):
         klussen.stap(k, r['title'][:80], 0.1 + 0.75 * i / max(1, len(te_doen)))
-        if _is_ca(r) and not uitsluiten and not keus.get('noBreakglass'):
-            overgeslagen.append(f"{r['title']}: overgeslagen, geen noodaccount gevonden (maak eerst een noodaccount aan of kies 'zonder noodaccount').")
-            continue
         try:
             tekst = B.zet(r, k, regelkeus) or 'toegepast'
             toegepast[r['key']] = tekst
@@ -841,24 +867,28 @@ def _uitrollen_klant(c: Ctx, tid: str, sleutels: list[str], keus: dict) -> dict:
             fouten.append(f"{r['title']}: {str(e)[:400]}")
             _TOEGEPAST[tid, r['key']] = {'at': _nu(), 'ts': time.time(), 'text': str(e)[:400], 'error': True, 'login': isinstance(e, B.HC.RolOntbreekt)}
             log.warning('Baseline toepassen mislukt: %s: %s', r['key'], str(e)[:300])
-    for regel in gedaan + overgeslagen:
+    for regel in gedaan:
         k.L(regel)
     for regel in fouten:
         k.L('FOUT ' + regel)
     k.t.weg('readiness-feiten', 'compliance-gebruikers', 'securescore', 'cstd.stand:nen', 'cstd.stand:nis2')
     na = _nakijken(k, list(toegepast))
+    for key, (stand, waarom) in na.items():
+        if stand in ('ok', 'rapport'):
+            _BEVESTIGD[tid, key] = (time.time(), stand, waarom)
     klussen.stap(k, 'Opnieuw meten', 0.97)
     try:
         na = {**na, **meet_klant(c, tid, sleutels)['uit']}
     except Exception as e:  # noqa: BLE001 - dan telt wat bij het nakijken is gemeten
         log.info('Baseline opnieuw meten na uitrollen: %s', e)
     # alleen wat Microsoft na het toepassen ook echt goed teruggeeft is 'in orde'; de rest wordt gemeld met de reden
-    bevestigd, open_ = [], []
+    bevestigd, open_, rapport = [], [], 0
     for key, tekst in toegepast.items():
         stand, waarom = na.get(key) or ('onbekend', 'De stand kon daarna niet worden gelezen.')
         log.info('Baseline na toepassen: %s = %s%s', key, stand, '' if stand in ('ok', 'rapport') else f' ({waarom[:200]})')
         if stand in ('ok', 'rapport'):
             bevestigd.append(key)
+            rapport += stand == 'rapport'
             _TOEGEPAST.pop((tid, key), None)
             continue
         uitleg = WACHT.get(key) or 'Microsoft geeft nog niet de nieuwe stand terug.'
@@ -874,14 +904,15 @@ def _uitrollen_klant(c: Ctx, tid: str, sleutels: list[str], keus: dict) -> dict:
         log.info('Baseline-historie bijwerken: %s', e)
     if fouten and not gedaan:
         raise ApiFout('; '.join(_gegroepeerd(paren))[:700])
-    return {'tid': tid, 'done': gedaan, 'skipped': overgeslagen, 'errors': fouten, 'confirmed': bevestigd, 'open': open_,
-            'n': f"{len(bevestigd)} van {len(te_doen)} onderdelen, gecontroleerd bij Microsoft" if gedaan else 'niets (alles was al in orde)' if not te_doen else 'niets',
-            'skippedText': '; '.join(x.split(':')[0] for x in overgeslagen), 'problems': _gegroepeerd(paren) + open_}
+    return {'tid': tid, 'done': gedaan, 'errors': fouten, 'confirmed': bevestigd, 'open': open_, 'report': rapport,
+            'n': (f"{len(bevestigd)} van {len(te_doen)} onderdelen, gecontroleerd bij Microsoft"
+                  + (f' (waarvan {rapport} alleen rapporteren: zet die later aan via Aanmeldingen controleren)' if rapport else '')) if gedaan else 'niets (alles was al in orde)' if not te_doen else 'niets',
+            'problems': _gegroepeerd(paren) + open_}
 
 
 @api('bl.uitrollen')
 def bl_uitrollen(c: Ctx, b: dict) -> dict:
-    """{tids, rules | assigned, noBreakglass, exclude: {tid: [userId]}}: per klant de regels die afwijken goed zetten (2 klanten tegelijk).
+    """{tids, rules | assigned, exclude: {tid: [userId]}}: per klant de regels die afwijken goed zetten (2 klanten tegelijk).
     assigned = per klant alle afwijkingen van de toegewezen baselines herstellen (de bulkknop 'Afwijkingen herstellen').
     Voorwaardelijke toegang komt altijd als 'Alleen rapporteren'; aanzetten gaat apart (bl.aanzetten) na de controle van de aanmeldingen."""
     tids = [str(x) for x in b.get('tids') or [] if x]
@@ -948,18 +979,38 @@ def bl_rapportcheck(c: Ctx, b: dict) -> dict:
     gebruikers = sorted(({**x, 'apps': sorted(x['apps'] - {''})[:6], 'clients': sorted(x['clients'] - {''})[:4]} for x in per.values()),
                         key=lambda x: (-x['count'], x['upn']))
     namen = _ca_namen()
+    users = M._gebruikers(k)
+    try:
+        ga = {x.get('id') for x in B._ga(k)}
+    except ApiFout:
+        ga = set()
     pols = []
     for p in rapport.values():
         sinds = str(p.get('modifiedDateTime') or p.get('createdDateTime') or '')
         n = sum(1 for g in gebruikers if g['policyId'] == p['id'])
         pols.append({'id': p['id'], 'name': p['displayName'], 'since': sinds, 'affected': n, 'key': namen.get(p['displayName'], '')})
-    return {'policies': pols, 'users': gebruikers[:500], 'days': 7, 'signIns': len(aanm)}
+    return {'policies': pols, 'users': gebruikers[:500], 'days': 7, 'signIns': len(aanm), 'breakglass': M._noodaccounts(users),
+            'admins': sorted(({'id': u['id'], 'name': u.get('displayName') or '', 'upn': u.get('userPrincipalName') or ''} for u in users if u.get('id') in ga),
+                             key=lambda x: x['name'].lower())}
+
+
+def _uitsluiten_erbij(k: Ctx, p: dict, ids: list[str]) -> bool:
+    """Het noodaccount alsnog uitsluiten in beleid dat zonder noodaccount is aangemaakt (vóór het aanzetten)."""
+    cnd = copy.deepcopy(p.get('conditions') or {})
+    u = cnd.setdefault('users', {})
+    mist = [i for i in ids if i not in (u.get('excludeUsers') or [])]
+    if not mist:
+        return False
+    u['excludeUsers'] = [*(u.get('excludeUsers') or []), *mist]
+    M._ca_post(k, p['id'], {'conditions': cnd})
+    return True
 
 
 @api('bl.aanzetten')
 def bl_aanzetten(c: Ctx, b: dict) -> dict:
     """Baselinebeleid voor voorwaardelijke toegang van 'Alleen rapporteren' naar 'Aan' (gekozen ids, of alles). Security Defaults gaat
-    daarbij uit (kan niet naast voorwaardelijke toegang), maar alleen als 'MFA voor alle gebruikers' daarna aan staat."""
+    daarbij uit (kan niet naast voorwaardelijke toegang), maar alleen als 'MFA voor alle gebruikers' daarna aan staat. Het noodaccount (gevonden
+    op naam, of `exclude`: [userId]) wordt eerst uitgesloten; is er geen, dan alleen verder met `noBreakglass` (bewuste keuze)."""
     tid = str(b.get('tid') or c.tid)
     _laad(c)
     k = _ctx_klant(c, tid, _naam(c, tid))
@@ -968,11 +1019,19 @@ def bl_aanzetten(c: Ctx, b: dict) -> dict:
     aan = [p for p in beleid if p.get('state') == 'enabledForReportingButNotEnforced' and (not ids or p['id'] in ids)]
     if not aan:
         raise ApiFout('Er is geen baselinebeleid dat nog alleen rapporteert.')
+    nood = list(dict.fromkeys([x['id'] for x in M._noodaccounts(M._gebruikers(k))] + [str(x) for x in b.get('exclude') or []]))
+    if not nood and not b.get('noBreakglass'):
+        raise ApiFout('Er is geen noodaccount gevonden. Kies welk beheeraccount altijd kan blijven aanmelden, of bevestig dat je zonder noodaccount aanzet.')
     mfa_naam = B.CA_NAAM['ca_mfa']
     mfa_na = any(p.get('displayName') == mfa_naam and (p.get('state') == 'enabled' or p in aan) for p in beleid)
-    if M._security_defaults(k):
+    sd_aan = M._security_defaults(k)
+    if sd_aan:
         if not mfa_na:
             raise ApiFout(f"Security Defaults staat aan. Dat moet uit om voorwaardelijke toegang aan te zetten, maar dan moet '{mfa_naam}' ook aan; kies dat beleid erbij.")
+    for p in aan:   # eerst de uitzondering, dan pas aanzetten
+        if _uitsluiten_erbij(k, p, nood):
+            k.L(f"{p['displayName']}: noodaccount uitgesloten.")
+    if sd_aan:
         k.g.patch(M.SD_PAD, {'isEnabled': False})
         k.L('Security Defaults uitgezet (MFA loopt nu via voorwaardelijke toegang).')
     for p in aan:
@@ -981,6 +1040,10 @@ def bl_aanzetten(c: Ctx, b: dict) -> dict:
     k.t.weg('cstd.stand:nen', 'cstd.stand:nis2', 'readiness-feiten')
     try:
         namen = _ca_namen()
+        keys = [namen[p['displayName']] for p in aan if namen.get(p['displayName'])]
+        for s, (stand, tekst) in _nakijken(k, keys, ('ok',)).items():
+            if stand == 'ok':
+                _BEVESTIGD[tid, s] = (time.time(), stand, tekst)
         meet_klant(c, tid, sorted({s for s in B.CA_NAAM} | {namen[p['displayName']] for p in aan if namen.get(p['displayName'], '').startswith('pol:')}) + ['sd'])
     except Exception as e:  # noqa: BLE001
         log.info('Baseline opnieuw meten na aanzetten: %s', e)

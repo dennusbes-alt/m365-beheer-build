@@ -5,7 +5,7 @@ zetten, zonder er eerst een baseline van te maken. Zelfde engine als vastleggen 
 - `bl.oz.bekijk {tid, kind, id}`: de tenant-onafhankelijke vorm (zoals hij wordt overgezet) met meldingen.
 - `bl.oz.voorbeeld {source, items: [{kind, id}], tids, conflict}` (klus): per doelklant per item nieuw / gelijk / bijwerken / overslaan /
   als kopie / kan niet (licentie, soort), zonder iets te wijzigen.
-- `bl.oz.start {source, items, tids, conflict, assign, groups, noBreakglass}` (klus, 2 klanten tegelijk): zetten in een vaste volgorde
+- `bl.oz.start {source, items, tids, conflict, assign, groups}` (klus, 2 klanten tegelijk): zetten in een vaste volgorde
   (filters, locaties en sterktes, apps, labels eerst; voorwaardelijke toegang als laatste en altijd eerst alleen rapporteren, met noodaccount
   en GDAP-beheerders uitgesloten). Bestaat iets met dezelfde naam: `conflict` bijwerken | overslaan | kopie ('Naam (kopie)').
   Elke doelklant krijgt een regel in de historie.
@@ -235,10 +235,6 @@ def bl_oz_start(c: Ctx, b: dict) -> dict:
             st = r['status']
             if st in ('kan niet', 'gelijk', 'overslaan', 'fout'):
                 rij.append({**r, 'result': {'gelijk': 'niets te doen', 'overslaan': 'overgeslagen'}.get(st, st)})
-                continue
-            if it['kind'] == 'ca' and not nood and not b.get('noBreakglass'):
-                rij.append({**r, 'result': 'overgeslagen', 'text': 'Geen noodaccount gevonden: voorwaardelijke toegang overgeslagen (maak eerst een noodaccount aan '
-                                                                     "of kies 'zonder noodaccount')."})
                 continue
             doel = it
             if st == 'kopie':

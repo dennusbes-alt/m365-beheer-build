@@ -181,11 +181,11 @@ function KlantDetail({ tid, naam, cat, close, opnieuw, deel: deelStart }) {
     const ok = await ask(<div className="bl-bev">
       <p>Dit verandert bij <b>{d.name}</b>:</p>
       <ul>{r.map((x) => <li key={x.key}><b>{x.title}</b>: {x.what}<br /><small className="mu">Medewerkers merken: {x.notice}</small>{x.product === 'Intune' && <><br /><small className="mu">Nu: {x.text}</small></>}</li>)}</ul>
-      {ca && <Msg kind="info">Voorwaardelijke toegang komt eerst op <b>alleen rapporteren</b>. {d.breakglass?.length ? `Het noodaccount (${d.breakglass.map((x) => x.upn).join(', ')}) en de beheerders van Justdata (GDAP) blijven erbuiten.` : 'Er is geen noodaccount gevonden: voorwaardelijke toegang wordt dan overgeslagen.'}</Msg>}
+      {ca && <Msg kind="info">Voorwaardelijke toegang komt eerst op <b>alleen rapporteren</b>. Dat kijkt alleen mee en blokkeert nog niemand. {d.breakglass?.length ? `Het noodaccount (${d.breakglass.map((x) => x.upn).join(', ')}) en de beheerders van Justdata (GDAP) blijven erbuiten.` : 'De beheerders van Justdata (GDAP) blijven erbuiten. Er is nog geen noodaccount; dat kies je pas bij het aanzetten.'} Aanzetten doe je daarna bij <b>Aanmeldingen controleren</b>.</Msg>}
     </div>, regels.length > 1 ? `${regels.length} onderdelen herstellen` : 'Herstellen', false, 'Herstellen');
     if (!ok) { opnieuw(); return; }
     const k = await api('bl.uitrollen', { tids: [tid], rules: regels });
-    await toonKlus(k, { kolommen: [['n', 'In orde'], ['skippedText', 'Overgeslagen (geen noodaccount)']] });
+    await toonKlus(k, { kolommen: [['n', 'In orde']] });
     opnieuw();
   };
   // instellingen waar Microsoft het Justdata-account voor weigert (GDAP-rol ontbreekt): inloggen met een beheerder van de klant en opnieuw toepassen
@@ -235,7 +235,7 @@ function KlantDetail({ tid, naam, cat, close, opnieuw, deel: deelStart }) {
   const herstelbaar = open.filter((x) => x.canFix);
   const login = open.filter((x) => x.applied?.login);
   const rapport = regels.filter((x) => x.status === 'rapport');
-  const zicht = toon === 'open' ? regels.filter((x) => ['afwijking', 'rapport', 'onbekend'].includes(x.status)) : toon === 'nvt' ? regels.filter((x) => x.status === 'nvt') : regels;
+  const zicht = toon === 'open' ? regels.filter((x) => ['afwijking', 'onbekend'].includes(x.status)) : toon === 'rapport' ? rapport : toon === 'nvt' ? regels.filter((x) => x.status === 'nvt') : regels;
   const per = cat.products.map((p) => [p, zicht.filter((x) => x.product === p)]).filter(([, l]) => l.length);
   return (
     <div className="bl-detail">
@@ -247,13 +247,13 @@ function KlantDetail({ tid, naam, cat, close, opnieuw, deel: deelStart }) {
       </div>
       {!d.assigned.length && <Msg kind="info">Deze klant heeft nog geen baseline; hieronder staan alle regels. Wijs een baseline toe in het overzicht.</Msg>}
       {d.premiumAdds?.length > 0 && <Msg kind="info"><b>Met Business Premium</b> komt hier bij: {d.premiumAdds.slice(0, 8).join(', ')}{d.premiumAdds.length > 8 ? ` en nog ${d.premiumAdds.length - 8}` : ''}.</Msg>}
-      {d.breakglass && !d.breakglass.length && <Msg kind="warn">Geen noodaccount gevonden. Maak er een aan (naam met "nood" of "breakglass") voordat voorwaardelijke toegang wordt ingericht.</Msg>}
+      {rapport.length > 0 && <Msg kind="info"><b>{rapport.length === 1 ? 'Een onderdeel is' : `${rapport.length} onderdelen zijn`} toegepast en {rapport.length === 1 ? 'kijkt' : 'kijken'} nu alleen mee</b> (voorwaardelijke toegang). Dat telt half mee in de score; na het aanzetten telt het helemaal.</Msg>}
       {login.length > 0 && <Msg kind="warn"><b>{login.length === 1 ? 'Een onderdeel kan' : `${login.length} onderdelen kunnen`} niet met het Justdata-account:</b> {login.map((x) => x.title).join(', ')}.
         Microsoft vraagt hiervoor de rol Privileged Role Administrator en die zit niet in de GDAP-relatie van deze klant. Met een Global Administrator van de klant zelf lukt het wel; dat account blijft alleen deze sessie in het geheugen.
         <div className="btns" style={{ marginTop: 8 }}><Btn v="p" icon={ShieldCheck} disabled={logt} onClick={() => klantLogin(login.map((x) => x.key))}>{logt ? 'Log in in de browser...' : 'Inloggen en opnieuw toepassen'}</Btn></div></Msg>}
       {Object.keys(d.errors || {}).length > 0 && <Msg kind="warn">Niet alles kon worden gelezen: {Object.entries(d.errors).map(([k, v]) => `${k}: ${v}`).join('; ').slice(0, 300)}</Msg>}
       <div className="bl-balk">
-        <SubNav value={toon} onChange={setToon} items={[['open', `Te doen (${open.length + rapport.length})`], ['alles', 'Alles'], ['nvt', 'Niet in licentie']]} />
+        <SubNav value={toon} onChange={setToon} items={[['open', `Te doen (${open.length})`], ...(rapport.length ? [['rapport', `Alleen rapporteren (${rapport.length})`]] : []), ['alles', 'Alles'], ['nvt', 'Niet in licentie']]} />
         <span className="sp" />
         {rapport.length > 0 && <Btn icon={Users} onClick={() => rapportCheck(tid, d.name).then(opnieuw)}>Aanmeldingen controleren</Btn>}
         {herstelbaar.length > 0 && <Btn v="p" icon={Play} onClick={() => herstel(herstelbaar.map((x) => x.key))}>Alle {herstelbaar.length} herstellen</Btn>}
@@ -302,20 +302,23 @@ function RapportCheck({ tid, naam, close }) {
   const [d, setD] = useState(null);
   const [fout, setFout] = useState('');
   const [aan, setAan] = useState(new Set());
+  const [nood, setNood] = useState('');   // '' = nog niet gekozen, 'geen' = bewust zonder, anders het id van een beheeraccount
+  const vers = (p) => Date.now() - new Date(p.since).getTime() < 86400000;   // net aangemaakt: er is nog niets te beoordelen
   useEffect(() => {
-    api('bl.rapportcheck', { tid }, { quiet: true }).then((r) => { setD(r); setAan(new Set((r.policies || []).filter((p) => !p.affected).map((p) => p.id))); })
+    api('bl.rapportcheck', { tid }, { quiet: true }).then((r) => { setD(r); setAan(new Set((r.policies || []).filter((p) => !p.affected && !vers(p)).map((p) => p.id))); })
       .catch((e) => setFout(String(e.message || e)));
   }, [tid]);
   const zetAan = async () => {
     const n = d.policies.filter((p) => aan.has(p.id));
     const getroffen = d.users.filter((u) => aan.has(u.policyId)).length;
     if (!await ask(`${n.length} beleidsregel(s) aanzetten bij ${naam}?${getroffen ? ` ${getroffen} keer zou iemand geblokkeerd of extra gevraagd worden (zie de lijst).` : ' Niemand zou de afgelopen 7 dagen geblokkeerd zijn.'} Staat Security Defaults aan, dan gaat dat uit: MFA loopt daarna via voorwaardelijke toegang.`, 'Aanzetten')) return;
-    const r = await api('bl.aanzetten', { tid, ids: [...aan] });
+    const r = await api('bl.aanzetten', { tid, ids: [...aan], exclude: nood && nood !== 'geen' ? [nood] : [], noBreakglass: nood === 'geen' });
     toast(`${r.enabled} beleidsregel(s) staan nu aan.`, 'ok');
     close(true);
   };
   if (fout) return <><h3>Aanmeldingen controleren</h3><Msg kind="err">{fout}</Msg><div className="foot"><Btn v="p" onClick={() => close()}>Sluiten</Btn></div></>;
   if (!d) return <><h3>Aanmeldingen controleren</h3><Loading text="Aanmeldingen van de afgelopen 7 dagen lezen..." /></>;
+  const geenNood = d.policies.length > 0 && !d.breakglass?.length;
   return (
     <>
       <h3>Voorwaardelijke toegang: wie zou geblokkeerd worden?</h3>
@@ -325,7 +328,7 @@ function RapportCheck({ tid, naam, close }) {
           {d.policies.map((p) => (
             <Check key={p.id} checked={aan.has(p.id)} onChange={() => setAan((o) => { const x = new Set(o); x.has(p.id) ? x.delete(p.id) : x.add(p.id); return x; })}>
               <b>{p.name}</b> <small className="mu">rapporteert sinds {relatief(p.since).t}</small>{' '}
-              {p.affected ? <Chip k="o">{p.affected} gebruiker(s) geraakt</Chip> : <Chip k="g">niemand geraakt</Chip>}
+              {p.affected ? <Chip k="o">{p.affected} gebruiker(s) geraakt</Chip> : vers(p) ? <Chip k="mu">net aangemaakt, nog te kort om te beoordelen</Chip> : <Chip k="g">niemand geraakt</Chip>}
             </Check>))}
           {d.users.length > 0 && (
             <div className="wu-kader" style={{ maxHeight: '38vh', marginTop: 10 }}>
@@ -334,9 +337,16 @@ function RapportCheck({ tid, naam, close }) {
                   <tr key={u.upn + u.policyId}><td><b>{u.name || u.upn}</b><small className="bl-sub">{u.upn}</small></td><td>{u.policy}</td><td className="r">{u.count}</td>
                     <td><small>{[...u.apps, ...u.clients].join(', ')}</small></td><td>{relatief(u.last).t}</td></tr>))}</tbody></table>
             </div>)}
+          {geenNood && (
+            <Msg kind="warn"><b>Er is geen noodaccount gevonden</b> (naam met "nood" of "breakglass"). Kies welk account altijd moet kunnen blijven aanmelden; dat blijft buiten dit beleid. De beheerders van Justdata (GDAP) blijven er altijd buiten.
+              <div style={{ marginTop: 8 }}><select value={nood} onChange={(e) => setNood(e.target.value)} aria-label="Noodaccount">
+                <option value="">Kies een beheeraccount...</option>
+                {(d.admins || []).map((x) => <option key={x.id} value={x.id}>{x.name} ({x.upn})</option>)}
+                <option value="geen">Zonder noodaccount aanzetten (afgeraden)</option>
+              </select></div></Msg>)}
           <Msg kind="info">Tip: wacht minstens een week na het aanmaken. Staat iemand in de lijst met een oud mailprogramma of zonder MFA, los dat eerst op of accepteer het bewust.</Msg>
         </>)}
-      <div className="foot"><Btn onClick={() => close()}>Sluiten</Btn>{d.policies.length > 0 && <Btn v="p" disabled={!aan.size} onClick={zetAan}>Gekozen beleid aanzetten</Btn>}</div>
+      <div className="foot"><Btn onClick={() => close()}>Sluiten</Btn>{d.policies.length > 0 && <Btn v="p" disabled={!aan.size || (geenNood && !nood)} onClick={zetAan}>Gekozen beleid aanzetten</Btn>}</div>
     </>);
 }
 
@@ -349,7 +359,6 @@ function Wizard({ cat, ov, start, klaar }) {
   const [regels, setRegels] = useState(new Set());
   const [tids, setTids] = useState(new Set(start?.tids || []));
   const [q, setQ] = useState('');
-  const [geenNood, setGeenNood] = useState(false);
   const [ookToewijzen, setOokToewijzen] = useState(true);
   const [klus, setKlus] = useState(null);
   const b = cat.baselines.find((x) => x.id === bid);
@@ -361,7 +370,6 @@ function Wizard({ cat, ov, start, klaar }) {
   }, [bid]); // eslint-disable-line react-hooks/exhaustive-deps
   const stand = useKlusStand(klus);
   const klanten = (ov?.customers || []).filter((k) => !q || norm(k.name + ' ' + k.domain).includes(norm(q)));
-  const ca = [...regels].some((k) => regel[k]?.ca);
   const kan = [bid, regels.size, tids.size, true, true][stap];
   const volgende = async () => {
     if (stap === 3) {
@@ -375,8 +383,8 @@ function Wizard({ cat, ov, start, klaar }) {
     const n = res.reduce((a, r) => a + r.plan.change.length + r.plan.unknown.length, 0);
     if (!await ask(`${n} wijziging(en) bij ${res.length} klant(en) doorvoeren? Voorwaardelijke toegang komt op alleen rapporteren.`, 'Uitrollen')) return;
     if (ookToewijzen) await api('bl.toewijzen', { tids: [...tids], baselines: [bid], mode: 'add' }).catch(() => {});
-    const k = await api('bl.uitrollen', { tids: res.map((r) => r.tid), rules: [...regels], noBreakglass: geenNood });
-    await toonKlus(k, { kolommen: [['n', 'In orde'], ['skippedText', 'Overgeslagen (geen noodaccount)']], csv: 'baselines-uitrollen' });
+    const k = await api('bl.uitrollen', { tids: res.map((r) => r.tid), rules: [...regels] });
+    await toonKlus(k, { kolommen: [['n', 'In orde']], csv: 'baselines-uitrollen' });
     klaar();
   };
   return (
@@ -421,12 +429,11 @@ function Wizard({ cat, ov, start, klaar }) {
         </>)}
       {stap === 3 && (
         <div className="bl-keuzes">
-          <Msg kind="info"><b>Voorwaardelijke toegang</b> komt altijd eerst op <b>alleen rapporteren</b>. Het noodaccount (naam met nood of breakglass) en de beheerders van Justdata (GDAP) worden per klant vanzelf uitgesloten. Na een week controleer je per klant de aanmeldingen en zet je het aan.</Msg>
-          {ca && <Check checked={geenNood} onChange={() => setGeenNood(!geenNood)}>Ook bij klanten <b>zonder noodaccount</b> voorwaardelijke toegang aanmaken (afgeraden: zonder noodaccount kun je jezelf buitensluiten)</Check>}
+          <Msg kind="info"><b>Voorwaardelijke toegang</b> komt altijd eerst op <b>alleen rapporteren</b>: dat blokkeert nog niemand. Het noodaccount (naam met nood of breakglass) en de beheerders van Justdata (GDAP) worden per klant vanzelf uitgesloten. Na een week controleer je per klant de aanmeldingen en zet je het aan.</Msg>
           <Check checked={ookToewijzen} onChange={() => setOokToewijzen(!ookToewijzen)}>{b?.name} ook toewijzen aan deze klanten (dan meet de app er voortaan tegen)</Check>
           <p className="mu">In de volgende stap kijkt de app live bij elke klant wat er zou veranderen. Er verandert pas iets als je daarna op Uitrollen klikt.</p>
         </div>)}
-      {stap === 4 && <Voorbeeld stand={stand} regel={regel} geenNood={geenNood} />}
+      {stap === 4 && <Voorbeeld stand={stand} regel={regel} />}
       <div className="bl-wiz-voet">
         {stap > 0 && <Btn icon={ArrowLeft} onClick={() => { setStap(stap - 1); setKlus(null); }}>Terug</Btn>}
         <span className="sp" />
@@ -484,7 +491,6 @@ function Organisatorisch({ tid, manual: start }) {
 function HerstelBulk({ cat, ov, tids, klaar }) {
   const [klus, setKlus] = useState(null);
   const [fout, setFout] = useState('');
-  const [geenNood, setGeenNood] = useState(false);
   const [uit, setUit] = useState(new Set());
   const regel = useMemo(() => Object.fromEntries(cat.rules.map((r) => [r.key, r])), [cat]);
   useEffect(() => {
@@ -494,12 +500,11 @@ function HerstelBulk({ cat, ov, tids, klaar }) {
   const stand = useKlusStand(klus);
   const res = (stand?.resultaten || []).filter((r) => r.ok && !uit.has(r.tid));
   const n = res.reduce((a, r) => a + r.plan.change.length + r.plan.unknown.length, 0);
-  const ca = res.some((r) => r.plan.change.some((x) => regel[x.key]?.ca));
   const namen = Object.fromEntries((ov?.customers || []).map((k) => [k.id, k.name]));
   const uitvoeren = async () => {
     if (!await ask(`${n} wijziging(en) bij ${res.length} klant(en) doorvoeren? Voorwaardelijke toegang komt op alleen rapporteren. Bewust geaccepteerde afwijkingen blijven zoals ze zijn.`, 'Herstellen')) return;
-    const k = await api('bl.uitrollen', { tids: res.map((r) => r.tid), assigned: true, noBreakglass: geenNood });
-    await toonKlus(k, { kolommen: [['n', 'In orde'], ['skippedText', 'Overgeslagen (geen noodaccount)']], csv: 'baselines-herstellen' });
+    const k = await api('bl.uitrollen', { tids: res.map((r) => r.tid), assigned: true });
+    await toonKlus(k, { kolommen: [['n', 'In orde']], csv: 'baselines-herstellen' });
     klaar();
   };
   return (
@@ -513,8 +518,7 @@ function HerstelBulk({ cat, ov, tids, klaar }) {
             <div className="bl-instel">{(stand.resultaten || []).filter((r) => r.ok).map((r) => (
               <Check key={r.tid} checked={!uit.has(r.tid)} onChange={() => setUit((o) => { const x = new Set(o); x.has(r.tid) ? x.delete(r.tid) : x.add(r.tid); return x; })}>
                 {r.name || namen[r.tid]} <small className="mu">({r.plan.change.length})</small></Check>))}</div>)}
-          {ca && <Check checked={geenNood} onChange={() => setGeenNood(!geenNood)}>Ook bij klanten <b>zonder noodaccount</b> voorwaardelijke toegang aanmaken (afgeraden)</Check>}
-          <Voorbeeld stand={stand} regel={regel} geenNood={geenNood} />
+          <Voorbeeld stand={stand} regel={regel} />
         </>)}
       <div className="bl-wiz-voet"><Btn onClick={klaar}>Annuleren</Btn><span className="sp" />
         <Btn v="p" icon={Wrench} disabled={!stand || stand.bezig || !n} onClick={uitvoeren}>Herstellen ({n} wijziging{n === 1 ? '' : 'en'})</Btn></div>

@@ -65,7 +65,6 @@ export function Overzetten({ ov }) {
   const [conflict, setConflict] = useState('overslaan');
   const [assign, setAssign] = useState(true);
   const [groups, setGroups] = useState(true);
-  const [geenNood, setGeenNood] = useState(false);
   const [klus, setKlus] = useState(null);
   const [bezig, setBezig] = useState(false);
   const stand = useKlusStand(klus);
@@ -96,7 +95,7 @@ export function Overzetten({ ov }) {
   const doelen = alle.filter((k) => k.id !== bron && (!qDoel || norm(`${k.name} ${k.domain}`).includes(norm(qDoel))));
   const bronNaam = d?.name || alle.find((k) => k.id === bron)?.name || '';
 
-  const body = () => ({ source: bron, items: gekozen.map((p) => ({ kind: p.kind, id: p.id })), tids: [...tids], conflict, assign, groups, noBreakglass: geenNood });
+  const body = () => ({ source: bron, items: gekozen.map((p) => ({ kind: p.kind, id: p.id })), tids: [...tids], conflict, assign, groups });
   const volgende = async () => {
     if (stap === 3) {
       try { setKlus((await api('bl.oz.voorbeeld', body())).id); } catch (e) { toast(String(e.message || e), 'e'); return; }
@@ -193,8 +192,7 @@ export function Overzetten({ ov }) {
           <p className="mu" style={{ margin: '2px 0 10px' }}>Standaardinstellingen (zoals het standaard anti-spambeleid of de standaard apparaatlimiet) en authenticatiemethoden bestaan altijd en worden altijd bijgewerkt.</p>
           <Check checked={assign} onChange={setAssign}>Toewijzingen meenemen (zelfde groepen op naam, alle gebruikers/apparaten, toewijzingsfilters)</Check>
           <Check checked={groups} disabled={!assign} onChange={setGroups}>Ontbrekende groepen aanmaken (als lege beveiligingsgroep; vul daarna de leden aan). Uit = die toewijzing overslaan.</Check>
-          {metCa && <Msg kind="info"><b>Voorwaardelijke toegang</b> komt bij nieuwe policies altijd eerst op <b>alleen rapporteren</b>; het noodaccount en de beheerders van Justdata (GDAP) worden uitgesloten.</Msg>}
-          {metCa && <Check checked={geenNood} onChange={setGeenNood}>Ook bij klanten <b>zonder noodaccount</b> voorwaardelijke toegang aanmaken (afgeraden)</Check>}
+          {metCa && <Msg kind="info"><b>Voorwaardelijke toegang</b> komt bij nieuwe policies altijd eerst op <b>alleen rapporteren</b> (dat blokkeert nog niemand); het noodaccount en de beheerders van Justdata (GDAP) worden uitgesloten.</Msg>}
           <p className="mu">In de volgende stap kijkt de app live bij elke doelklant wat er gebeurt. Er verandert pas iets als je daarna op Overzetten klikt.</p>
         </div>)}
 

@@ -453,6 +453,7 @@ def bl_herstel(c: Ctx, b: dict) -> dict:
     o = _zoek(_back(c, tid, datum), soort, oid)
     k = H._ctx_klant(c, tid, H._naam(c, tid))
     tekst = BL.herstel(k, soort, o)
+    H.vergeet_bevestigd(tid)
     titel = f"{BL.SOORTEN[soort][0]} '{BL.naam(soort, o)}'"
     k.L(f"{titel} teruggezet uit de back-up van {datum}: {tekst}.")
     try:

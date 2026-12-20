@@ -574,6 +574,9 @@ def zet(c, item: dict, keus: dict | None = None) -> str:
             tekst += '; ' + '; '.join(dict.fromkeys(nm.waarsch))[:600]
         return tekst
     if soort == 'ca':
+        if (bestaand or {}).get('state') == 'enabled' and 'exclude' in keus and not keus['exclude'] and not keus.get('restore') and not keus.get('noBreakglass'):
+            raise ApiFout(f"'{n}' staat bij deze klant al aan en er is geen noodaccount gevonden (naam met nood of breakglass). Aanpassen werkt direct en kan iemand "
+                          'buitensluiten: maak eerst een noodaccount aan en probeer het opnieuw.')
         body = _ca_body(c, item, keus, nm, bestaand)
         M._ca_post(c, bestaand['id'] if bestaand else None, body)
         extra = ' (alleen rapporteren)' if body.get('state') == RAPPORT else ''

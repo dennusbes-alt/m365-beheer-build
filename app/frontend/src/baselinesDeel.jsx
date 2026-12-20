@@ -42,7 +42,7 @@ export function useKlusStand(id) {
 }
 
 // Wat er per klant verandert (resultaten van bl.voorbeeld)
-export function Voorbeeld({ stand, regel, geenNood }) {
+export function Voorbeeld({ stand, regel }) {
   if (!stand) return <Loading text="Klanten controleren..." />;
   const res = [...(stand.resultaten || [])].sort((a, b) => String(a.naam).localeCompare(String(b.naam), 'nl'));
   return (
@@ -57,7 +57,7 @@ export function Voorbeeld({ stand, regel, geenNood }) {
             {r.plan.change.length ? <Chip k="o">{r.plan.change.length} wijziging(en)</Chip> : <Chip k="g">niets te wijzigen</Chip>}
             {r.plan.manual.length > 0 && <Chip k="mu">{r.plan.manual.length} handmatig</Chip>}
             <Chip k="g">{r.plan.ok.length} al in orde</Chip>{r.plan.nvt.length > 0 && <Chip k="mu">{r.plan.nvt.length} niet in licentie</Chip>}
-            {r.plan.change.some((x) => regel[x.key]?.ca) && !r.breakglass?.length && !geenNood && <Chip k="r">geen noodaccount: voorwaardelijke toegang overgeslagen</Chip>}
+            {r.plan.change.some((x) => regel[x.key]?.ca) && <Chip k="b">voorwaardelijke toegang: eerst alleen rapporteren</Chip>}
           </summary>
           <ul>{r.plan.change.map((x) => <li key={x.key}><b>{regel[x.key]?.title || x.key}</b>: <span className="mu">{x.text}</span></li>)}</ul>
           {r.plan.manual.length > 0 && <><h5>Handmatig</h5><ul>{r.plan.manual.map((x) => <li key={x.key}><b>{regel[x.key]?.title || x.key}</b>: {x.how}</li>)}</ul></>}

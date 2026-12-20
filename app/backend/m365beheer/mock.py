@@ -7049,7 +7049,7 @@ _CSTD._rapport = lambda c, profiel, vers: _HR._rapport(_rd_ctx(c), profiel)
 _CSTD._ca_beleid = lambda c: [dict(x) for x in _CSTD_CA] + [{'displayName': 'MFA voor beheerders', 'state': 'enabled'}]
 _CSTD._security_defaults = lambda c: _CSTD_SD['on']
 _CSTD._gebruikers = lambda c: [{'id': u['id'], 'displayName': u['name'], 'userPrincipalName': u['upn'], 'accountEnabled': u['on']} for u in _users(_dom())] + [
-    {'id': 'u-nood', 'displayName': 'Noodaccount Justdata', 'userPrincipalName': 'nood.justdata@' + _dom(), 'accountEnabled': True}]
+    {'id': 'u-nood', 'displayName': 'Noodaccount Justdata', 'userPrincipalName': 'nood.justdata@' + _dom(), 'accountEnabled': True}][:1 if getattr(getattr(c, 'g', None), 'nood', True) else 0]
 _CSTD._ca_post = _cstd_post
 _CSTD._fix = lambda c, k: (time.sleep(0.4), _cstd_fix(c, k))[1]
 API['cstd.stand'] = lambda c, b: (time.sleep(0.5), _CSTD.cstd_stand(_cstd_ctx(c), b))[1]

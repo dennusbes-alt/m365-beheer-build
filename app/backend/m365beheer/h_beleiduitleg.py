@@ -744,7 +744,7 @@ def _over(item: dict, S) -> list[str]:
         uit.append('Wordt bij de doelklant aangemaakt met dezelfde naam. Bestaat die naam al, dan volgt de keuze bij Opties (overslaan, bijwerken of als kopie).')
     if s == 'ca':
         uit.append('Komt eerst op "alleen rapporteren": niemand merkt iets tot je het na controle van de aanmeldingen aanzet. '
-                   'Het noodaccount en de beheerders van Justdata worden altijd uitgesloten; zonder noodaccount wordt het overgeslagen.')
+                   'Het noodaccount en de beheerders van Justdata worden altijd uitgesloten; is er nog geen noodaccount, dan kies je dat bij het aanzetten.')
         if any(str(g).startswith('grp:') for k in ('includeGroups', 'excludeGroups') for g in (((item.get('body') or {}).get('conditions') or {}).get('users') or {}).get(k) or []):
             uit.append('Groepen worden bij de doelklant op naam gezocht; ontbreekt er een, dan wordt die als lege groep aangemaakt (vul daarna de leden aan).')
         if item.get('locs'):
