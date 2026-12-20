@@ -431,7 +431,8 @@ class Autorisatie(Soort):
         item['body'] = {**{k: x[k] for k in AZ_VELDEN if k in x}, 'defaultUserRolePermissions': {k: d[k] for k in AZ_GEBRUIKER if k in d}}
 
     def zet(self, c, item, keus, nm, bestaand):
-        c.g.patch('/policies/authorizationPolicy', item['body'])
+        from .h_compliance import authz_zet
+        authz_zet(c, item['body'])
         return 'bijgewerkt'
 
 

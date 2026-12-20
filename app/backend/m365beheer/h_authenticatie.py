@@ -92,7 +92,8 @@ def sspr(c: Ctx, b: dict) -> dict:
     """SSPR. Microsoft biedt (nog) geen API voor de tenantbrede instelling Geen/Geselecteerd/Iedereen; die openen we in het portal.
     Wel via Graph: of beheerders SSPR mogen gebruiken (authorizationPolicy.allowedToUseSSPR)."""
     if 'admins' in b:
-        c.g.patch('/policies/authorizationPolicy', {'allowedToUseSSPR': bool(b['admins'])})
+        from .h_compliance import authz_zet
+        authz_zet(c, {'allowedToUseSSPR': bool(b['admins'])})
         c.L(f"Selfservice-wachtwoordherstel voor beheerders {'aan' if b['admins'] else 'uit'}gezet.")
     p = c.g.get('/policies/authorizationPolicy?$select=allowedToUseSSPR,allowEmailVerifiedUsersToJoinOrganization')
     tid = c.t.id

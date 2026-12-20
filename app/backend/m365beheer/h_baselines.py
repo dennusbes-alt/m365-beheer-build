@@ -506,7 +506,7 @@ def bl_klant(c: Ctx, b: dict) -> dict:
         st = status_regel(key, s, k, acc)
         regels.append({**_regel_uit(regel), 'status': st, 'text': tekst if st != 'nvt' else
                        f"Niet in de licentie van deze klant (nodig: {', '.join(B.LIC_NL.get(x, x) for x in B.licentie_mist(regel, k))}).",
-                       'accepted': acc.get(key), 'weight': max((x['rules'].get(key, 0) for x in bls), default=1),
+                       'applied': _toegepast(tid, key, st), 'accepted': acc.get(key), 'weight': max((x['rules'].get(key, 0) for x in bls), default=1),
                        'baselines': [x['id'] for x in bls if key in x['rules']],
                        'refs': {x['id']: x['refs'][key] for x in bls if key in (x.get('refs') or {})}})
     stand = {x['key']: (x['status'] if x['status'] not in ('nvt', 'geaccepteerd') else r['uit'][x['key']][0]) for x in regels}
@@ -757,6 +757,56 @@ def bl_voorbeeld(c: Ctx, b: dict) -> dict:
     return klussen.start(c, 'Baselines: wat verandert er', [t for t in tids if t in per], plan, lambda t: _naam(c, t), tegelijk=4)
 
 
+# v2.163.2: wat er vandaag is toegepast maar (nog) niet goed gemeten is: (klant, regel) -> {at, ts, text, error, login}. Alleen in het geheugen.
+_TOEGEPAST: dict = {}
+NAKIJKEN = (3, 6, 10)   # seconden tussen de controles na het toepassen: Microsoft geeft soms nog even de oude stand
+WACHT = {'ual': 'Microsoft doet er tot een uur over voordat het auditlog als aan wordt gemeld.'}
+
+
+def _nakijken(k: Ctx, sleutels: list[str]) -> dict:
+    """De net toegepaste regels opnieuw meten tot alles goed staat (of de tijd om is). Geeft {regel: (stand, tekst)} van de laatste meting."""
+    uit: dict = {}
+    nog = [s for s in sleutels if s not in WACHT]
+    for i, sec in enumerate(NAKIJKEN):
+        if not nog:
+            break
+        klussen.stap(k, f"Controleren of het bij Microsoft goed staat{f' ({i + 1}e keer)' if i else ''}", 0.9)
+        time.sleep(sec)
+        try:
+            uit.update(_meten(k, nog)[1])
+        except Exception as e:  # noqa: BLE001 - de laatste meting hierna telt
+            log.info('Baseline nakijken: %s', e)
+            continue
+        nog = [s for s in nog if uit.get(s, ('onbekend',))[0] not in ('ok', 'rapport')]
+    return uit
+
+
+def _gegroepeerd(paren: list[tuple[str, str]]) -> list[str]:
+    """Meldingen (titel, tekst) met dezelfde tekst samen op één regel: 'titel, titel: tekst'."""
+    per: dict = {}
+    for titel, tekst in paren:
+        per.setdefault(tekst, []).append(titel)
+    return [f"{', '.join(titels)}: {tekst}" for tekst, titels in per.items()]
+
+
+def _toegepast(tid: str, key: str, stand: str) -> dict | None:
+    """Voor het klantscherm: is deze regel vandaag al toegepast, en waarom staat hij dan nog open?"""
+    t = _TOEGEPAST.get((tid, key))
+    if not t or stand not in ('afwijking', 'onbekend') or time.time() - t['ts'] > 86400:
+        _TOEGEPAST.pop((tid, key), None)
+        return None
+    return {x: t[x] for x in ('at', 'text', 'error', 'login')}
+
+
+@api('bl.klantlogin')
+def bl_klantlogin(c: Ctx, b: dict) -> dict:
+    """Inloggen (browser) met een beheeraccount van de klant, voor instellingen waar de GDAP-rol voor ontbreekt. Alleen in het geheugen, deze sessie."""
+    tid = str(b.get('tid') or c.tid)
+    wie = c.staat.auth.login_klant(tid, B.HC.GRAPH_HOST)
+    c.L(f'Baselines: ingelogd met het klantaccount {wie} (alleen deze sessie).')
+    return {'account': wie}
+
+
 def _uitrollen_klant(c: Ctx, tid: str, sleutels: list[str], keus: dict) -> dict:
     naam = _naam(c, tid)
     k = _ctx_klant(c, tid, naam)
@@ -770,29 +820,52 @@ def _uitrollen_klant(c: Ctx, tid: str, sleutels: list[str], keus: dict) -> dict:
     if keus.get('exclude', {}).get(tid):
         uitsluiten = sorted(set(uitsluiten) | {str(x) for x in keus['exclude'][tid]})
     regelkeus = {'mode': 'report', 'exclude': uitsluiten}   # voorwaardelijke toegang altijd eerst alleen rapporteren
-    gedaan, overgeslagen, fouten = [], [], []
+    gedaan, overgeslagen, fouten, paren = [], [], [], []
     te_doen = [r for r in regels if not B.licentie_mist(r, kan) and r['zet'] is not None and uit.get(r['key'], ('onbekend',))[0] not in ('ok', 'rapport')]
+    if any(r['key'] == 'asr_streng' for r in te_doen):   # streng omvat standaard: anders zet de een de ander terug
+        te_doen = [r for r in te_doen if r['key'] != 'asr']
     te_doen.sort(key=lambda r: 0 if (r.get('pol') or {}).get('kind') == 'loc' else 1)   # locaties vóór het beleid dat ze gebruikt
+    toegepast: dict = {}
     for i, r in enumerate(te_doen):
-        klussen.stap(k, r['title'][:80], 0.1 + 0.85 * i / max(1, len(te_doen)))
+        klussen.stap(k, r['title'][:80], 0.1 + 0.75 * i / max(1, len(te_doen)))
         if _is_ca(r) and not uitsluiten and not keus.get('noBreakglass'):
             overgeslagen.append(f"{r['title']}: overgeslagen, geen noodaccount gevonden (maak eerst een noodaccount aan of kies 'zonder noodaccount').")
             continue
         try:
-            tekst = r['zet'](k, regelkeus)
-            gedaan.append(f"{r['title']}: {tekst or 'toegepast'}")
+            tekst = B.zet(r, k, regelkeus) or 'toegepast'
+            toegepast[r['key']] = tekst
+            gedaan.append(f"{r['title']}: {tekst}")
+            log.info('Baseline toepassen: %s: %s', r['key'], tekst[:200])
         except Exception as e:  # noqa: BLE001 - de rest gaat door
-            fouten.append(f"{r['title']}: {str(e)[:300]}")
+            paren.append((r['title'], str(e)[:400]))
+            fouten.append(f"{r['title']}: {str(e)[:400]}")
+            _TOEGEPAST[tid, r['key']] = {'at': _nu(), 'ts': time.time(), 'text': str(e)[:400], 'error': True, 'login': isinstance(e, B.HC.RolOntbreekt)}
+            log.warning('Baseline toepassen mislukt: %s: %s', r['key'], str(e)[:300])
     for regel in gedaan + overgeslagen:
         k.L(regel)
     for regel in fouten:
         k.L('FOUT ' + regel)
     k.t.weg('readiness-feiten', 'compliance-gebruikers', 'securescore', 'cstd.stand:nen', 'cstd.stand:nis2')
+    na = _nakijken(k, list(toegepast))
     klussen.stap(k, 'Opnieuw meten', 0.97)
     try:
-        meet_klant(c, tid, sleutels)
-    except Exception as e:  # noqa: BLE001 - meten achteraf is een extraatje
-        log.info('Baseline opnieuw meten na uitrollen %s: %s', naam, e)
+        na = {**na, **meet_klant(c, tid, sleutels)['uit']}
+    except Exception as e:  # noqa: BLE001 - dan telt wat bij het nakijken is gemeten
+        log.info('Baseline opnieuw meten na uitrollen: %s', e)
+    # alleen wat Microsoft na het toepassen ook echt goed teruggeeft is 'in orde'; de rest wordt gemeld met de reden
+    bevestigd, open_ = [], []
+    for key, tekst in toegepast.items():
+        stand, waarom = na.get(key) or ('onbekend', 'De stand kon daarna niet worden gelezen.')
+        log.info('Baseline na toepassen: %s = %s%s', key, stand, '' if stand in ('ok', 'rapport') else f' ({waarom[:200]})')
+        if stand in ('ok', 'rapport'):
+            bevestigd.append(key)
+            _TOEGEPAST.pop((tid, key), None)
+            continue
+        uitleg = WACHT.get(key) or 'Microsoft geeft nog niet de nieuwe stand terug.'
+        _TOEGEPAST[tid, key] = {'at': _nu(), 'ts': time.time(), 'text': uitleg, 'error': False, 'login': False}
+        open_.append(f"{R(key)['title']}: toegepast, maar nog niet bevestigd. {uitleg} Nu gemeten: {waarom[:200]}")
+    for regel in open_:
+        k.L('LET OP ' + regel)
     try:
         from .h_baselinebewaking import gebeurtenis
         if gedaan:
@@ -800,9 +873,10 @@ def _uitrollen_klant(c: Ctx, tid: str, sleutels: list[str], keus: dict) -> dict:
     except Exception as e:  # noqa: BLE001
         log.info('Baseline-historie bijwerken: %s', e)
     if fouten and not gedaan:
-        raise ApiFout('; '.join(fouten)[:400])
-    return {'tid': tid, 'done': gedaan, 'skipped': overgeslagen, 'errors': fouten, 'n': f'{len(gedaan)} onderdeel/onderdelen' if gedaan else 'niets (alles was al in orde)',
-            'skippedText': '; '.join(x.split(':')[0] for x in overgeslagen), 'problems': fouten}
+        raise ApiFout('; '.join(_gegroepeerd(paren))[:700])
+    return {'tid': tid, 'done': gedaan, 'skipped': overgeslagen, 'errors': fouten, 'confirmed': bevestigd, 'open': open_,
+            'n': f"{len(bevestigd)} van {len(te_doen)} onderdelen, gecontroleerd bij Microsoft" if gedaan else 'niets (alles was al in orde)' if not te_doen else 'niets',
+            'skippedText': '; '.join(x.split(':')[0] for x in overgeslagen), 'problems': _gegroepeerd(paren) + open_}
 
 
 @api('bl.uitrollen')

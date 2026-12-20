@@ -64,24 +64,67 @@ def _is(lees, verwacht) -> Callable[[Ctx, dict], bool]:
     return lambda c, cache: str(lees(c, cache)).lower() == str(verwacht).lower()
 
 
+# v2.163.2: het autorisatiebeleid van Entra ID. Microsoft eist hiervoor de rol Privileged Role Administrator
+# (learn.microsoft.com/graph/api/authorizationpolicy-update). Die zit niet in elke GDAP-relatie; dan kan het met een beheeraccount
+# van de klant (auth.login_klant, alleen in het geheugen).
+GRAPH_HOST = 'https://graph.microsoft.com'
+AUTHZ = '/policies/authorizationPolicy'
+_GEEN_ROL = re.compile(r'insufficient privileges|authorization_requestdenied|not allowed to add or remove', re.I)
+
+
+class RolOntbreekt(ApiFout):
+    """Het Justdata-account mist een rol bij deze klant; met een beheeraccount van de klant lukt het wel."""
+
+
+def klant_graph(c: Ctx):
+    """Graph met het beheeraccount van de klant als daarmee is ingelogd, anders None."""
+    a = getattr(c.staat, 'auth', None)
+    if a is None or not hasattr(a, 'token_klant') or c.tid == getattr(a, 'home_tenant', None) or not a.token_klant(c.tid, GRAPH_HOST):
+        return None
+    from .clients import Graph
+    return Graph(lambda: a.token_klant(c.tid, GRAPH_HOST) or a.token(c.tid, 'graph'))
+
+
+def authz_zet(c: Ctx, body: dict) -> None:
+    eigen = klant_graph(c)
+    try:
+        (eigen or c.g).patch(AUTHZ, body)
+    except ApiFout as e:
+        if e.status != 403 and not _GEEN_ROL.search(str(e)):
+            raise
+        raise RolOntbreekt('Het beheeraccount van de klant heeft hier niet genoeg rechten voor. Log in met een Global Administrator van de klant.' if eigen else
+                           "Microsoft weigert dit: het Justdata-account heeft bij deze klant de rol 'Privileged Role Administrator' niet (die zit niet in de GDAP-relatie). "
+                           'Log in met een Global Administrator van de klant (Beveiliging > Baselines, klant openen), dan lukt het wel.', 403) from e
+
+
+def verloop_domeinen(doms: list) -> list:
+    """Domeinen waar het wachtwoordverloop op staat: eigen aanmelding, en geen subdomein (dat volgt het hoofddomein)."""
+    return [d for d in doms if d.get('isVerified') and d.get('authenticationType') == 'Managed' and d.get('isRoot') is not False]
+
+
 def _wachtwoord_verloopt_nooit(c: Ctx) -> None:
-    doms = c.g.all('/domains?$select=id,isVerified,authenticationType')
-    for d in doms:
-        if d.get('isVerified') and d.get('authenticationType') == 'Managed':
-            c.g.patch(f"/domains/{d['id']}", {'passwordValidityPeriodInDays': 2147483647})
+    fouten = []
+    for d in verloop_domeinen(c.g.all('/domains?$select=id,isVerified,isRoot,authenticationType,passwordValidityPeriodInDays')):
+        if int(d.get('passwordValidityPeriodInDays') or 0) >= 2147483647:
+            continue
+        try:
+            c.g.patch(f"/domains/{d['id']}", {'passwordValidityPeriodInDays': 2147483647, 'passwordNotificationWindowInDays': 30})
+        except ApiFout as e:   # een domein dat weigert houdt de rest niet tegen
+            fouten.append(f"{d['id']}: {str(e)[:150]}")
+    if fouten:
+        raise ApiFout('Niet voor elk domein gelukt. ' + '; '.join(fouten))
 
 
 def _wachtwoord_check(c: Ctx, cache: dict) -> bool:
-    doms = c.g.all('/domains?$select=id,isVerified,authenticationType,passwordValidityPeriodInDays')
-    return all(int(d.get('passwordValidityPeriodInDays') or 0) >= 2147483647
-               for d in doms if d.get('isVerified') and d.get('authenticationType') == 'Managed')
+    doms = c.g.all('/domains?$select=id,isVerified,isRoot,authenticationType,passwordValidityPeriodInDays')
+    return all(int(d.get('passwordValidityPeriodInDays') or 0) >= 2147483647 for d in verloop_domeinen(doms))
 
 
 def _toestemming_uit(c: Ctx) -> None:
     p = c.g.get('/policies/authorizationPolicy')
     huidig = ((p.get('defaultUserRolePermissions') or {}).get('permissionGrantPoliciesAssigned')) or []
     nieuw = [x for x in huidig if not str(x).startswith('ManagePermissionGrantsForSelf.')]
-    c.g.patch('/policies/authorizationPolicy', {'defaultUserRolePermissions': {'permissionGrantPoliciesAssigned': nieuw}})
+    authz_zet(c, {'defaultUserRolePermissions': {'permissionGrantPoliciesAssigned': nieuw}})
 
 
 def _toestemming_check(c: Ctx, cache: dict) -> bool:

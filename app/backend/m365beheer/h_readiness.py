@@ -136,14 +136,20 @@ def _dkim_aan(c: Ctx) -> None:
 
 def _openbaar_prive(c: Ctx) -> None:
     groepen = c.g.all("/groups?$filter=groupTypes/any(x:x eq 'Unified')&$select=id,displayName,visibility&$top=999")
+    fouten = []
     for gr in groepen:
         if str(gr.get('visibility') or '').lower() == 'public':
-            c.g.patch(f"/groups/{gr['id']}", {'visibility': 'Private'})
-            c.L(f"Groep/team '{gr.get('displayName')}' is nu privé.")
+            try:
+                c.g.patch(f"/groups/{gr['id']}", {'visibility': 'Private'})
+                c.L(f"Groep/team '{gr.get('displayName')}' is nu privé.")
+            except ApiFout as e:   # een groep die weigert houdt de rest niet tegen
+                fouten.append(f"{gr.get('displayName')}: {str(e)[:120]}")
+    if fouten:
+        raise ApiFout('Niet elke groep kon privé worden. ' + '; '.join(fouten))
 
 
 def _apps_maken_uit(c: Ctx) -> None:
-    c.g.patch('/policies/authorizationPolicy', {'defaultUserRolePermissions': {'allowedToCreateApps': False}})
+    HC.authz_zet(c, {'defaultUserRolePermissions': {'allowedToCreateApps': False}})
 
 
 OPL = HC.OPLOSSINGEN

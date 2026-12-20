@@ -5781,6 +5781,7 @@ button.prb-tegel:not(:disabled) { cursor: pointer; }
 .bl-regel.rapport { border-left: 3px solid var(--or) }
 .bl-regel.uit { opacity: .7 }
 .bl-r1 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+.klus-let { margin: 3px 0 0; padding-left: 18px }
 .bl-r2 { margin-top: 4px; line-height: 1.45 }
 .bl-r3 { margin-top: 3px; font-size: 12px; line-height: 1.45 }
 .bl-detail .bl-regels { max-height: 52vh; overflow: auto; padding-right: 4px }

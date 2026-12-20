@@ -64,7 +64,8 @@ function Voortgang({ id, close }) {
             <span className="m"><b>{r.naam}</b>
               <small style={{ whiteSpace: 'normal' }}>
                 {r.ok ? (kolommen || []).map(([key, label]) => (r[key] ? `${label}: ${r[key]}` : '')).filter(Boolean).join(' · ') : r.fout}
-                {r.problems && r.problems.length ? ' · Let op: ' + r.problems.join('; ') : ''}
+                {r.problems?.length === 1 ? ' · Let op: ' + r.problems[0] : ''}
+                {r.problems?.length > 1 && <><br />Let op:<ul className="klus-let">{r.problems.map((p, j) => <li key={j}>{p}</li>)}</ul></>}
               </small></span>
           </div>
         ))}

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from html import escape
 
 from . import h_compliance as HC
@@ -109,7 +110,15 @@ def _cpol(c) -> list[dict]:
 
 
 def _ep(c) -> list[dict]:
-    return c.g.all(BETA + '/deviceManagement/configurationPolicies?$expand=assignments&$top=100')
+    """Beleid uit de instellingencatalogus; van ASR-beleid dat niet van de app is ook de instellingen (om te zien of het streng genoeg is)."""
+    pad = BETA + '/deviceManagement/configurationPolicies'
+    lijst = c.g.all(pad + '?$expand=assignments&$top=100')
+    ander = [p for p in lijst if p.get('name') != ASR_NAAM and _sjabloon(p) == SJ_ASR.lower() and p.get('assignments')]
+    if ander:
+        r = parallel({p['id']: (lambda i=p['id']: c.g.all(f"{pad}('{i}')/settings?$top=1000")) for p in ander})
+        for p in ander:
+            p['settings'] = r[p['id']] if isinstance(r[p['id']], list) else None
+    return lijst
 
 
 def _std(c) -> dict:
@@ -129,7 +138,7 @@ BRONNEN = {   # fn(c, k): k = wat de licenties van de klant mogelijk maken
     'authm': lambda c, k: c.g.get('/policies/authenticationMethodsPolicy'),
     'users': lambda c, k: M._gebruikers(c),
     'ga': lambda c, k: _ga(c),
-    'dom': lambda c, k: c.g.all('/domains?$select=id,isVerified,authenticationType,passwordValidityPeriodInDays'),
+    'dom': lambda c, k: c.g.all('/domains?$select=id,isVerified,isRoot,authenticationType,passwordValidityPeriodInDays'),
     'groups': lambda c, k: c.g.all("/groups?$filter=groupTypes/any(x:x eq 'Unified')&$select=id,displayName,visibility&$top=999"),
     'exo': lambda c, k: _exo(c, bool(k.get('mdo'))),
     'sp': lambda c, k: _sp_tenant(c),
@@ -346,6 +355,14 @@ def _sd_meet(f: dict):
     return 'afwijking', 'Security Defaults staat uit en er is geen ander MFA-beleid: aanmelden kan zonder MFA.'
 
 
+def _sd_zet(c, k) -> str:
+    t = M._security_defaults_aan(c)
+    if t.startswith('Security Defaults niet'):   # er is al eigen beleid: niets veranderd, dus niet als gelukt melden
+        raise ApiFout('Niet aangezet: er bestaat al beleid voor voorwaardelijke toegang en dat kan niet samen met Security Defaults. Controleer of dat beleid MFA voor iedereen '
+                      'regelt en accepteer dan de afwijking, of verwijder het beleid eerst.')
+    return t
+
+
 # =====================================================================================================
 # Entra ID-instellingen
 # =====================================================================================================
@@ -366,7 +383,7 @@ def _dur_vlag(veld: str, ja: str, nee: str):
 
 def _dur_zet(veld: str):
     def zet(c, k):
-        c.g.patch('/policies/authorizationPolicy', {'defaultUserRolePermissions': {veld: False}})
+        HC.authz_zet(c, {'defaultUserRolePermissions': {veld: False}})
         return 'Aangepast in het autorisatiebeleid van Entra ID.'
     return zet
 
@@ -394,9 +411,9 @@ def _pw(f):
     d = f.get('dom')
     if d is None:
         return 'onbekend', 'Domeinen konden niet worden gelezen.'
-    eigen = [x for x in d if x.get('isVerified') and x.get('authenticationType') == 'Managed']
-    return _ok(all(_int(x.get('passwordValidityPeriodInDays')) >= 2147483647 for x in eigen),
-               'Wachtwoorden verlopen niet (advies van Microsoft en NIST, samen met MFA).', 'Wachtwoorden verlopen nog periodiek; dat leidt tot zwakkere wachtwoorden.')
+    nog = [str(x.get('id')) for x in HC.verloop_domeinen(d) if _int(x.get('passwordValidityPeriodInDays')) < 2147483647]
+    return _ok(not nog, 'Wachtwoorden verlopen niet (advies van Microsoft en NIST, samen met MFA).',
+               f"Wachtwoorden verlopen nog periodiek bij {', '.join(nog[:5])}; dat leidt tot zwakkere wachtwoorden.")
 
 
 def _authenticator(f):
@@ -522,6 +539,17 @@ def _safelinks(f):
                'Geen eigen Safe Links-beleid: alleen de basisbescherming van Microsoft (doorklikken naar een gevaarlijke site blijft mogelijk).')
 
 
+def _straks(fn, keer: int = 5):
+    """Een net gemaakt beleid is bij Exchange soms pas na enkele seconden bekend bij de volgende opdracht."""
+    for i in range(keer):
+        try:
+            return fn()
+        except ApiFout as e:
+            if i == keer - 1 or not re.search(r"couldn.?t be found|could not be found|not found|doesn.?t exist|does not exist|niet gevonden|bestaat niet", str(e), re.I):
+                raise
+            time.sleep(3 + 3 * i)
+
+
 def _domeinen_regel(c) -> list[str]:
     return [d for d in _eigen_domeinen(c) if d]
 
@@ -541,7 +569,7 @@ def _safelinks_zet(c, k):
         if str(regel.get('State') or '') != 'Enabled':
             x.run('Enable-SafeLinksRule', Identity=EIGEN_SL)
     else:
-        x.run('New-SafeLinksRule', Name=EIGEN_SL, SafeLinksPolicy=EIGEN_SL, RecipientDomainIs=dom, Priority=0)
+        _straks(lambda: x.run('New-SafeLinksRule', Name=EIGEN_SL, SafeLinksPolicy=EIGEN_SL, RecipientDomainIs=dom, Priority=0))
     return f"Safe Links ingesteld voor {len(dom)} domein(en): links worden gecontroleerd bij het klikken, ook in Teams en Office."
 
 
@@ -570,7 +598,7 @@ def _safeattach_zet(c, k):
         if str(regel.get('State') or '') != 'Enabled':
             x.run('Enable-SafeAttachmentRule', Identity=EIGEN_SA)
     else:
-        x.run('New-SafeAttachmentRule', Name=EIGEN_SA, SafeAttachmentPolicy=EIGEN_SA, RecipientDomainIs=dom, Priority=0)
+        _straks(lambda: x.run('New-SafeAttachmentRule', Name=EIGEN_SA, SafeAttachmentPolicy=EIGEN_SA, RecipientDomainIs=dom, Priority=0))
     return f'Safe Attachments ingesteld voor {len(dom)} domein(en): gevaarlijke bijlagen worden tegengehouden.'
 
 
@@ -659,6 +687,64 @@ STD_DELEN = {'in_office': 'office', 'in_edge': 'edge', 'in_onedrive': 'onedrive'
              'in_hello': 'hello', 'in_bitlocker': 'bitlocker'}
 
 
+def _vervang_actie(k: dict | None) -> str:
+    """Hoe herstellen een bestaand profiel of een bestaande app die het anders regelt vervangt ('' = niet vanzelf). Altijd met een bewaarde kopie."""
+    if not k or k.get('keep') or k.get('chosen'):
+        return ''
+    soort, kan_ = str(k.get('id')).split(':', 1)[0], k.get('can') or []
+    if 'eruit' in kan_:   # alleen de dubbele instellingen eruit, de rest van het profiel blijft
+        return 'eruit'
+    if soort == 'app' and kan_:
+        return kan_[0]
+    return 'weg' if soort == 'dc' and 'weg' in kan_ and not k.get('extra') else ''
+
+
+def std_oordeel(s: dict, p: dict) -> dict:
+    """v2.163.2: hoe staat dit onderdeel er voor de baseline voor: {stand, tekst, vervang: {id: actie}, vast: [...]}.
+    Dubbel geregeld (hetzelfde in meer profielen), een eigen installatiepakket en een strengere BitLocker-start zijn GEEN afwijking maar een opmerking:
+    de instelling geldt gewoon. vast = staat anders en is niet vanzelf te herstellen (met uitleg wat je doet)."""
+    from . import h_klantstandaard as KS
+    deel, kand = p.get('key'), {x.get('id'): x for x in s.get('existing') or []}
+    punten = p.get('points') or []
+    pincode = KS.BITLOCKER[2]['tekst']
+    met_pin = {x.get('pid') for x in punten if deel == 'bitlocker' and x.get('s') == 'anders' and x.get('text') == pincode}
+    open_, vast, opm, weet_niet, vervang = [], [], [], [], {}
+    for x in punten:
+        st, t, why = x.get('s'), str(x.get('text') or x.get('t') or ''), str(x.get('why') or '')
+        if st == 'ok':
+            continue
+        if st == 'dubbel':
+            opm.append(why or 'Dit is op meer plekken hetzelfde geregeld')
+        elif st == 'onbekend':
+            weet_niet.append(f'{t} ({why})' if why else t)
+        elif st == 'anders':
+            k = kand.get(x.get('pid'))
+            if x.get('pid') in met_pin and t == pincode:
+                opm.append(f'Opstarten met pincode of sleutel is hier anders geregeld ({why[:1].lower() + why[1:]}); de schijf is dan net zo goed beveiligd')
+            elif 'eigen pakket' in why:
+                opm.append(why)
+            elif 'Bewust anders' in why or (k or {}).get('chosen'):
+                vast.append(f'{t}: {why}. Dat is bij de Standaardinrichting bewust zo gehouden; accepteer de afwijking of kies daar alsnog voor Vervangen')
+            elif _vervang_actie(k) and x.get('pid') not in met_pin:
+                vervang[k['id']] = _vervang_actie(k)
+                open_.append(f'{t} ({why})')
+            else:
+                meer = f" Het regelt ook: {', '.join((k or {}).get('extra') or [])[:120]}." if (k or {}).get('extra') else ''
+                vast.append(f'{t}: {why}.{meer} Dit past de app niet vanzelf aan; doe het in Intune of accepteer de afwijking')
+        else:
+            open_.append(f'{t} ({why})' if why else t)
+    if open_ or vast or (not punten and p.get('state') not in ('ok', 'onbekend')):
+        tekst = '; '.join(open_ + vast) or ('Nog niet ingericht.' if p.get('state') == 'mist' else 'Deels ingericht.')
+        if vervang:
+            namen = ', '.join(f"'{kand[i].get('name')}'" for i in vervang)
+            hoe = ('Herstellen haalt deze instellingen daar weg en zet de standaard ervoor in de plaats' if 'eruit' in vervang.values() else 'Herstellen zet de standaard ervoor in de plaats')
+            tekst += f'. {hoe}: {namen} (een kopie blijft bewaard, terugzetten kan bij Standaardinrichting)'
+        return {'stand': 'afwijking', 'tekst': tekst[:900], 'vervang': vervang, 'vast': vast, 'open': open_}
+    if weet_niet or p.get('state') == 'onbekend':
+        return {'stand': 'onbekend', 'tekst': '; '.join(weet_niet) or 'Niet te beoordelen.', 'vervang': {}, 'vast': [], 'open': []}
+    return {'stand': 'ok', 'tekst': (p.get('what') or 'In orde.') + (f" Opmerking: {'; '.join(opm)}."[:500] if opm else ''), 'vervang': {}, 'vast': [], 'open': []}
+
+
 def _std_meet(deel: str):
     def meet(f):
         s = f.get('std')
@@ -667,20 +753,20 @@ def _std_meet(deel: str):
         p = next((x for x in s.get('parts') or [] if x.get('key') == deel), None)
         if not p:
             return 'onbekend', 'Niet te beoordelen.'
-        st = p.get('state')
-        punten = '; '.join(f"{x.get('t') or x.get('text') or ''}" for x in p.get('points') or [] if x.get('s') != 'ok')[:300]
-        if st == 'ok':
-            return 'ok', p.get('what') or 'In orde.'
-        if st == 'onbekend':
-            return 'onbekend', punten or 'Niet te beoordelen.'
-        return 'afwijking', punten or ('Nog niet ingericht.' if st == 'mist' else 'Deels ingericht.')
+        r = std_oordeel(s, p)
+        return r['stand'], r['tekst']
     return meet
 
 
 def _std_zet(deel: str):
     def zet(c, k):
         from . import h_klantstandaard as KS
-        keus = {'doel': dict(KS.ALLE), 'office': 'alle', 'sjabloon': '', 'site': '', 'beheerder': False, 'vervang': {}, 'later': None}
+        s = BRONNEN['std'](c, {'intune': True})
+        p = next((x for x in s.get('parts') or [] if x.get('key') == deel), None)
+        o = std_oordeel(s, p) if p else {'vervang': {}, 'vast': [], 'open': ['']}
+        if o.get('stand') == 'afwijking' and o['vast'] and not o['open']:   # er valt niets te doen: zeg dat, in plaats van 'gelukt'
+            raise ApiFout('; '.join(o['vast'])[:400])
+        keus = {'doel': dict(KS.ALLE), 'office': 'alle', 'sjabloon': '', 'site': '', 'beheerder': False, 'vervang': o['vervang'], 'later': None}
         r = KS._uitvoeren(c, deel, keus)
         return str(r.get('tekst') or 'Ingericht.')
     return zet
@@ -811,30 +897,95 @@ def _ep_van(f: dict, sj: str) -> tuple[dict | None, list[dict]]:
     return eigen, ander
 
 
+def _asr_mist(p: dict) -> list[str] | None:
+    """Welke regels in dit (niet door de app gemaakte) ASR-beleid nog niet op blokkeren staan; None = niet te lezen."""
+    from .h_klantstandaard import _plat, staart
+    if p.get('settings') is None:
+        return None
+    waarden: list = []
+    for s in p['settings']:
+        _plat(s.get('settingInstance') or {}, waarden)
+    w = dict(waarden)
+    return [k for k, v in ASR_REGELS.items() if v[1] == 'block' and w.get(staart(f'{_ASR}_{k}')) != '_block']
+
+
+def _voor_alle(p: dict) -> bool:
+    return any(str((a.get('target') or {}).get('@odata.type') or '').endswith(('allDevicesAssignmentTarget', 'allLicensedUsersAssignmentTarget')) for a in p.get('assignments') or [])
+
+
+def _asr_streng(eigen: dict | None, ander: list[dict]) -> tuple[str, str]:
+    zelf = bool(eigen and eigen.get('assignments') and 'stand streng' in str(eigen.get('description') or ''))
+    mist = [(p, _asr_mist(p)) for p in ander]
+    slecht = [(p, m) for p, m in mist if m]
+    if any(m is None for _, m in mist) and not slecht:
+        return 'onbekend', 'Het bestaande ASR-beleid kon niet worden gelezen.'
+    if slecht:
+        return 'afwijking', ('; '.join(f"'{p.get('name')}' blokkeert {len(m)} aanvalstechnieken nog niet" for p, m in slecht[:3])
+                             + '. Herstellen zet die regels daar op blokkeren (een kopie blijft bewaard).')
+    if zelf or any(_voor_alle(p) for p in ander):
+        return 'ok', f'{ASR_NAAM} is toegewezen (streng).' if zelf else f"Strenge ASR-regels via ander beleid: {', '.join(str(p.get('name')) for p in ander[:3])}."
+    if eigen and eigen.get('assignments'):
+        return 'afwijking', f'{ASR_NAAM} staat op de standaardstand (de meeste regels alleen vastleggen).'
+    if ander:
+        return 'afwijking', f"De strenge ASR-regels gelden nog niet voor alle computers (alleen via {', '.join(str(p.get('name')) for p in ander[:3])})."
+    return 'afwijking', 'Er zijn geen ASR-regels ingesteld.'
+
+
 def _asr_meet(stand: str):
     def meet(f):
         if f.get('ep') is None:
             return 'onbekend', 'Endpoint security-beleid kon niet worden gelezen (Intune).'
         eigen, ander = _ep_van(f, SJ_ASR)
+        if stand == 'streng':
+            return _asr_streng(eigen, ander)
         if eigen and eigen.get('assignments'):
-            heeft = 'streng' if 'stand streng' in str(eigen.get('description') or '') else 'standaard'
-            if stand == 'streng' and heeft != 'streng':
-                return 'afwijking', f'{ASR_NAAM} staat op de standaardstand (de meeste regels alleen vastleggen).'
-            return 'ok', f'{ASR_NAAM} is toegewezen ({heeft}).'
+            return 'ok', f"{ASR_NAAM} is toegewezen ({'streng' if 'stand streng' in str(eigen.get('description') or '') else 'standaard'})."
         if ander:
-            namen = ', '.join(str(p.get('name')) for p in ander[:3])
-            if stand == 'standaard':
-                return 'ok', f'ASR-regels via ander beleid: {namen}.'
-            return 'afwijking', f'Er is ander ASR-beleid ({namen}); de app kan niet zien of het streng genoeg is.'
+            return 'ok', f"ASR-regels via ander beleid: {', '.join(str(p.get('name')) for p in ander[:3])}."
         return 'afwijking', 'Er zijn geen ASR-regels ingesteld.'
     return meet
 
 
-def _ep_zet(c, sj: str, body: dict, wat: str) -> str:
+def _asr_aanvullen(c, p: dict, regels: list[str]) -> None:
+    """In bestaand ASR-beleid van de klant alleen de ontbrekende regels op blokkeren zetten; uitzonderingen en de rest blijven. Eerst een kopie."""
+    from . import h_klantvervang as V
+    vol, regel = V._kopie(c, 'sc', p['id'], 'eruit')
+    inst = next((s['settingInstance'] for s in vol['settings'] if str((s.get('settingInstance') or {}).get('settingDefinitionId') or '').lower() == _ASR), None)
+    groepen = (inst or {}).get('groupSettingCollectionValue') or []
+    if not groepen:
+        raise ApiFout(f"De ASR-regels in '{p.get('name')}' zijn niet aan te passen; pas dat beleid aan in Intune.")
+    kids = groepen[0].setdefault('children', [])
+    for k in regels:
+        did = f'{_ASR}_{k}'
+        kind = next((x for x in kids if str(x.get('settingDefinitionId') or '').lower() == did), None)
+        if kind:
+            kind.setdefault('choiceSettingValue', {'@odata.type': _G + 'ChoiceSettingValue', 'children': []})['value'] = f'{did}_block'
+        else:
+            kids.append({'@odata.type': _G + 'ChoiceSettingInstance', 'settingDefinitionId': did,
+                         'choiceSettingValue': {'@odata.type': _G + 'ChoiceSettingValue', 'value': f'{did}_block', 'children': []}})
+    V._bijhouden(c.tid, lambda lijst: lijst + [regel])
+    c.g.req('PUT', f"{BETA}/deviceManagement/configurationPolicies/{p['id']}", V._sc_body(vol, vol['settings']))
+
+
+def _asr_streng_zet(c, k) -> str:
+    eigen, ander = _ep_van({'ep': _ep(c)}, SJ_ASR)
+    gedaan = []
+    for p in ander:
+        m = _asr_mist(p)
+        if m:
+            _asr_aanvullen(c, p, m)
+            gedaan.append(f"'{p.get('name')}': {len(m)} regels op blokkeren gezet (kopie bewaard).")
+    if eigen or not any(_voor_alle(p) for p in ander):
+        gedaan.append(_ep_zet(c, SJ_ASR, asr_body('streng'), 'ASR', ernaast=True))
+    return ' '.join(gedaan) or 'Alle strenge regels stonden al goed.'
+
+
+def _ep_zet(c, sj: str, body: dict, wat: str, ernaast: bool = False) -> str:
+    """ernaast = ander beleid mag blijven staan (het heeft dan precies dezelfde waarden, dus geen conflict)."""
     pad = BETA + '/deviceManagement/configurationPolicies'
     lijst = c.g.all(pad + '?$expand=assignments&$top=100')
     eigen, ander = _ep_van({'ep': lijst}, sj)
-    if ander:
+    if ander and not ernaast:
         raise ApiFout(f"Er staat al ander {wat}-beleid ({', '.join(str(p.get('name')) for p in ander[:3])}). Twee beleidsregels voor dezelfde "
                       'instellingen geven een conflict in Intune: pas dat beleid aan of haal het weg, en probeer het dan opnieuw.')
     if eigen:
@@ -847,7 +998,7 @@ def _ep_zet(c, sj: str, body: dict, wat: str) -> str:
 
 
 def _asr_zet(stand: str):
-    return lambda c, k: _ep_zet(c, SJ_ASR, asr_body(stand), 'ASR')
+    return _asr_streng_zet if stand == 'streng' else lambda c, k: _ep_zet(c, SJ_ASR, asr_body(stand), 'ASR')
 
 
 def _av_meet(f):
@@ -908,7 +1059,7 @@ _fx = R.FIXES
 REGELS: list[dict] = [
     # ---------------- Entra ID: aanmelden
     r('sd', E, 'MFA via Security Defaults', 'Security Defaults aan: iedereen registreert MFA, beheerders altijd met MFA, oude aanmeldmethoden geblokkeerd.',
-      'Medewerkers zonder MFA stellen bij de volgende aanmelding de Authenticator-app in.', ['geen_p1'], ['sd', 'ca'], _sd_meet, lambda c, k: M._security_defaults_aan(c)),
+      'Medewerkers zonder MFA stellen bij de volgende aanmelding de Authenticator-app in.', ['geen_p1'], ['sd', 'ca'], _sd_meet, _sd_zet),
     r('ca_mfa', E, 'MFA voor alle gebruikers', M.CA_BELEID['ca_mfa'][1], 'Medewerkers zonder MFA stellen bij de volgende aanmelding de Authenticator-app in.',
       ['p1'], ['ca'], _ca_meet('ca_mfa'), _ca_regel('ca_mfa')),
     r('ca_admin', E, 'MFA voor beheerders', M.CA_BELEID['ca_admin'][1], 'Niets voor gewone medewerkers.', ['p1'], ['ca'], _ca_meet('ca_admin'), _ca_regel('ca_admin')),
@@ -935,10 +1086,10 @@ REGELS: list[dict] = [
     r('tenants_maken', E, 'Geen eigen tenants door gebruikers', 'Gebruikers kunnen geen nieuwe Entra-tenants (organisaties) aanmaken.', 'Vrijwel niemand: alleen beheerders kunnen dat nog.',
       [], ['authz'], _dur_vlag('allowedToCreateTenants', 'Gebruikers kunnen geen tenants aanmaken.', 'Iedere gebruiker kan een nieuwe tenant aanmaken.'), _dur_zet('allowedToCreateTenants')),
     r('gast_uitnodigen', E, 'Gasten nodigen geen gasten uit', 'Alleen medewerkers (geen gasten) mogen nieuwe gasten uitnodigen.', 'Niets voor medewerkers; gasten kunnen zelf niemand meer uitnodigen.',
-      [], ['authz'], _uitnodigen, lambda c, k: c.g.patch('/policies/authorizationPolicy', {'allowInvitesFrom': 'adminsGuestInvitersAndAllMembers'}) or 'Alleen medewerkers mogen gasten uitnodigen.'),
+      [], ['authz'], _uitnodigen, lambda c, k: HC.authz_zet(c, {'allowInvitesFrom': 'adminsGuestInvitersAndAllMembers'}) or 'Alleen medewerkers mogen gasten uitnodigen.'),
     r('gast_rechten', E, 'Gasten zien alleen zichzelf', 'Gasten kunnen de lijst met medewerkers, groepen en lidmaatschappen niet meer bekijken.',
       'Niets voor medewerkers. Samenwerken met gasten in Teams en SharePoint blijft werken.', [], ['authz'], _gastrol,
-      lambda c, k: c.g.patch('/policies/authorizationPolicy', {'guestUserRoleId': GAST_BEPERKT}) or 'Gasten zien alleen hun eigen gegevens.'),
+      lambda c, k: HC.authz_zet(c, {'guestUserRoleId': GAST_BEPERKT}) or 'Gasten zien alleen hun eigen gegevens.'),
     r('bitlocker_zelf', E, 'Herstelsleutel alleen via de servicedesk', 'Gebruikers kunnen de BitLocker-herstelsleutel van hun eigen apparaat niet zelf opvragen.',
       'Wie de herstelsleutel nodig heeft, belt de servicedesk.', [], ['authz'],
       _dur_vlag('allowedToReadBitlockerKeysForOwnedDevice', 'Herstelsleutels zijn alleen voor beheerders.', 'Gebruikers kunnen de herstelsleutel van hun eigen apparaat zelf opvragen.'),
@@ -1047,6 +1198,32 @@ def meet(regel: dict, f: dict) -> tuple[str, str]:
         log.info('Baseline-regel %s meten: %s', regel['key'], e)
         return 'onbekend', f'Meten mislukt: {str(e)[:150]}'
     return uit[0], uit[1]
+
+
+_DEHYDRATED = re.compile(r'Enable-OrganizationCustomization|OrganizationCustomization|dehydrated', re.I)
+
+
+def zet(regel: dict, c, keus: dict) -> str:
+    """Een regel goed zetten. Weigert Exchange omdat de organisatie nog nooit is aangepast (Enable-OrganizationCustomization, eenmalig per klant),
+    dan doet de app dat eerst en probeert het daarna opnieuw."""
+    try:
+        return regel['zet'](c, keus) or ''
+    except ApiFout as e:
+        if not _DEHYDRATED.search(str(e)):
+            raise
+    try:
+        c.x.run('Enable-OrganizationCustomization')
+        c.L('Exchange: de organisatie is klaargezet voor eigen instellingen (Enable-OrganizationCustomization, eenmalig).')
+    except ApiFout as e:
+        log.info('Enable-OrganizationCustomization: %s', e)   # al gedaan
+    for i in range(4):
+        time.sleep(10 + 10 * i)
+        try:
+            return regel['zet'](c, keus) or ''
+        except ApiFout as e:
+            if not _DEHYDRATED.search(str(e)):
+                raise
+    raise ApiFout('Exchange wordt bij deze klant voor het eerst klaargezet voor eigen instellingen. Dat kan bij Microsoft een paar uur duren; klik daarna opnieuw op Herstellen.')
 
 
 def licentie_mist(regel: dict, k: dict) -> list[str]:

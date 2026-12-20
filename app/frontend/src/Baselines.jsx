@@ -172,6 +172,7 @@ function KlantDetail({ tid, naam, cat, close, opnieuw, deel: deelStart }) {
   const [fout, setFout] = useState('');
   const [toon, setToon] = useState('open');
   const [deel, setDeel] = useState(deelStart || 'regels');
+  const [logt, setLogt] = useState(false);
   const lees = () => { setD(null); setFout(''); api('bl.klant', { tid }, { quiet: true }).then(setD).catch((e) => setFout(String(e.message || e))); };
   useEffect(lees, [tid]); // eslint-disable-line react-hooks/exhaustive-deps
   const herstel = async (regels) => {
@@ -179,13 +180,22 @@ function KlantDetail({ tid, naam, cat, close, opnieuw, deel: deelStart }) {
     const ca = r.some((x) => x.ca);
     const ok = await ask(<div className="bl-bev">
       <p>Dit verandert bij <b>{d.name}</b>:</p>
-      <ul>{r.map((x) => <li key={x.key}><b>{x.title}</b>: {x.what}<br /><small className="mu">Medewerkers merken: {x.notice}</small></li>)}</ul>
+      <ul>{r.map((x) => <li key={x.key}><b>{x.title}</b>: {x.what}<br /><small className="mu">Medewerkers merken: {x.notice}</small>{x.product === 'Intune' && <><br /><small className="mu">Nu: {x.text}</small></>}</li>)}</ul>
       {ca && <Msg kind="info">Voorwaardelijke toegang komt eerst op <b>alleen rapporteren</b>. {d.breakglass?.length ? `Het noodaccount (${d.breakglass.map((x) => x.upn).join(', ')}) en de beheerders van Justdata (GDAP) blijven erbuiten.` : 'Er is geen noodaccount gevonden: voorwaardelijke toegang wordt dan overgeslagen.'}</Msg>}
     </div>, regels.length > 1 ? `${regels.length} onderdelen herstellen` : 'Herstellen', false, 'Herstellen');
     if (!ok) { opnieuw(); return; }
     const k = await api('bl.uitrollen', { tids: [tid], rules: regels });
-    await toonKlus(k, { kolommen: [['n', 'Ingericht'], ['skippedText', 'Overgeslagen (geen noodaccount)']] });
+    await toonKlus(k, { kolommen: [['n', 'In orde'], ['skippedText', 'Overgeslagen (geen noodaccount)']] });
     opnieuw();
+  };
+  // instellingen waar Microsoft het Justdata-account voor weigert (GDAP-rol ontbreekt): inloggen met een beheerder van de klant en opnieuw toepassen
+  const klantLogin = async (keys) => {
+    setLogt(true);
+    try {
+      const r = await api('bl.klantlogin', { tid }, { msg: 'Inloggen met een Global Administrator van de klant (browser)...' });
+      toast(`Ingelogd met ${r.account}. Alleen in deze sessie.`, 'ok');
+      await herstel(keys);
+    } catch { /* de melding staat al op het scherm */ } finally { setLogt(false); }
   };
   const accepteer = async (x) => {
     const reden = await openModal((c) => <Reden regel={x} close={c} />);
@@ -223,6 +233,7 @@ function KlantDetail({ tid, naam, cat, close, opnieuw, deel: deelStart }) {
   const regels = [...d.rules].sort((a, b) => (VOLG[a.status] - VOLG[b.status]) || (b.weight - a.weight));
   const open = regels.filter((x) => x.status === 'afwijking');
   const herstelbaar = open.filter((x) => x.canFix);
+  const login = open.filter((x) => x.applied?.login);
   const rapport = regels.filter((x) => x.status === 'rapport');
   const zicht = toon === 'open' ? regels.filter((x) => ['afwijking', 'rapport', 'onbekend'].includes(x.status)) : toon === 'nvt' ? regels.filter((x) => x.status === 'nvt') : regels;
   const per = cat.products.map((p) => [p, zicht.filter((x) => x.product === p)]).filter(([, l]) => l.length);
@@ -237,6 +248,9 @@ function KlantDetail({ tid, naam, cat, close, opnieuw, deel: deelStart }) {
       {!d.assigned.length && <Msg kind="info">Deze klant heeft nog geen baseline; hieronder staan alle regels. Wijs een baseline toe in het overzicht.</Msg>}
       {d.premiumAdds?.length > 0 && <Msg kind="info"><b>Met Business Premium</b> komt hier bij: {d.premiumAdds.slice(0, 8).join(', ')}{d.premiumAdds.length > 8 ? ` en nog ${d.premiumAdds.length - 8}` : ''}.</Msg>}
       {d.breakglass && !d.breakglass.length && <Msg kind="warn">Geen noodaccount gevonden. Maak er een aan (naam met "nood" of "breakglass") voordat voorwaardelijke toegang wordt ingericht.</Msg>}
+      {login.length > 0 && <Msg kind="warn"><b>{login.length === 1 ? 'Een onderdeel kan' : `${login.length} onderdelen kunnen`} niet met het Justdata-account:</b> {login.map((x) => x.title).join(', ')}.
+        Microsoft vraagt hiervoor de rol Privileged Role Administrator en die zit niet in de GDAP-relatie van deze klant. Met een Global Administrator van de klant zelf lukt het wel; dat account blijft alleen deze sessie in het geheugen.
+        <div className="btns" style={{ marginTop: 8 }}><Btn v="p" icon={ShieldCheck} disabled={logt} onClick={() => klantLogin(login.map((x) => x.key))}>{logt ? 'Log in in de browser...' : 'Inloggen en opnieuw toepassen'}</Btn></div></Msg>}
       {Object.keys(d.errors || {}).length > 0 && <Msg kind="warn">Niet alles kon worden gelezen: {Object.entries(d.errors).map(([k, v]) => `${k}: ${v}`).join('; ').slice(0, 300)}</Msg>}
       <div className="bl-balk">
         <SubNav value={toon} onChange={setToon} items={[['open', `Te doen (${open.length + rapport.length})`], ['alles', 'Alles'], ['nvt', 'Niet in licentie']]} />
@@ -257,6 +271,7 @@ function KlantDetail({ tid, naam, cat, close, opnieuw, deel: deelStart }) {
                   {x.status === 'geaccepteerd' && <Btn s icon={Undo2} onClick={() => terug(x)}>Weer als afwijking</Btn>}
                 </div>
                 <div className="bl-r2">{x.text}</div>
+                {x.applied && <div className="bl-r3"><Chip k={x.applied.error ? 'r' : 'o'}>{x.applied.error ? 'herstellen mislukt' : 'toegepast, nog niet bevestigd'}</Chip> {relatief(x.applied.at).t}: {x.applied.text}</div>}
                 {x.warn?.length > 0 && x.status === 'afwijking' && <div className="bl-r3"><Chip k="o">let op</Chip> {x.warn.join(' ')}</div>}
                 {x.status === 'afwijking' && (x.canFix ? <div className="bl-r3">Wat de app doet: {x.what} <span className="mu">Medewerkers merken: {x.notice}</span></div>
                   : <div className="bl-r3">Handmatig: {x.manual}</div>)}
@@ -361,7 +376,7 @@ function Wizard({ cat, ov, start, klaar }) {
     if (!await ask(`${n} wijziging(en) bij ${res.length} klant(en) doorvoeren? Voorwaardelijke toegang komt op alleen rapporteren.`, 'Uitrollen')) return;
     if (ookToewijzen) await api('bl.toewijzen', { tids: [...tids], baselines: [bid], mode: 'add' }).catch(() => {});
     const k = await api('bl.uitrollen', { tids: res.map((r) => r.tid), rules: [...regels], noBreakglass: geenNood });
-    await toonKlus(k, { kolommen: [['n', 'Ingericht'], ['skippedText', 'Overgeslagen (geen noodaccount)']], csv: 'baselines-uitrollen' });
+    await toonKlus(k, { kolommen: [['n', 'In orde'], ['skippedText', 'Overgeslagen (geen noodaccount)']], csv: 'baselines-uitrollen' });
     klaar();
   };
   return (
@@ -484,7 +499,7 @@ function HerstelBulk({ cat, ov, tids, klaar }) {
   const uitvoeren = async () => {
     if (!await ask(`${n} wijziging(en) bij ${res.length} klant(en) doorvoeren? Voorwaardelijke toegang komt op alleen rapporteren. Bewust geaccepteerde afwijkingen blijven zoals ze zijn.`, 'Herstellen')) return;
     const k = await api('bl.uitrollen', { tids: res.map((r) => r.tid), assigned: true, noBreakglass: geenNood });
-    await toonKlus(k, { kolommen: [['n', 'Hersteld'], ['skippedText', 'Overgeslagen (geen noodaccount)']], csv: 'baselines-herstellen' });
+    await toonKlus(k, { kolommen: [['n', 'In orde'], ['skippedText', 'Overgeslagen (geen noodaccount)']], csv: 'baselines-herstellen' });
     klaar();
   };
   return (

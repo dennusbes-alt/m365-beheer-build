@@ -13,6 +13,7 @@ from . import h_baselines as BL
 from . import h_klantstandaard as KS
 from . import h_readiness as R
 from .clients import ApiFout
+from .context import API
 
 SKU = {
     'basic': [{'capabilityStatus': 'Enabled', 'skuPartNumber': 'O365_BUSINESS_ESSENTIALS',
@@ -36,7 +37,7 @@ class _G:
                    'defaultUserRolePermissions': {'allowedToCreateApps': nr % 2 == 1, 'allowedToCreateTenants': True, 'allowedToReadBitlockerKeysForOwnedDevice': True,
                                                   'permissionGrantPoliciesAssigned': [] if nr % 2 else ['ManagePermissionGrantsForSelf.microsoft-user-default-legacy']}}
         s.methoden = [{'id': 'MicrosoftAuthenticator', 'state': 'enabled'}, {'id': 'Sms', 'state': 'enabled'}, {'id': 'Voice', 'state': 'disabled'}]
-        s.nood = nr % 5 != 4
+        s.nood, s.geen_rol = nr % 5 != 4, nr % 2 == 0
         s.groepen = [{'id': 'g1', 'displayName': 'Projecten', 'visibility': 'Public'}, {'id': 'g2', 'displayName': 'Directie', 'visibility': 'Private'},
                      {'id': 'g3', 'displayName': 'Alle medewerkers', 'visibility': 'Private'}]
         # Eigen inrichting (om een baseline uit vast te leggen): alleen bij Premium, met kleine verschillen per klant
@@ -195,10 +196,14 @@ class _G:
                     x.update({k: v for k, v in body.items() if k != 'id'})
             return {}
         if 'authorizationPolicy' in p:
+            if s.geen_rol:   # net als bij een klant waarvan de GDAP-relatie de rol Privileged Role Administrator mist
+                raise ApiFout('Insufficient privileges to complete the operation.', 403)
             for k, v in body.items():
                 (s.authz['defaultUserRolePermissions'].update(v) if k == 'defaultUserRolePermissions' else s.authz.__setitem__(k, v))
         elif 'identitySecurityDefaults' in p:
             s.sd = body['isEnabled']
+        elif p.startswith('/groups/'):
+            next(g for g in s.groepen if g['id'] == p.rsplit('/', 1)[-1]).update(body)
         elif 'authenticationMethodConfigurations/' in p:
             mid = p.rsplit('/', 1)[-1]
             for x in s.methoden:
@@ -400,6 +405,7 @@ class _C:
                 'DefaultSharingLinkType': 3 if nr % 3 == 0 else 1, 'DefaultLinkPermission': 1, 'PreventExternalUsersFromResharing': False,
                 'ExternalUserExpirationRequired': False, 'ExternalUserExpireInDays': 60}
         s.std = {k: ('ok' if (nr + i) % 3 else 'mist') for i, k in enumerate(B.STD_DELEN.values())}
+        s.std.update(bitlocker='dubbel', edgebeleid='anders', hello='deels')
         s.sites = [{'url': f'https://voorbeeld{nr}.sharepoint.com/sites/{n.lower()}', 'title': n, 'template': 'GROUP#0', 'usedMb': u, 'maxMb': 1048576 if n != 'Archief' else u * 1.05,
                     'sharing': (2 if (nr + i) % 3 == 0 else 1) if n != 'Directie' else 0, 'modified': '2026-12-01T10:00:00Z', 'owner': '',
                     'group': True, 'groupId': f'g{i}'} for i, (n, u) in enumerate((('Projecten', 2400.0), ('Directie', 380.0), ('Archief', 51000.0), ('Marketing', 900.0)))]
@@ -424,7 +430,12 @@ def _sp_zet(c, waarden):
 def _std(c, k):
     if not k.get('intune'):
         return {'parts': []}
-    return {'parts': [{'key': d, 'state': st, 'what': 'Ingericht.', 'points': [] if st == 'ok' else [{'s': 'mist', 't': 'Nog niet ingericht.'}]} for d, st in c.std.items()]}
+    punten = {'ok': [], 'mist': [{'s': 'mist', 'text': 'Nog niet ingericht.'}],
+              'dubbel': [{'s': 'dubbel', 'text': 'Alles staat op één plek', 'why': "Nu dubbel geregeld: 'Windows - Versleuteling', 'Justdata - BitLocker'"}],
+              'deels': [{'s': 'deels', 'text': 'Een pincode van minstens 6 tekens', 'why': "Geldt alleen voor 'Laptops'", 'pid': 'sc:h1'}],
+              'anders': [{'s': 'anders', 'text': 'Aangemeld met het werkaccount', 'why': "Staat anders in het profiel 'Edge (oud)'", 'pid': 'sc:e1'}]}
+    return {'parts': [{'key': d, 'state': st, 'what': 'Ingericht.', 'points': punten[st]} for d, st in c.std.items()],
+            'existing': [{'id': 'sc:e1', 'name': 'Edge (oud)', 'can': ['weg', 'eruit'], 'extra': ['Startpagina']}]}
 
 
 def _std_doe(c, deel, keus):
@@ -444,8 +455,6 @@ def _readiness_fix(fix):
             c.sp['OneDriveSharingCapability'] = 1
         elif fix == 'sp_linktype':
             c.sp['DefaultSharingLinkType'], c.sp['DefaultLinkPermission'] = 1, 1
-        elif fix == 'public_groups':
-            pass
         else:
             return _ECHT[fix](c)
     return fn
@@ -458,7 +467,7 @@ B.BRONNEN['std'] = _std
 B.sp_zet = _sp_zet
 KS_ECHT = KS._uitvoeren
 _ECHT = {k: v['fn'] for k, v in R.FIXES.items()}
-for _k in ('sp_sharing', 'od_sharing', 'sp_linktype', 'public_groups'):
+for _k in ('sp_sharing', 'od_sharing', 'sp_linktype'):
     R.FIXES[_k] = {**R.FIXES[_k], 'fn': _readiness_fix(_k)}
 
 
@@ -469,6 +478,17 @@ def _ks_uitvoeren(c, deel, keus):
 
 
 KS._uitvoeren = _ks_uitvoeren
+
+
+def _klantlogin(c, b):
+    """Nep-aanmelding met een beheeraccount van de klant: daarna weigert het autorisatiebeleid niet meer."""
+    time.sleep(0.8)
+    _ctx(c, str(b.get('tid') or '')).g.geen_rol = False
+    return {'account': 'beheer@voorbeeld.onmicrosoft.com'}
+
+
+API['bl.klantlogin'] = _klantlogin
+BL.NAKIJKEN = (0.5, 1)
 
 
 # ------------------------------------------------------------------ fase 2-4: bestanden in het geheugen, SharePoint-sites
@@ -547,3 +567,14 @@ def _ca_beleid(c):
 
 
 _M._ca_beleid = _ca_beleid
+_CA_POST_ECHT = _M._ca_post
+
+
+def _ca_post(c, pid, body):
+    if not isinstance(c, _C):
+        return _CA_POST_ECHT(c, pid, body)
+    pad = '/identity/conditionalAccess/policies'
+    return c.g.patch(f'{pad}/{pid}', body) if pid else c.g.post(pad, body)
+
+
+_M._ca_post = _ca_post

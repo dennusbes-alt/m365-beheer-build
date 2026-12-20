@@ -193,7 +193,8 @@ def _toestemming(c: Ctx) -> str:
 
 def _toestemming_zet(c: Ctx, stand: str) -> None:
     waarde = [] if stand == 'none' else ['ManagePermissionGrantsForSelf.microsoft-user-default-low']
-    c.g.patch('/policies/authorizationPolicy', {'defaultUserRolePermissions': {'permissionGrantPoliciesAssigned': waarde}})
+    from .h_compliance import authz_zet
+    authz_zet(c, {'defaultUserRolePermissions': {'permissionGrantPoliciesAssigned': waarde}})
 
 
 def _app_aan(c: Ctx, spid: str, aan: bool) -> None:
