@@ -501,6 +501,7 @@ def bl_klant(c: Ctx, b: dict) -> dict:
     k = r['f']['kan']
     log.info('Baseline gemeten: %s', '; '.join(f'{x}={s} ({t[:110]})' for x, (s, t) in r['uit'].items() if s != 'ok' and not B.licentie_mist(R(x), k)) or 'alles in orde')
     regels = []
+    login = _login_nodig(c, tid)
     for key in sleutels:
         regel = R(key)
         if not regel or key not in r['uit']:
@@ -509,6 +510,7 @@ def bl_klant(c: Ctx, b: dict) -> dict:
         st = status_regel(key, s, k, acc)
         regels.append({**_regel_uit(regel), 'status': st, 'text': tekst if st != 'nvt' else
                        f"Niet in de licentie van deze klant (nodig: {', '.join(B.LIC_NL.get(x, x) for x in B.licentie_mist(regel, k))}).",
+                       'login': login and st == 'afwijking' and _vraagt_login(regel),
                        'applied': _toegepast(tid, key, st), 'accepted': acc.get(key), 'weight': max((x['rules'].get(key, 0) for x in bls), default=1),
                        'baselines': [x['id'] for x in bls if key in x['rules']],
                        'refs': {x['id']: x['refs'][key] for x in bls if key in (x.get('refs') or {})}})
@@ -709,7 +711,8 @@ def _plan_klant(c: Ctx, tid: str, sleutels: list[str]) -> dict:
     r = meet_klant(c, tid, sleutels)
     k, f = r['f']['kan'], r['f']
     nood = M._noodaccounts(f.get('users') or []) if 'users' in f else None
-    plan = {'change': [], 'manual': [], 'ok': [], 'nvt': [], 'unknown': [], 'report': []}
+    plan = {'change': [], 'manual': [], 'ok': [], 'nvt': [], 'unknown': [], 'report': [], 'login': []}
+    login = _login_nodig(c, tid)
     for key in sleutels:
         regel = R(key)
         if not regel or key not in r['uit']:
@@ -726,7 +729,7 @@ def _plan_klant(c: Ctx, tid: str, sleutels: list[str]) -> dict:
         elif s == 'onbekend' and key not in ('naleving', 'asr', 'asr_streng', 'antivirus') and not regel.get('pol'):
             plan['unknown'].append({'key': key, 'text': tekst})
         else:
-            plan['change'].append({'key': key, 'text': tekst})
+            plan['login' if login and _vraagt_login(regel) else 'change'].append({'key': key, 'text': tekst})
     return {'tid': tid, 'name': r['name'], 'product': k.get('product'), 'plan': plan,
             'breakglass': nood, 'sd': f.get('sd'), 'p1': bool(k.get('p1'))}
 
@@ -833,6 +836,21 @@ def bl_klantlogin(c: Ctx, b: dict) -> dict:
     return {'account': wie}
 
 
+_ROL_AUTHZ = {'Privileged Role Administrator', 'Global Administrator'}
+
+
+def _vraagt_login(regel: dict) -> bool:
+    """Regels op het autorisatiebeleid van Entra ID: daarvoor eist Microsoft een rol die niet in de GDAP-relaties van de app zit."""
+    return regel['zet'] is not None and ('authz' in (regel.get('bron') or []) or (regel.get('pol') or {}).get('kind') == 'azp')
+
+
+def _login_nodig(c: Ctx, tid: str) -> bool:
+    """Kan het Justdata-account het autorisatiebeleid van deze klant niet wijzigen, en is er nog niet ingelogd met een beheerder van de klant?
+    Zonder bekende rollen: False (dan wordt het gewoon geprobeerd)."""
+    rollen = next((x.get('roles') for x in getattr(c.staat, 'klanten', None) or [] if x.get('id') == tid), None)
+    return bool(rollen) and not _ROL_AUTHZ & set(rollen) and B.HC.klant_graph(_ctx_klant(c, tid, _naam(c, tid))) is None
+
+
 def _uitrollen_klant(c: Ctx, tid: str, sleutels: list[str], keus: dict) -> dict:
     naam = _naam(c, tid)
     k = _ctx_klant(c, tid, naam)
@@ -851,6 +869,12 @@ def _uitrollen_klant(c: Ctx, tid: str, sleutels: list[str], keus: dict) -> dict:
     te_doen = [r for r in regels if not B.licentie_mist(r, kan) and r['zet'] is not None and uit.get(r['key'], ('onbekend',))[0] not in ('ok', 'rapport')]
     if any(r['key'] == 'asr_streng' for r in te_doen):   # streng omvat standaard: anders zet de een de ander terug
         te_doen = [r for r in te_doen if r['key'] != 'asr']
+    # wat alleen een beheerder van de klant mag: niet laten mislukken maar melden (het klantvenster heeft er een eigen knop voor)
+    login = [r for r in te_doen if _vraagt_login(r)]
+    if login and _login_nodig(c, tid):
+        te_doen = [r for r in te_doen if r not in login]
+    else:
+        login = []
     te_doen.sort(key=lambda r: 0 if (r.get('pol') or {}).get('kind') == 'loc' else 1)   # locaties vóór het beleid dat ze gebruikt
     for r in te_doen:   # een nieuwe poging telt op zichzelf, niet op een eerdere bevestiging
         _BEVESTIGD.pop((tid, r['key']), None)
@@ -896,6 +920,10 @@ def _uitrollen_klant(c: Ctx, tid: str, sleutels: list[str], keus: dict) -> dict:
         open_.append(f"{R(key)['title']}: toegepast, maar nog niet bevestigd. {uitleg} Nu gemeten: {waarom[:200]}")
     for regel in open_:
         k.L('LET OP ' + regel)
+    inlog = [f"{', '.join(r['title'] for r in login)}: nog niet gedaan, dit mag alleen een beheerder van de klant. Open de klant en klik op 'Inloggen en herstellen'."] if login else []
+    if login:
+        k.L('LET OP ' + inlog[0])
+        log.info('Baseline wacht op aanmelding bij de klant: %s', ', '.join(r['key'] for r in login))
     try:
         from .h_baselinebewaking import gebeurtenis
         if gedaan:
@@ -906,8 +934,8 @@ def _uitrollen_klant(c: Ctx, tid: str, sleutels: list[str], keus: dict) -> dict:
         raise ApiFout('; '.join(_gegroepeerd(paren))[:700])
     return {'tid': tid, 'done': gedaan, 'errors': fouten, 'confirmed': bevestigd, 'open': open_, 'report': rapport,
             'n': (f"{len(bevestigd)} van {len(te_doen)} onderdelen, gecontroleerd bij Microsoft"
-                  + (f' (waarvan {rapport} alleen rapporteren: zet die later aan via Aanmeldingen controleren)' if rapport else '')) if gedaan else 'niets (alles was al in orde)' if not te_doen else 'niets',
-            'problems': _gegroepeerd(paren) + open_}
+                  + (f' (waarvan {rapport} alleen rapporteren: zet die later aan via Aanmeldingen controleren)' if rapport else '')) if gedaan else 'niets (alles was al in orde)' if not te_doen and not login else 'niets',
+            'login': [r['key'] for r in login], 'problems': _gegroepeerd(paren) + open_ + inlog}
 
 
 @api('bl.uitrollen')

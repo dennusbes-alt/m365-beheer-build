@@ -55,11 +55,13 @@ export function Voorbeeld({ stand, regel }) {
         <details key={r.tid} className="bl-vb" open={res.length <= 3}>
           <summary><b>{r.name}</b> <small className="mu">{r.product}</small>{' '}
             {r.plan.change.length ? <Chip k="o">{r.plan.change.length} wijziging(en)</Chip> : <Chip k="g">niets te wijzigen</Chip>}
+            {r.plan.login?.length > 0 && <Chip k="b">{r.plan.login.length} met klantaanmelding</Chip>}
             {r.plan.manual.length > 0 && <Chip k="mu">{r.plan.manual.length} handmatig</Chip>}
             <Chip k="g">{r.plan.ok.length} al in orde</Chip>{r.plan.nvt.length > 0 && <Chip k="mu">{r.plan.nvt.length} niet in licentie</Chip>}
             {r.plan.change.some((x) => regel[x.key]?.ca) && <Chip k="b">voorwaardelijke toegang: eerst alleen rapporteren</Chip>}
           </summary>
           <ul>{r.plan.change.map((x) => <li key={x.key}><b>{regel[x.key]?.title || x.key}</b>: <span className="mu">{x.text}</span></li>)}</ul>
+          {r.plan.login?.length > 0 && <><h5>Alleen met een beheerder van de klant (daarna per klant met 'Inloggen en herstellen')</h5><ul>{r.plan.login.map((x) => <li key={x.key}><b>{regel[x.key]?.title || x.key}</b>: <span className="mu">{x.text}</span></li>)}</ul></>}
           {r.plan.manual.length > 0 && <><h5>Handmatig</h5><ul>{r.plan.manual.map((x) => <li key={x.key}><b>{regel[x.key]?.title || x.key}</b>: {x.how}</li>)}</ul></>}
           {r.plan.unknown.length > 0 && <><h5>Niet te lezen (wordt wel geprobeerd)</h5><ul>{r.plan.unknown.map((x) => <li key={x.key}>{regel[x.key]?.title || x.key}: <span className="mu">{x.text}</span></li>)}</ul></>}
         </details>))}

@@ -488,6 +488,7 @@ def _klantlogin(c, b):
 
 
 API['bl.klantlogin'] = _klantlogin
+BL._login_nodig = lambda c, tid: _ctx(c, tid).g.geen_rol
 BL.NAKIJKEN = (0.5, 1)
 
 

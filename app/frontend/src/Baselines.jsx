@@ -232,8 +232,8 @@ function KlantDetail({ tid, naam, cat, close, opnieuw, deel: deelStart }) {
   }
   const regels = [...d.rules].sort((a, b) => (VOLG[a.status] - VOLG[b.status]) || (b.weight - a.weight));
   const open = regels.filter((x) => x.status === 'afwijking');
-  const herstelbaar = open.filter((x) => x.canFix);
-  const login = open.filter((x) => x.applied?.login);
+  const login = open.filter((x) => x.login || x.applied?.login);   // alleen met een beheerder van de klant
+  const herstelbaar = open.filter((x) => x.canFix && !login.includes(x));
   const rapport = regels.filter((x) => x.status === 'rapport');
   const zicht = toon === 'open' ? regels.filter((x) => ['afwijking', 'onbekend'].includes(x.status)) : toon === 'rapport' ? rapport : toon === 'nvt' ? regels.filter((x) => x.status === 'nvt') : regels;
   const per = cat.products.map((p) => [p, zicht.filter((x) => x.product === p)]).filter(([, l]) => l.length);
@@ -248,9 +248,9 @@ function KlantDetail({ tid, naam, cat, close, opnieuw, deel: deelStart }) {
       {!d.assigned.length && <Msg kind="info">Deze klant heeft nog geen baseline; hieronder staan alle regels. Wijs een baseline toe in het overzicht.</Msg>}
       {d.premiumAdds?.length > 0 && <Msg kind="info"><b>Met Business Premium</b> komt hier bij: {d.premiumAdds.slice(0, 8).join(', ')}{d.premiumAdds.length > 8 ? ` en nog ${d.premiumAdds.length - 8}` : ''}.</Msg>}
       {rapport.length > 0 && <Msg kind="info"><b>{rapport.length === 1 ? 'Een onderdeel is' : `${rapport.length} onderdelen zijn`} toegepast en {rapport.length === 1 ? 'kijkt' : 'kijken'} nu alleen mee</b> (voorwaardelijke toegang). Dat telt half mee in de score; na het aanzetten telt het helemaal.</Msg>}
-      {login.length > 0 && <Msg kind="warn"><b>{login.length === 1 ? 'Een onderdeel kan' : `${login.length} onderdelen kunnen`} niet met het Justdata-account:</b> {login.map((x) => x.title).join(', ')}.
-        Microsoft vraagt hiervoor de rol Privileged Role Administrator en die zit niet in de GDAP-relatie van deze klant. Met een Global Administrator van de klant zelf lukt het wel; dat account blijft alleen deze sessie in het geheugen.
-        <div className="btns" style={{ marginTop: 8 }}><Btn v="p" icon={ShieldCheck} disabled={logt} onClick={() => klantLogin(login.map((x) => x.key))}>{logt ? 'Log in in de browser...' : 'Inloggen en opnieuw toepassen'}</Btn></div></Msg>}
+      {login.length > 0 && <Msg kind="info"><b>{login.length === 1 ? 'Een onderdeel mag' : `${login.length} onderdelen mogen`} van Microsoft alleen door een beheerder van de klant worden gewijzigd:</b> {login.map((x) => x.title).join(', ')}.
+        Log één keer in met een Global Administrator van de klant, dan zet de app {login.length === 1 ? 'het' : 'ze allemaal'} goed. Dat account blijft alleen deze sessie in het geheugen.
+        <div className="btns" style={{ marginTop: 8 }}><Btn v="p" icon={ShieldCheck} disabled={logt} onClick={() => klantLogin(login.map((x) => x.key))}>{logt ? 'Log in in de browser...' : login.length === 1 ? 'Inloggen en herstellen' : `Inloggen en ${login.length} herstellen`}</Btn></div></Msg>}
       {Object.keys(d.errors || {}).length > 0 && <Msg kind="warn">Niet alles kon worden gelezen: {Object.entries(d.errors).map(([k, v]) => `${k}: ${v}`).join('; ').slice(0, 300)}</Msg>}
       <div className="bl-balk">
         <SubNav value={toon} onChange={setToon} items={[['open', `Te doen (${open.length})`], ...(rapport.length ? [['rapport', `Alleen rapporteren (${rapport.length})`]] : []), ['alles', 'Alles'], ['nvt', 'Niet in licentie']]} />
@@ -266,7 +266,9 @@ function KlantDetail({ tid, naam, cat, close, opnieuw, deel: deelStart }) {
               <div key={x.key} className={cx('bl-regel', x.status)}>
                 <div className="bl-r1"><StatusChip s={x.status} /><b>{x.title}</b>{x.serious && x.status === 'afwijking' && <Chip k="r">ernstig</Chip>}
                   {Object.entries(x.refs || {}).map(([b, r]) => <Chip key={b} k="b" title={d.baselines.find((y) => y.id === b)?.name}>{r}</Chip>)}<span className="sp" />
-                  {x.status === 'afwijking' && x.canFix && <Btn s v="p" onClick={() => herstel([x.key])}>Herstellen</Btn>}
+                  {x.status === 'afwijking' && x.canFix && (login.includes(x)
+                    ? <Btn s v="p" disabled={logt} onClick={() => klantLogin([x.key])}>Inloggen en herstellen</Btn>
+                    : <Btn s v="p" onClick={() => herstel([x.key])}>Herstellen</Btn>)}
                   {(x.status === 'afwijking' || x.status === 'rapport') && <Btn s onClick={() => accepteer(x)}>Accepteren</Btn>}
                   {x.status === 'geaccepteerd' && <Btn s icon={Undo2} onClick={() => terug(x)}>Weer als afwijking</Btn>}
                 </div>
