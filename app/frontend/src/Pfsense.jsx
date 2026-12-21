@@ -219,12 +219,19 @@ function Toevoegen({ close, component }) {
   </>);
 }
 
-function Koppelen({ f, volg, herlaad, setup }) {
+function Koppelen({ f, volg, herlaad, setup, weg }) {
   const [key, setKey] = useState('');
+  const [adr, setAdr] = useState({ scheme: f.scheme || 'https', address: f.address || '', port: String(f.port || '') });
+  const standaard = (s) => (s === 'http' ? '80' : '443');
+  const zetSchema = (s) => setAdr((a) => ({ ...a, scheme: s, port: !a.port || a.port === standaard(a.scheme) ? standaard(s) : a.port }));
+  const anders = adr.scheme !== (f.scheme || 'https') || adr.address.trim() !== (f.address || '') || String(adr.port).trim() !== String(f.port || '');
+  const adresOk = adr.address.trim() && (!String(adr.port).trim() || /^\d{1,5}$/.test(String(adr.port).trim()));
   const koppel = async () => {
-    const r = await act('pf.koppel', { id: f.id, apiKey: key.trim() }, { msg: 'Versleuteld versturen...' });
+    const body = { id: f.id, apiKey: key.trim(), ...(anders ? { address: adr.address.trim(), scheme: adr.scheme, port: String(adr.port).trim() } : {}) };
+    const r = await act('pf.koppel', body, { msg: 'Versleuteld versturen...' });
     if (r) { setKey(''); volg(r.job, 'Koppelen en testen', () => herlaad()); herlaad(); }
   };
+  const verwijder = async () => { if (await askType(`${f.name} van ${f.companyName} uit de app halen? De pfSense zelf verandert niet. Daarna kun je hem opnieuw toevoegen.`, 'VERWIJDER', 'Verwijderen') && await act('pf.verwijder', { id: f.id }, { msg: 'Verwijderen...' })) weg(); };
   const opnieuw = async () => { const r = await act('pf.voorbereiden', { id: f.id }, { msg: 'Voorbereiden...' }); if (r) { volg(r.job, 'Server voorbereiden', () => herlaad()); herlaad(); } };
   const bereidt = setup?.state === 'wacht' && setup.soort === 'init';
   if (setup?.state === 'wacht' && !bereidt) return (
@@ -248,10 +255,17 @@ function Koppelen({ f, volg, herlaad, setup }) {
           <li><i>System &gt; REST API &gt; Keys</i>: nieuwe sleutel (bijv. voor admin), kopieer de sleutel en plak hem hieronder.</li>
           <li>Staat de beheerkant op IP beperkt: het LAN-adres van {f.deviceName} moet erbij.</li>
         </ol>
+        <label className="f">Adres van de pfSense (vanaf {f.deviceName})</label>
+        <div className="pf-velden">
+          <span><label className="f">Verbinding</label><select value={adr.scheme} onChange={(e) => zetSchema(e.target.value)}><option value="https">https (ook met eigen certificaat)</option><option value="http">http</option></select></span>
+          <span><label className="f">LAN-adres</label><input value={adr.address} onChange={(e) => setAdr({ ...adr, address: e.target.value })} placeholder="192.168.10.1" /></span>
+          <span><label className="f">Poort</label><input value={adr.port} onChange={(e) => setAdr({ ...adr, port: e.target.value })} placeholder={standaard(adr.scheme)} /></span>
+        </div>
+        <div className="hint">Zo opent de beheerpagina in de browser op de server (bijv. http://192.168.6.1 zonder 's' als de browser 'Niet beveiligd' toont zonder certificaatmelding).{anders ? ' Wordt bij Koppelen en testen opgeslagen.' : ''}</div>
         <label className="f">API-sleutel</label>
         <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="plak de sleutel" autoComplete="off" />
         <div className="hint">De sleutel gaat versleuteld voor {f.deviceName} via Datto en wordt alleen daar bewaard (Windows-beveiliging van de server). Niet in Datto, niet in de app.</div>
-        <div className="un-app-acties"><Btn v="p" icon={Lock} disabled={key.trim().length < 16} onClick={koppel}>Koppelen en testen</Btn><Btn s icon={RefreshCw} disabled={bereidt} onClick={opnieuw}>Server opnieuw voorbereiden</Btn></div>
+        <div className="un-app-acties"><Btn v="p" icon={Lock} disabled={key.trim().length < 16 || !adresOk} onClick={koppel}>Koppelen en testen</Btn><Btn s icon={RefreshCw} disabled={bereidt} onClick={opnieuw}>Server opnieuw voorbereiden</Btn>{weg && f.state !== 'gekoppeld' && <Btn s v="d" icon={Trash2} onClick={verwijder}>Uit de app halen</Btn>}</div>
     </Card>);
 }
 
@@ -294,7 +308,7 @@ function Firewall({ begin, f, alle, directie, herlaad, weg }) {
     {fw.scriptOud && fw.scheme === 'http' && <Msg kind="warn"><div className="dty-balk"><span><b>Back-up, bijwerken en wijzigen kunnen hier nog niet.</b> In Datto RMM staat nog het oude script. Kopieer het nieuwe, open in Datto het bestaande component Justdata pfSense (Edit), vervang het hele script en klik op Save. Maak daarna hier een back-up: lukt die, dan verdwijnt deze melding.</span><Btn s onClick={kopieerScript}>Script kopiëren</Btn></div></Msg>}
     {!!fw.klokMarge && <Msg kind="warn">De klok van {fw.deviceName} loopt voor. De app houdt er rekening mee en werkt gewoon, maar zet de datum en tijd van die server goed (aanmelden en certificaten hebben daar ook last van).</Msg>}
     {d.job?.state === 'fout' && <Msg kind="warn">Laatste opvraging mislukt: {d.job.error}</Msg>}
-    {fw.state !== 'gekoppeld' ? (directie ? <Koppelen f={fw} setup={d.setup} volg={volg} herlaad={() => { laad(false); herlaad(); }} /> : <Msg kind="info">Deze firewall is nog niet gekoppeld. De directie maakt de koppeling af.</Msg>) : !st ? <Loading text="Eerste stand ophalen via Datto (30-90 s)..." /> : (<>
+    {fw.state !== 'gekoppeld' ? (directie ? <Koppelen key={`${fw.scheme}${fw.address}${fw.port}`} f={fw} setup={d.setup} volg={volg} weg={weg} herlaad={() => { laad(false); herlaad(); }} /> : <Msg kind="info">Deze firewall is nog niet gekoppeld. De directie maakt de koppeling af.</Msg>) : !st ? <Loading text="Eerste stand ophalen via Datto (30-90 s)..." /> : (<>
       {Object.keys(st.errors || {}).length > 0 && <Msg kind="warn">Niet alles kon worden gelezen: {Object.entries(st.errors).map(([k, v]) => `${k}: ${v}`).join(' · ')}</Msg>}
       <SubNav value={tab} onChange={setTab} items={[['overzicht', 'Overzicht'], ['dhcp', `DHCP (${(st.leases || []).length})`], ['firewall', `Firewall (${(st.rules || []).length})`],
         ['nat', `NAT (${(st.nat || []).length})`], ['vpn', `OpenVPN (${(st.users || []).filter((u) => u.name !== 'admin').length})`], ['diensten', 'Diensten'], ['update', fw.update?.beste && !fw.update.plan?.loopt ? 'Update (nieuw)' : 'Update'], ['backup', "Back-ups"],
@@ -942,6 +956,6 @@ function Instellingen({ f, setup, laad, st, doe, volg, herlaad, weg }) {
       {(f.missing || []).length > 0 && <div className="hint">Niet aanwezig in de REST API van deze pfSense: {f.missing.join(', ')}.</div>}
       <div className="un-app-acties"><Btn s v="d" icon={Power} onClick={herstart}>pfSense herstarten</Btn><Btn s v="d" icon={Trash2} onClick={verwijder}>Uit de app halen</Btn></div>
     </Card>
-    <Koppelen f={f} setup={setup} volg={volg} herlaad={() => { laad(false); herlaad(); }} />
+    <Koppelen key={`${f.scheme}${f.address}${f.port}`} f={f} setup={setup} volg={volg} herlaad={() => { laad(false); herlaad(); }} />
   </>);
 }

@@ -871,9 +871,19 @@ def pf_koppel(c: Ctx, b: dict) -> dict:
     sleutel = str(b.get('apiKey') or '').strip()
     if not re.fullmatch(r'[A-Za-z0-9._\-]{16,200}', sleutel):
         raise ApiFout('Plak de API-sleutel die je in pfSense hebt gemaakt (System > REST API > Keys).')
-    if b.get('address'):
-        fw = _zet_fw(fw['id'], address=_check_adres(b['address']), port=int(b.get('port') or fw.get('port') or 443),
-                     scheme='http' if b.get('scheme') == 'http' else 'https')
+    if b.get('address'):   # adres, verbinding of poort verbeterd (bijv. https ingevuld terwijl de pfSense op http draait)
+        schema = 'http' if b.get('scheme') == 'http' else 'https'
+        try:
+            poort = int(str(b.get('port') or '').strip() or (80 if schema == 'http' else 443))
+        except ValueError:
+            raise ApiFout('Ongeldige poort.') from None
+        if not 1 <= poort <= 65535:
+            raise ApiFout('Ongeldige poort.')
+        oud = f"{fw.get('scheme') or 'https'}://{fw.get('address')}:{fw.get('port')}"
+        fw = _zet_fw(fw['id'], address=_check_adres(b['address']), port=poort, scheme=schema)
+        nieuw = f"{schema}://{fw['address']}:{poort}"
+        if nieuw != oud:
+            c.L(f"pfSense '{fw['name']}' van {fw['companyName']}: adres gewijzigd van {oud} naar {nieuw}.")
     wie = _wie(c)
 
     def na(job):
