@@ -54,7 +54,7 @@ ONGELDIG = {
 SNEL = {'dom.list', 'health.overview', 'health.messages', 'mig.batches', 'mig.endpoints', 'mig.domains', 'brand.get', 'auth.methods',
         'auth.sspr', 'threat.list', 'dkim.list', 'rules.list', 'connectors.list', 'groups.list', 'shared.list', 'users', 'skus',
         'dev.list', 'ap.list', 'sp.sites', 'inactive', 'ss.list', 'cd.devices', 'cu.users', 'ar.overzicht', 'rd.copilot', 'rd.nen', 'cstd.stand', 'ret.list',
-        'group.members', 'cal.get', 'fwd.get', 'ar.get', 'ret.mailbox', 'user.get', 'user.groups', 'user.mfa', 'dev.get', 'dkim.get', 'dom.get',
+        'group.members', 'cal.get', 'cal.mailboxes', 'fwd.get', 'ar.get', 'ret.mailbox', 'user.get', 'user.groups', 'user.mfa', 'dev.get', 'dkim.get', 'dom.get',
         'std.stand', 'std.teams.stand', 'std.teams.libs', 'in.profiles', 'in.apps', 'in.enroll', 'in.profile.status', 'in.app.status', 'spm.sites', 'spm.libs', 'spm.folders', 'spm.perms', 'spm.groupusers', 'ca.list', 'ca.apps'}
 # Acties die niets wijzigen: die maken de antwoordcache niet ongeldig
 LEES = SNEL | {'ak.producten', 'pr.planvoorstel', 'ak.handleiding', 'ak.voorbereiden', 'ak.voorbeeld', 'ak.lijst', 'wm.overzicht', 'wm.klant', 'wm.voorstel', 'wm.medewerker.opties', 'wm.intune.stand', 'mg.al.overzicht', 'mg.al.klant', 'sa.vv.start', 'sa.vv.stand', 'std.vervangen', 'std.namen', 'tel.proc.info', 'tel.proc.vpn', 'tel.proc.server.kijk', 'tel.proc.klaar', 'tel.proc.gegevens', 'tel.proc.overzicht', 'mw.rapport', 'mw.pdf', 'oa.lijst', 'oa.afname', 'oa.verzend.opties', 'oa.verzending', 'gdap.check', 'toegang.status', 'rmm.weg.open', 'rmm.weg.stand', 'info', 'activity', 'job.status', 'tenant.progress', 'gdap.status', 'update.status', 'auth.status', 'ping', 'prefs.get', 'prefs.ui', 'prefs.ui.set', 'prefs.fout',

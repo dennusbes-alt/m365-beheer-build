@@ -7739,3 +7739,6 @@ _RAW.setdefault('contractdocs:103', json.dumps({'data': {'naam': 'Installatiebed
 
 # ---------- v2.162: Baselines (nep-tenants per klant, echte meet- en zetlogica) ----------
 from . import mock_baselines  # noqa: E402,F401
+
+# ---------- Agendarechten (echte verwerking op een nep-Exchange) ----------
+from . import mock_agenda  # noqa: E402,F401

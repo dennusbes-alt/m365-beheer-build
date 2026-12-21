@@ -241,21 +241,78 @@ def agenda_id(c: Ctx, postvak: str) -> str:
 
 
 MELDING_ROLLEN = {'AvailabilityOnly', 'LimitedDetails', 'Reviewer', 'Author', 'Editor'}   # waarvoor Exchange een melding kan sturen
+AGENDA_ROLLEN = {'Owner', 'PublishingEditor', 'Editor', 'PublishingAuthor', 'Author', 'NonEditingAuthor', 'Reviewer', 'Contributor',
+                 'LimitedDetails', 'AvailabilityOnly', 'None'}
+ANONIEM_ROLLEN = {'None', 'AvailabilityOnly', 'LimitedDetails', 'Reviewer'}   # meer staat Exchange niet toe voor Anoniem
+SPECIAAL_WIE = {'default': 'Default', 'standaard': 'Default', 'anonymous': 'Anonymous', 'anoniem': 'Anonymous'}
 
 
-def agenda_recht(c: Ctx, postvak: str, wie: str, recht: str, delegate: bool, prive: bool, melding: bool = False) -> None:
-    """Zoals Add/Set-MailboxFolderPermission -AccessRights -SharingPermissionFlags -SendNotificationToUser."""
+def _waarde(v: Any) -> Any:
+    """Exchange REST geeft enums soms als {'Value': ...} terug."""
+    return v.get('Value', v.get('value')) if isinstance(v, dict) else v
+
+
+def agenda_vlaggen(v: Any) -> list[str]:
+    """SharingPermissionFlags als lijst ('Delegate', 'CanViewPrivateItems'); tekst, lijst of getal (bitmasker)."""
+    v = _waarde(v)
+    if isinstance(v, bool) or v is None:
+        return []
+    if isinstance(v, int):
+        return [n for b, n in ((1, 'Delegate'), (2, 'CanViewPrivateItems')) if v & b]
+    delen = v if isinstance(v, list) else str(v).split(',')
+    return [str(_waarde(x)).strip() for x in delen if str(_waarde(x) or '').strip() not in ('', 'None', '0')]
+
+
+def agenda_rechten(v: Any) -> list[str]:
+    """AccessRights als lijst namen."""
+    v = _waarde(v)
+    delen = v if isinstance(v, list) else str(v or '').split(',')
+    return [str(_waarde(x)).strip() for x in delen if str(_waarde(x) or '').strip()]
+
+
+def agenda_recht(c: Ctx, postvak: str, wie: str, recht: str, delegate: bool, prive: bool, melding: bool = False) -> str:
+    """Zoals Add/Set-MailboxFolderPermission -AccessRights -SharingPermissionFlags -SendNotificationToUser.
+    Geeft 'toegevoegd' of 'gewijzigd' terug."""
+    wie = SPECIAAL_WIE.get(str(wie).strip().lower(), str(wie).strip())
+    speciaal = wie in ('Default', 'Anonymous')
+    if recht not in AGENDA_ROLLEN:
+        raise ApiFout(f'Onbekend recht: {recht}')
+    if wie == 'Anonymous' and recht not in ANONIEM_ROLLEN:
+        raise ApiFout('Anoniem kan alleen Geen toegang, Alleen beschikbaarheid, Beperkte details of Lezer krijgen.')
+    if delegate and (speciaal or recht != 'Editor'):
+        raise ApiFout('Gemachtigde kan alleen bij een persoon met het recht Bewerker.')
+    if prive and not delegate:
+        raise ApiFout('Privé-afspraken zien kan alleen voor een gemachtigde.')
     fid = agenda_id(c, postvak)
     p: dict[str, Any] = {'Identity': fid, 'User': wie, 'AccessRights': [recht]}
-    if recht == 'Editor':   # Delegate kan alleen bij Bewerker; zonder vinkje expliciet uit (anders blijft het staan)
-        p['SharingPermissionFlags'] = ('Delegate,CanViewPrivateItems' if prive else 'Delegate') if delegate else 'None'
-    if melding and recht in MELDING_ROLLEN and wie not in ('Default', 'Anonymous'):
+    if delegate:
+        p['SharingPermissionFlags'] = 'Delegate,CanViewPrivateItems' if prive else 'Delegate'
+    if melding and recht in MELDING_ROLLEN and not speciaal:
         p['SendNotificationToUser'] = True
     try:
-        bestaat = bool(c.x.run('Get-MailboxFolderPermission', Identity=fid, User=wie))
+        huidig = c.x.run('Get-MailboxFolderPermission', Identity=fid, User=wie)
     except ApiFout:
-        bestaat = False
-    c.x.run('Set-MailboxFolderPermission' if bestaat else 'Add-MailboxFolderPermission', **p)
+        huidig = []
+
+    def zetten(cmd: str) -> None:
+        try:
+            c.x.run(cmd, **p)
+        except ApiFout:
+            if 'SendNotificationToUser' not in p:
+                raise
+            p.pop('SendNotificationToUser')   # bijv. bij een groep kan Exchange geen melding sturen: recht wel zetten
+            c.x.run(cmd, **p)
+            c.L(f'{wie}: recht ingesteld zonder melding (Exchange kan hier geen melding sturen).')
+
+    if not huidig:
+        zetten('Add-MailboxFolderPermission')
+        return 'toegevoegd'
+    oud = agenda_vlaggen(huidig[0].get('SharingPermissionFlags'))
+    if oud and not delegate:
+        # Gemachtigde (of privé) uitzetten kan alleen zolang het recht Bewerker is; daarna pas een ander recht
+        c.x.run('Set-MailboxFolderPermission', Identity=fid, User=wie, AccessRights=['Editor'], SharingPermissionFlags='None')
+    zetten('Set-MailboxFolderPermission')
+    return 'gewijzigd'
 
 
 def gebruikslocatie(c: Ctx, uid: str) -> None:

@@ -1,77 +1,149 @@
 """Agendarechten, groepen en gedeelde postvakken."""
 from __future__ import annotations
 
+import logging
 import re
+from typing import Any
 
 from . import common as C
 from .clients import ApiFout, parallel, hashtabel
 from .context import Ctx, api
 
 SPECIAAL = {'Default', 'Standaard', 'Anonymous', 'Anoniem'}
+log = logging.getLogger('m365beheer')
+_GELOGD = set()
+
+RECHT_NL = {'ReadItems': 'items lezen', 'CreateItems': 'items maken', 'EditOwnedItems': 'eigen items bewerken',
+            'DeleteOwnedItems': 'eigen items verwijderen', 'EditAllItems': 'alle items bewerken', 'DeleteAllItems': 'alle items verwijderen',
+            'CreateSubfolders': 'submappen maken', 'FolderOwner': 'mapeigenaar', 'FolderContact': 'mapcontactpersoon',
+            'FolderVisible': 'map zien'}
+POSTVAK_SOORT = {'UserMailbox': 'user', 'SharedMailbox': 'shared', 'RoomMailbox': 'room', 'EquipmentMailbox': 'equipment'}
 
 
-def _gebruiker_van_recht(p: dict) -> tuple[str, str]:
-    """Naam en sleutel (mailadres indien bekend) uit een MailboxFolderPermission."""
+def _velden_loggen(soort: str, d: Any) -> None:
+    """Eén keer per soort de veldnamen (nooit waarden) in het logboek, om de vorm van de REST-uitvoer te kunnen controleren."""
+    if soort not in _GELOGD and isinstance(d, dict):
+        _GELOGD.add(soort)
+        log.info('Agendarecht %s: velden %s', soort, sorted(d.keys()))
+
+
+def _gebruiker_van_recht(p: dict) -> tuple[str, str, str]:
+    """Naam, sleutel (mailadres indien bekend) en soort (default, anonymous, user, group, external, unknown)
+    uit een MailboxFolderPermission. Het veld User kan een object of tekst zijn."""
     u = p.get('User')
     naam = str(p.get('UserDisplayName') or '')
     sleutel = ''
+    utype = ''
+    rtype = ''
     if isinstance(u, dict):
+        _velden_loggen('User', u)
         naam = naam or str(u.get('DisplayName') or '')
+        utype = str(C._waarde(u.get('UserType')) or '')
         r = u.get('ADRecipient') or {}
         if isinstance(r, dict):
+            _velden_loggen('ADRecipient', r)
             sleutel = str(r.get('PrimarySmtpAddress') or '')
+            rtype = str(C._waarde(r.get('RecipientTypeDetails')) or C._waarde(r.get('RecipientType')) or '')
         rp = u.get('RecipientPrincipal')
         if not sleutel and isinstance(rp, str):
             sleutel = rp
     elif u:
         naam = naam or str(u)
     naam = naam or 'Onbekend'
-    return naam, sleutel or naam
+    if utype in ('Default', 'Anonymous') or (not sleutel and naam in SPECIAAL):
+        k = utype if utype in ('Default', 'Anonymous') else C.SPECIAAL_WIE[naam.lower()]
+        return k, k, k.lower()
+    if naam.upper().startswith(('NT:S-', 'S-1-5-')) and not rtype:
+        soort = 'orphan'   # verweesde vermelding (verwijderde gebruiker of groep)
+    elif 'group' in rtype.lower():
+        soort = 'group'
+    elif utype == 'External':
+        soort = 'external'
+    elif rtype or utype == 'Internal':
+        soort = 'user'
+    else:
+        soort = 'unknown'
+    return naam, sleutel or naam, soort
+
+
+def _rij(p: dict) -> dict:
+    naam, sleutel, soort = _gebruiker_van_recht(p)
+    ar = C.agenda_rechten(p.get('AccessRights'))
+    vl = C.agenda_vlaggen(p.get('SharingPermissionFlags'))
+    rol = ar[0] if len(ar) == 1 and ar[0] in C.AGENDA_ROLLEN else ('None' if not ar else 'Custom')
+    return {'name': naam, 'key': sleutel, 'kind': soort, 'role': rol, 'rights': ar,
+            'rightsText': ', '.join(RECHT_NL.get(x, x) for x in ar), 'delegate': 'Delegate' in vl,
+            'priv': 'CanViewPrivateItems' in vl, 'flags': vl, 'special': soort in ('default', 'anonymous')}
+
+
+@api('cal.mailboxes')
+def cal_mailboxes(c: Ctx, b: dict) -> dict:
+    """Alle postvakken met een agenda: personen, gedeelde postvakken, ruimtes en apparatuur."""
+    x = c.x
+
+    def ophalen() -> list[dict]:
+        l = [{'mail': str(m.get('PrimarySmtpAddress') or ''), 'name': str(m.get('DisplayName') or ''),
+              'kind': POSTVAK_SOORT.get(str(C._waarde(m.get('RecipientTypeDetails'))), 'user')}
+             for m in x.run('Get-Mailbox', RecipientTypeDetails=list(POSTVAK_SOORT), ResultSize='Unlimited')]
+        return sorted([m for m in l if m['mail']], key=lambda m: m['name'].lower())
+    return {'mailboxes': c.t.cache('agendapostvakken', ophalen, C.TTL_GROEPEN, bool(b.get('fresh')))}
 
 
 @api('cal.get')
 def cal_get(c: Ctx, b: dict) -> dict:
     fid = C.agenda_id(c, b['mailbox'])
-    l = []
-    for p in c.x.run('Get-MailboxFolderPermission', Identity=fid):
-        naam, sleutel = _gebruiker_van_recht(p)
-        ar = p.get('AccessRights')
-        rechten = ', '.join(ar) if isinstance(ar, list) else str(ar or '')
-        vl = p.get('SharingPermissionFlags')
-        vl = [str(x).strip() for x in (vl if isinstance(vl, list) else str(vl or '').split(',')) if x and str(x).strip() != 'None']
-        rol = (ar[0] if isinstance(ar, list) and ar else str(ar or '')).strip()
-        l.append({'name': naam, 'key': sleutel, 'rights': rechten, 'role': rol, 'delegate': 'Delegate' in vl,
-                  'priv': 'CanViewPrivateItems' in vl, 'flags': vl, 'special': naam in SPECIAAL})
-    return {'rights': l}
+    rijen = [_rij(p) for p in c.x.run('Get-MailboxFolderPermission', Identity=fid)]
+    volg = {'default': 0, 'anonymous': 1}
+    rijen.sort(key=lambda r: (volg.get(r['kind'], 2), r['name'].lower()))
+    return {'rights': rijen, 'folder': fid.split(':', 1)[-1].lstrip('\\')}
 
 
 @api('cal.set')
 def cal_set(c: Ctx, b: dict) -> dict:
     doel = list(b.get('targets') or [])
     if b.get('mutual'):
-        paren = [(o, g) for o in doel for g in doel if o != g]
+        paren = [(o, g) for o in doel for g in doel if o.lower() != g.lower()]
     else:
-        paren = [(o, str(b['who'])) for o in doel if o != b.get('who')]
+        wie = str(b.get('who') or '').strip()
+        if not wie:
+            raise ApiFout('Kies wie het recht krijgt.')
+        paren = [(o, wie) for o in doel if o.lower() != wie.lower()]
+    if not paren:
+        raise ApiFout('Er is niets in te stellen (iemand heeft altijd al volledige toegang tot de eigen agenda).')
+    fouten = []
     for postvak, wie in paren:
         try:
             C.agenda_recht(c, postvak, wie, b['role'], bool(b.get('delegate')), bool(b.get('priv')), bool(b.get('notify')))
+            from .h_sessie import AGENDA_ROLLEN
+            rol = dict(AGENDA_ROLLEN).get(b['role'], b['role']).split(' - ')[0]
+            naam = {'default': 'Standaard (iedereen)', 'anonymous': 'Anoniem'}.get(str(wie).lower(), wie)
             extra = ' als gemachtigde' if b['role'] == 'Editor' and b.get('delegate') else ''
             extra += ' (ook privé-afspraken)' if extra and b.get('priv') else ''
-            c.L(f"{wie} heeft nu {b['role']}{extra} op de agenda van {postvak}" + (', met melding.' if b.get('notify') else '.'))
+            c.L(f"{naam} heeft nu {rol}{extra} op de agenda van {postvak}" + (', met melding.' if b.get('notify') else '.'))
         except ApiFout as e:
             c.L(f'FOUT {wie} op {postvak}: {e}')
-    return {}
+            fouten.append(f'{wie} op {postvak}: {e}')
+    if fouten and len(fouten) == len(paren):
+        raise ApiFout('Niet gelukt: ' + '; '.join(fouten[:5]) + (f' (en nog {len(fouten) - 5})' if len(fouten) > 5 else ''))
+    return {'done': len(paren) - len(fouten), 'errors': fouten}
 
 
 @api('cal.remove')
 def cal_remove(c: Ctx, b: dict) -> dict:
     fid = C.agenda_id(c, b['mailbox'])
+    fouten = []
     for k in b.get('users') or []:
+        if C.SPECIAAL_WIE.get(str(k).lower()):
+            fouten.append(f'{k}: Standaard en Anoniem kun je niet verwijderen, alleen op Geen toegang zetten')
+            continue
         try:
-            c.x.run('Remove-MailboxFolderPermission', Identity=fid, User=k)
+            c.x.run('Remove-MailboxFolderPermission', Identity=fid, User=k, Confirm=False)
             c.L(f'Rechten van {k} verwijderd.')
         except ApiFout as e:
             c.L(f'FOUT {k}: {e}')
+            fouten.append(f'{k}: {e}')
+    if fouten:
+        raise ApiFout('Niet gelukt: ' + '; '.join(fouten))
     return {}
 
 
