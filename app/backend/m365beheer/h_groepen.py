@@ -89,13 +89,136 @@ def cal_mailboxes(c: Ctx, b: dict) -> dict:
     return {'mailboxes': c.t.cache('agendapostvakken', ophalen, C.TTL_GROEPEN, bool(b.get('fresh')))}
 
 
+ONTV_TTL = 600   # opgezochte namen 10 minuten onthouden
+
+
+def _ontvanger(c: Ctx, naam: str) -> dict | None:
+    """Een naam of adres uit een agendarecht opzoeken in Exchange (Get-Recipient). Exchange Online geeft bij
+    Get-MailboxFolderPermission de persoon vaak alleen als weergavenaam terug, zonder adres of soort."""
+    x = c.x
+
+    def zoek() -> dict | None:
+        try:
+            r = x.een('Get-Recipient', Identity=naam)
+        except ApiFout:
+            return None   # niet gevonden of de naam is niet uniek
+        if not r:
+            return None
+        return {'mail': str(r.get('PrimarySmtpAddress') or ''), 'name': str(r.get('DisplayName') or naam),
+                'type': str(C._waarde(r.get('RecipientTypeDetails')) or C._waarde(r.get('RecipientType')) or '')}
+    return c.t.cache('ontv:' + naam.lower(), zoek, ONTV_TTL)
+
+
+def _soort_van(rtype: str) -> str:
+    t = rtype.lower()
+    if 'group' in t:
+        return 'group'
+    if 'mailbox' in t:   # UserMailbox, SharedMailbox, RoomMailbox, ...
+        return 'user'
+    if t in ('mailuser', 'mailcontact', 'guestmailuser') or 'contact' in t:
+        return 'external'
+    return 'user' if t else 'unknown'
+
+
+def _aanvullen(c: Ctx, rijen: list[dict]) -> None:
+    """Rijen zonder adres of soort aanvullen via Get-Recipient (alle tegelijk)."""
+    open_ = [r for r in rijen if r['kind'] == 'unknown']
+    if not open_:
+        return
+    gevonden = parallel({r['key']: (lambda n=r['key']: _ontvanger(c, n)) for r in open_})
+    for r in open_:
+        o = gevonden.get(r['key'])
+        if isinstance(o, dict):
+            r['kind'] = _soort_van(o['type'])
+            r['key'] = o['mail'] or r['key']
+            r['name'] = o['name'] or r['name']
+        elif '@' in r['key']:
+            r['kind'] = 'external'   # adres dat Exchange niet als ontvanger kent: iemand buiten de organisatie
+
+
 @api('cal.get')
 def cal_get(c: Ctx, b: dict) -> dict:
     fid = C.agenda_id(c, b['mailbox'])
-    rijen = [_rij(p) for p in c.x.run('Get-MailboxFolderPermission', Identity=fid)]
+    ruw = c.x.run('Get-MailboxFolderPermission', Identity=fid)
+    if ruw:
+        _velden_loggen('vermelding', ruw[0])
+    rijen = [_rij(p) for p in ruw]
+    _aanvullen(c, rijen)
     volg = {'default': 0, 'anonymous': 1}
     rijen.sort(key=lambda r: (volg.get(r['kind'], 2), r['name'].lower()))
     return {'rights': rijen, 'folder': fid.split(':', 1)[-1].lstrip('\\')}
+
+
+_ADRES = re.compile(r'SMTP:([^\]\s>]+)', re.I)
+
+
+def _doelen(v) -> list[str]:
+    """Ontvangers uit een regel (ForwardTo e.d.): '"Naam" [SMTP:adres]' -> adres, anders de naam."""
+    uit = []
+    for x in (v if isinstance(v, list) else [v] if v else []):
+        t = str(x)
+        m = _ADRES.search(t)
+        uit.append(m.group(1) if m else t.split('[')[0].strip().strip('"') or t)
+    return uit
+
+
+@api('cal.extra')
+def cal_extra(c: Ctx, b: dict) -> dict:
+    """Alles buiten de agendarechten waardoor iemand meldingen, vergaderverzoeken of herinneringen van dit postvak kan
+    krijgen: volledige toegang (postvak in Outlook, herinneringen), verzenden namens (oude gemachtigde in Outlook classic),
+    doorsturen op het postvak en regels die doorsturen (ook verborgen regels, zoals de gemachtigde-regel)."""
+    mail = str(b['mailbox'])
+    x = c.x
+    r = parallel({
+        'rechten': lambda: C._rechten_van(x, mail),   # niet in de rechtenkaart: die is alleen voor gedeelde postvakken
+        'namens': lambda: _namens(c, mail),
+        'postvak': lambda: x.een('Get-Mailbox', Identity=mail) or {},
+        'regels': lambda: x.run('Get-InboxRule', Mailbox=mail, IncludeHidden=True),
+        'zichtbaar': lambda: x.run('Get-InboxRule', Mailbox=mail),
+    })
+    fouten = {k: str(v) for k, v in r.items() if isinstance(v, Exception)}
+    for k, v in fouten.items():
+        log.info('cal.extra %s: %s', k, v)
+    toegang = {}
+    if not isinstance(r['rechten'], Exception):
+        for u in r['rechten']['full']:
+            toegang.setdefault(u.lower(), {'key': u})['full'] = True
+        for u in r['rechten']['send']:
+            toegang.setdefault(u.lower(), {'key': u})['send'] = True
+    if isinstance(r['namens'], set):
+        for u in r['namens']:
+            toegang.setdefault(u.lower(), {'key': u})['behalf'] = True
+    mb = r['postvak'] if isinstance(r['postvak'], dict) else {}
+    fwd = {'smtp': re.sub(r'(?i)^smtp:', '', str(mb.get('ForwardingSmtpAddress') or '')),
+           'address': str(mb.get('ForwardingAddress') or ''), 'keep': bool(mb.get('DeliverToMailboxAndForward'))}
+    zichtbaar = set()
+    if isinstance(r['zichtbaar'], list):
+        zichtbaar = {str(g.get('RuleIdentity') or g.get('Identity') or g.get('Name')) for g in r['zichtbaar']}
+    regels = []
+    for g in (r['regels'] if isinstance(r['regels'], list) else []):
+        doel = {'forward': _doelen(g.get('ForwardTo')), 'redirect': _doelen(g.get('RedirectTo')),
+                'attachment': _doelen(g.get('ForwardAsAttachmentTo'))}
+        if not any(doel.values()):
+            continue   # alleen regels die iets naar een ander sturen
+        rid = str(g.get('RuleIdentity') or g.get('Identity') or g.get('Name'))
+        regels.append({'id': str(g.get('Identity') or rid), 'name': str(g.get('Name') or ''), 'enabled': g.get('Enabled') is not False,
+                       'hidden': isinstance(r['zichtbaar'], list) and rid not in zichtbaar,
+                       'to': doel, 'text': str(g.get('Description') or '')[:600]})
+    return {'access': sorted(toegang.values(), key=lambda t: t['key'].lower()), 'forward': fwd, 'rules': regels,
+            'errors': {k: v[:300] for k, v in fouten.items()}}
+
+
+@api('cal.rule')
+def cal_rule(c: Ctx, b: dict) -> dict:
+    """Een regel in een postvak uitzetten of verwijderen (Disable-/Remove-InboxRule)."""
+    mail, rid = str(b['mailbox']), str(b['id'])
+    if b.get('action') == 'remove':
+        c.x.run('Remove-InboxRule', Mailbox=mail, Identity=rid, Confirm=False)
+        c.L(f"Regel '{b.get('name') or rid}' verwijderd uit {mail}.")
+    else:
+        c.x.run('Disable-InboxRule', Mailbox=mail, Identity=rid, Confirm=False)
+        c.L(f"Regel '{b.get('name') or rid}' uitgezet in {mail}.")
+    return {}
 
 
 @api('cal.set')

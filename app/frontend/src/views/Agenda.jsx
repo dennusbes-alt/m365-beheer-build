@@ -3,6 +3,7 @@ import { CalendarDays, Eye, Plus, RefreshCw, Share2, Trash2 } from 'lucide-react
 import { act } from '../api.js';
 import { Msg, ask, toast } from '../overlays.jsx';
 import { getShared, getUsers, useApp } from '../store.jsx';
+import AgendaOverig from './AgendaOverig.jsx';
 import { AllesVink, Btn, Card, Check, Chip, Loading, SearchBox, useFilter, MAX_RIJEN, Meer } from '../ui.jsx';
 
 // Wat Exchange toestaat (Set/Add-MailboxFolderPermission):
@@ -223,6 +224,7 @@ export default function Agenda() {
               </>
             )}
           </Card>
+          {huidig && <AgendaOverig key={huidig} postvak={huidig} />}
           <Card title={`Rechten toewijzen aan aangevinkte agenda's (${vink.length})`} icon={Share2}>
             <Check checked={mut} onChange={setMut}>Onderling: alle aangevinkte agenda's krijgen dit recht op elkaars agenda</Check>
             {!mut && (
