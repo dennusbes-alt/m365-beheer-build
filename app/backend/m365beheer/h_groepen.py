@@ -22,7 +22,7 @@ POSTVAK_SOORT = {'UserMailbox': 'user', 'SharedMailbox': 'shared', 'RoomMailbox'
 
 def _velden_loggen(soort: str, d: Any) -> None:
     """Eén keer per soort de veldnamen (nooit waarden) in het logboek, om de vorm van de REST-uitvoer te kunnen controleren."""
-    if soort not in _GELOGD and isinstance(d, dict):
+    if soort not in _GELOGD and isinstance(d, dict) and d:   # lege vermelding (bijv. Standaard) zegt niets
         _GELOGD.add(soort)
         log.info('Agendarecht %s: velden %s', soort, sorted(d.keys()))
 

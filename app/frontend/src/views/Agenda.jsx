@@ -68,14 +68,21 @@ export default function Agenda() {
   const [wijzig, setWijzig] = useState({});   // aangepaste rechten in de lijst (nog niet opgeslagen)
   const [nieuw, setNieuw] = useState(null);   // iemand toevoegen aan de open agenda
 
+  // Elk adres maar één keer: een gedeeld postvak is ook een gebruiker in Entra. Dubbele sleutels lieten React bij zoeken
+  // oude rijen staan (zoeken leek niets te doen). Een latere vermelding (gedeeld/ruimte) gaat voor 'gebruiker'.
+  const uniek = (l) => {
+    const m = new Map();
+    l.forEach((i) => { const k = (i.v || '').toLowerCase(); if (k && (!m.has(k) || i.k !== 'user')) m.set(k, i); });
+    return [...m.values()].sort((a, b) => (a.l || '').localeCompare(b.l || '', 'nl', { sensitivity: 'base' }));
+  };
   const lijstLaden = async (fresh) => {
     const d = await act('cal.mailboxes', { fresh: !!fresh }, { quiet: !fresh });
-    if (d && d.mailboxes) return setItems(d.mailboxes.map((x) => ({ v: x.mail, l: x.name, s: x.mail, k: x.kind })));
+    if (d && d.mailboxes) return setItems(uniek(d.mailboxes.map((x) => ({ v: x.mail, l: x.name, s: x.mail, k: x.kind }))));
     // Terugval: personen en gedeelde postvakken uit de algemene lijsten
-    return Promise.all([getUsers(), getShared()]).then(([u, s]) => setItems([
+    return Promise.all([getUsers(), getShared()]).then(([u, s]) => setItems(uniek([
       ...u.filter((x) => !x.guest).map((x) => ({ v: x.upn, l: x.name, s: x.upn, k: 'user' })),
       ...s.map((x) => ({ v: x.mail, l: x.name, s: x.mail, k: 'shared' })),
-    ])).catch(() => setItems([]));
+    ]))).catch(() => setItems([]));
   };
   useEffect(() => { if (info.exo !== false) lijstLaden(false); }, [info.exo]);
   const shown = useFilter(items || [], q, (i) => [i.l, i.s, (SOORT[i.k] || [])[0]]);

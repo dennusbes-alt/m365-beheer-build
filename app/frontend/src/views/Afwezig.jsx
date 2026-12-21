@@ -7,6 +7,14 @@ import { Msg, toast } from '../overlays.jsx';
 import { getShared, getUsers, useApp } from '../store.jsx';
 import { Btn, Card, Check, Chip, Loading, Picker, Tabs, csv, dt, Kies } from '../ui.jsx';
 
+// Elk adres maar één keer: een gedeeld postvak is ook een gebruiker in Entra. Dubbele sleutels lieten bij zoeken
+// oude rijen staan in de lijst. Het gedeelde postvak gaat voor.
+const uniekPostvak = (l) => {
+  const m = new Map();
+  l.forEach((i) => { const k = (i.v || '').toLowerCase(); if (k && (!m.has(k) || i.k === 's')) m.set(k, i); });
+  return [...m.values()];
+};
+
 const STAND = { Enabled: ['Aan', 'g'], Scheduled: ['Gepland', 'o'], Disabled: ['Uit', 'mu'] };
 const DOEL = { All: 'Iedereen buiten de organisatie', Known: 'Alleen bekende afzenders (contactpersonen)', None: 'Niet naar externen' };
 // datetime-local verwacht 'jjjj-mm-ddTuu:mm' in lokale tijd
@@ -40,10 +48,10 @@ function Instellen() {
   const [fout, setFout] = useState('');
 
   useEffect(() => {
-    Promise.all([getUsers(), getShared()]).then(([u, s]) => setItems([
+    Promise.all([getUsers(), getShared()]).then(([u, s]) => setItems(uniekPostvak([
       ...u.filter((x) => !x.guest && x.on !== false).map((x) => ({ v: x.upn, l: x.name, s: x.upn, k: 'u' })),
       ...s.map((x) => ({ v: x.mail, l: x.name, s: x.mail, k: 's' })),
-    ])).catch(() => setItems([]));
+    ]))).catch(() => setItems([]));
   }, []);
   const laad = async (m) => {
     gekozen = m; setMb(m); setCfg(null); setFout('');
@@ -156,10 +164,10 @@ function Doorsturen() {
   const [cfg, setCfg] = useState(null);
   const [fout, setFout] = useState('');
   useEffect(() => {
-    Promise.all([getUsers(), getShared()]).then(([u, s]) => setItems([
+    Promise.all([getUsers(), getShared()]).then(([u, s]) => setItems(uniekPostvak([
       ...u.filter((x) => !x.guest && x.on !== false).map((x) => ({ v: x.upn, l: x.name, s: x.upn, k: 'u' })),
       ...s.map((x) => ({ v: x.mail, l: x.name, s: x.mail, k: 's' })),
-    ])).catch(() => setItems([]));
+    ]))).catch(() => setItems([]));
   }, []);
   const laad = async (m) => {
     setMb(m); setCfg(null); setFout('');
