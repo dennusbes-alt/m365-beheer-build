@@ -5863,3 +5863,18 @@ button.prb-tegel:not(:disabled) { cursor: pointer; }
 .bl-bevestig { border: 1px solid #f3c27a; background: #fff8ec; border-radius: 8px; padding: 10px 12px; margin: 8px 0; line-height: 1.5 }
 .bl-bevestig.gevaar { border-color: var(--rd); background: var(--rdl) }
 @media (max-width: 900px) { .bl-naast { grid-template-columns: 1fr } }
+
+/* v2.164 Tenanthardening */
+.th-groep h3 { margin: 16px 0 8px; color: var(--navy); font-size: 15px }
+.th-kies { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px }
+.th-kaart { display: flex; gap: 10px; align-items: flex-start; background: #fff; border: 1px solid var(--bd); border-radius: 6px; padding: 11px 13px; cursor: pointer }
+.th-kaart.on { border-color: var(--hd); box-shadow: 0 0 0 1px var(--hd) inset; background: #f6fbfe }
+.th-kaart input { margin-top: 3px }
+.th-kaart span { display: flex; flex-direction: column; gap: 3px } .th-kaart b { color: var(--navy) } .th-kaart small { color: #5b6672; line-height: 1.4 } .th-kaart .th-tel { color: var(--hd); font-weight: 700 }
+.th-keuzes { margin: 12px 0 }
+.th-var { display: flex; flex-direction: column; gap: 4px; margin-top: 4px } .th-var .hint { margin: 0 }
+.th-fav { display: grid; grid-template-columns: 1fr 2fr auto; gap: 8px; margin-bottom: 6px }
+.th-regels { margin: 8px 0 0; padding-left: 18px } .th-regels li { margin-bottom: 6px } .th-regels small { display: block; color: #5b6672 }
+.th-hand { display: flex; flex-direction: column; gap: 6px; background: #fff8e1; border-radius: 6px; padding: 9px 11px } .th-hand > b { color: #5b4a00; font-size: 13px }
+.th-hand small { display: block; color: #6b5a10 }
+.th-doc { color: var(--gr); font-weight: 700 }

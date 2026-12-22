@@ -45,6 +45,7 @@ LINKS: dict[str, tuple] = {
     'securescore': ('Secure Score', 'm365', 'securescore', None),
     'nen7510': ('NEN 7510-check', 'm365', 'nen7510', None),
     'cstandaard': ('Inrichting NEN 7510 / NIS2 in Microsoft 365', 'm365', 'cstandaard', None),
+    'hardening': ('Tenanthardening (nulmeting, ontwerp, inrichten, oplevering)', 'm365', 'hardening', None),   # v2.164
     'labels': ('Labelplan (na akkoord van de klant: in Microsoft 365 zetten)', 'labels', '', None),   # v2.145
     'mlabels': ('Gevoeligheidslabels in Microsoft 365', 'm365', 'labels', None),
     'domeinen': ('Domeinen en DNS (SPF, DKIM)', 'm365', 'domeinen', None),
@@ -326,19 +327,25 @@ KIND_SETS = {
     'intune': ['intake', 'intune-keuzes', 'intune-controle', 'oplevering'],
     'unifi': ['intake', 'unifi-ontwerp', 'unifi-controle', 'oplevering'],
     'nen7510': ['intake', 'nen-audit', 'nen-gegevens', 'nen-beleid', 'm365', 'beheerders', 'endpoints', 'mail', 'data', 'logging', 'procedures', 'oplevering'],
+    'hardening': ['intake', 'm365', 'beheerders', 'oplevering'],   # v2.164
     'nis2': ['intake', 'nis2-intake', 'nis2-zorgplicht', 'm365', 'beheerders', 'mail', 'keten', 'mdr', 'baseline', 'pentest', 'wachtwoorden', 'awareness', 'grc',
              'procedures', 'oplevering'],
 }
-KIND_NAAM = {'intune': 'Intune-inrichting', 'unifi': 'UniFi-netwerk', 'nen7510': 'NEN 7510 / HKZ readiness', 'nis2': 'NIS2-securitypakket'}
+KIND_NAAM = {'intune': 'Intune-inrichting', 'unifi': 'UniFi-netwerk', 'hardening': 'Tenanthardening', 'nen7510': 'NEN 7510 / HKZ readiness', 'nis2': 'NIS2-securitypakket'}
 KIND_METING = {'nen7510': 'nen', 'nis2': 'nis2'}
 
 # Documenten in IT Glue per soort project (sleutel, titel, wat erin moet)
-KIND_START = {'intune': 'istandaard', 'unifi': 'unifi'}   # grote knop bovenaan het project
+KIND_START = {'intune': 'istandaard', 'unifi': 'unifi', 'hardening': 'hardening'}   # grote knop bovenaan het project
 DOCSETS = {
     'unifi': [
         ('netwerk', 'Netwerkdocumentatie', 'Het netwerk zoals opgeleverd: internetverbinding, router, switches, access points (model, plaats, adres, firmware), netwerken en VLAN\'s, '
          'DHCP en vaste adressen, wifi-netwerken (zonder wachtwoorden), firewallregels, VPN en de UniFi-console. Gebruik de UniFi-gegevens en het netwerkontwerp.'),
         ('beheer', 'Beheer na oplevering', 'Terugkerend werk: firmware, nieuwe aansluitingen en apparaten met een vast adres, wifi-wachtwoord wijzigen, storing aan internet of apparaten, contact met de provider.'),
+        ('verslag', 'Projectverslag', 'Verloop per fase: wat is gedaan, status, afwijkingen, open punten en volgende stappen.'),
+    ],
+    'hardening': [   # v2.164: de PDF's (nulmeting, ontwerp, oplevering, eindrapport) maakt Compliance > Tenanthardening en hangen aan het project
+        ('beheer', 'Beheer na oplevering', 'Wat de klant en Justdata na de hardening bijhouden: voorwaardelijke toegang (eerst alleen rapporteren, daarna aan), archief en retentie, '
+         'Teams-eigenaren, kwetsbaarheden en patchstatus, noodaccount, auditlog. Met de gemaakte keuzes uit het functioneel ontwerp.'),
         ('verslag', 'Projectverslag', 'Verloop per fase: wat is gedaan, status, afwijkingen, open punten en volgende stappen.'),
     ],
     'intune': [
@@ -434,6 +441,8 @@ def soort_van(d: dict, naam: str, taken: list[dict]) -> str | None:
         return 'nen7510'
     if re.search(r'nis ?2', n):
         return 'nis2'
+    if re.search(r'hardening|harden', n):
+        return 'hardening'
     if 'intune' in n and re.search(r'inricht|uitrol', n):
         return 'intune'
     if re.search(r'\bunifi\b', n):

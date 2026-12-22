@@ -151,9 +151,42 @@ NIS2 = [
     ]),
 ]
 
+# v2.164 Tenanthardening: de app-stappen staan in Compliance > Tenanthardening (knop bovenaan het project via KIND_START).
+HARDENING = [
+    ('1. Intake en nulmeting', 0, 5, [
+        ('Kick-off: onderwerpen afspreken met de klant', 0.5, 'Welke onderwerpen meegaan (identiteit, e-mail en archief, Teams, apparaten, beveiliging, Copilot) en wie beslist.',
+         ['hardening', 'bedrijf'], ['intake'], []),
+        ('Onderwerpen aanvinken en nulmeting vastleggen', 0.5, 'In Tenanthardening de afgesproken onderwerpen kiezen, meten en de nulmeting als PDF maken (komt bij het project).',
+         ['hardening'], ['m365'], []),
+        ('Beheerders en noodaccount controleren', 0.25, 'Aantal Global Administrators, aparte beheeraccounts, noodaccount in de kluis.', ['users', 'hardening'], ['beheerders'], []),
+    ]),
+    ('2. Ontwerp en akkoord', 3, 8, [
+        ('Keuzes per onderwerp invullen', 1, 'Bewaartermijnen, archief, Teams-retentie, LAPS, firewall, Edge-favorieten, authenticatiemethoden, Copilot.', ['hardening'], [], []),
+        ('Functioneel en technisch ontwerp maken', 0.5, 'Beide PDF\'s in Tenanthardening maken en het functioneel ontwerp met de klant doornemen.', ['hardening'], [], []),
+        ('Akkoord van de klant op het ontwerp', 0.25, 'Ondertekend functioneel ontwerp terug; daarna pas inrichten.', [], [], []),
+    ]),
+    ('3. Inrichten', 7, 18, [
+        ('Identiteit en toegang inrichten', 1, 'Authenticatiemethoden, tenantinstellingen; voorwaardelijke toegang start als alleen rapporteren.', ['hardening', 'ca', 'auth'], [], []),
+        ('E-mail: archief, retentie en beveiliging', 1, 'Online archief, retentie naar archief en verwijderen, Defender-beleid.', ['hardening', 'archief'], [], []),
+        ('Teams en delen', 0.5, 'Teams-retentie, eigenaren nalopen, extern delen en gasten.', ['hardening', 'groepen'], [], []),
+        ('Apparaten: installatierechten, updates, BitLocker, firewall, Edge', 1.5, 'Geen lokale beheerders (LAPS), Company Portal, updatebeleid, BitLocker, firewall, Edge.',
+         ['hardening', 'istandaard'], [], []),
+        ('Beveiliging, audit en kwetsbaarheden', 1, 'Defender for Endpoint, auditlog, kwetsbaarheden in Defender en patchstatus in Datto RMM nalopen.', ['hardening'], [], []),
+        ('Copilot-instellingen', 0.5, 'Delen, openbare groepen, labels en de handmatige Copilot-instellingen in het beheercentrum.', ['hardening'], [], []),
+        ('Voorwaardelijke toegang aanzetten', 0.5, 'Na een week alleen rapporteren de aanmeldingen controleren en het beleid aanzetten.', ['hardening', 'ca'], [], []),
+    ]),
+    ('4. Oplevering', 17, 21, [
+        ('Handmatige stappen afvinken en opnieuw meten', 0.5, 'Alle handmatige stappen afvinken met een notitie; daarna opnieuw meten.', ['hardening'], [], []),
+        ('Opleverdocument en eindrapport maken', 0.5, 'Beide PDF\'s in Tenanthardening; het eindrapport vergelijkt met de nulmeting.', ['hardening'], ['oplevering'], []),
+        ('Oplevering met de klant doornemen', 0.5, 'Opleverdocument laten aftekenen; open punten en vervolg afspreken.', [], ['oplevering'], []),
+    ]),
+]
+
 TEMPLATES = {
     'nis2': ('NIS2-securitypakket', 'Implementatie van het NIS2-securitypakket: Business Premium, e-mailauthenticatie, MDR met 24/7 SOC, tenant alignment, '
              'penetratietest, wachtwoordmanager, awareness en aantoonbaarheid. Circa 6 tot 8 weken, gefaseerd.', NIS2),
     'nen7510': ('NEN 7510 / HKZ readiness', 'Readiness-traject NEN 7510 / HKZ voor Microsoft 365 en de beheerde werkplekken: gap-analyse, security baseline, '
                 'procedures en auditor-map. Fixed price, circa 32 uur.', NEN7510),
+    'hardening': ('Tenanthardening', 'Tenanthardening van Microsoft 365: nulmeting, functioneel en technisch ontwerp, automatisch inrichten van de afgesproken onderwerpen '
+                  '(identiteit, e-mail en archief, Teams, apparaten, beveiliging, Copilot), opleverdocument en eindrapport. Circa 3 weken.', HARDENING),
 }
