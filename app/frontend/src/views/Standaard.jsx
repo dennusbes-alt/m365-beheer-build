@@ -8,6 +8,7 @@ import { Hero, Kpi } from '../Rijk.jsx';
 import { toonKlus } from '../Klus.jsx';
 import { Toestemming } from '../Toestemming.jsx';
 import TeamsMappen from './TeamsMappen.jsx';
+import { useInrichtingRapport } from './InrichtingRapport.jsx';
 
 const ICOON = { updates: RefreshCw, autopilot: Rocket, rmm: MonitorCheck, office: AppWindow, foxit: FileText, edge: Globe, onedrive: Cloud, officebeleid: Mail, edgebeleid: UserCheck, hello: Fingerprint, bitlocker: LockKeyhole };
 const STAAT = { ok: ['ok', 'In orde'], deels: ['deels', 'Deels geregeld'], mist: ['mist', 'Nog inrichten'], anders: ['anders', 'Wijkt af'], onbekend: ['anders', 'Niet te lezen'] };
@@ -183,6 +184,7 @@ function Vervangen({ n, klaar }) {
 
 export default function Standaard() {
   const [d, setD] = useState(null);
+  const rap = useInrichtingRapport('std');
   const laad = (fresh) => api('std.stand', { fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
   useEffect(() => {
     laad(false);
@@ -222,13 +224,14 @@ export default function Standaard() {
   };
   return (<>
     <Hero icon={ClipboardCheck} titel="Standaardinrichting" sub={todo.length ? 'Zo richt Justdata elke computer in. Wat nog ontbreekt, regelt de app in één keer.' : 'Alles wat de app kan inrichten, staat goed.'}
-      acties={<>{todo.length > 0 && <Btn v="p" icon={Sparkles} onClick={() => inrichten(todo)}>{goed ? 'Ontbrekende onderdelen inrichten' : d.existing.length ? 'Alles op orde brengen' : 'Alles inrichten'}</Btn>}{ververs}</>}>
+      acties={<>{todo.length > 0 && <Btn v="p" icon={Sparkles} onClick={() => inrichten(todo)}>{goed ? 'Ontbrekende onderdelen inrichten' : d.existing.length ? 'Alles op orde brengen' : 'Alles inrichten'}</Btn>}{rap.knoppen}{ververs}</>}>
       <Kpi icon={CheckCircle2} n={`${goed} van ${d.parts.length}`} l="onderdelen in orde" s={todo.length ? `${todo.length} in te richten` : 'niets meer te doen'} k={goed === d.parts.length ? 'g' : 'o'} />
       <Kpi icon={UserCheck} n={d.license.premium ? `${d.license.used} van ${d.license.seats}` : 'Ja'} l={d.license.premium ? 'Business Premium in gebruik' : 'licentie met Intune'} k="b" />
       <Kpi icon={Laptop} n={d.devices} l={d.devices === 1 ? 'Windows-computer' : 'Windows-computers'} s="zakelijk, in Intune" k="c" />
       <Kpi icon={HardDrive} n={bl.total ? `${bl.encrypted} van ${bl.total}` : '-'} l="schijven versleuteld" k={bl.encrypted === bl.total ? 'g' : 'o'} />
       <Kpi icon={KeyRound} n={bl.readable ? bl.noKey.length : '?'} l="zonder herstelsleutel" s={bl.noKey.length ? 'klik om op te lossen' : bl.readable ? 'elke sleutel staat in Entra' : 'niet te lezen'} k={bl.noKey.length ? 'r' : 'g'} onClick={bl.noKey.length ? sleutels : undefined} />
     </Hero>
+    {rap.regel}
     {d.rights && <Toestemming klaar={() => laad(true)} tekst="In jullie eigen Justdata-omgeving mist de app nog een nieuw recht (scripts in Intune). Dat is nodig voor Datto RMM en voor Teams-mappen. Een Global Administrator werkt het hier één keer bij; bij klanten gaat dit vanzelf." />}
     {d.names.bad > 0 && <Msg kind="info"><span>{d.names.bad === 1 ? '1 computer heeft' : `${d.names.bad} computers hebben`} nog een nietszeggende naam, zoals DESKTOP-4F7K2LQ. <button type="button" className="linkknop" onClick={hernoem}>Duidelijke namen geven</button></span></Msg>}
     {d.unread.length > 0 && <Msg kind="info">Deze profielen kon de app niet lezen, kijk zelf of ze iets hiervan regelen: {d.unread.join(', ')}.</Msg>}

@@ -7,6 +7,7 @@ import { Btn, Check, Kies, Loading } from '../ui.jsx';
 import { Hero, Kpi } from '../Rijk.jsx';
 import { toonKlus } from '../Klus.jsx';
 import { useApp } from '../store.jsx';
+import { useInrichtingRapport } from './InrichtingRapport.jsx';
 
 const ICOON = { mfa: KeyRound, apps: AppWindow, mail: Mail, delen: Share2, logging: FileSearch, accounts: Users, apparaten: Laptop, labels: Tag };
 const STAAT = { ok: ['ok', 'In orde'], deels: ['deels', 'Deels geregeld'], mist: ['mist', 'Nog inrichten'], onbekend: ['anders', 'Niet te lezen'] };
@@ -75,6 +76,7 @@ export default function M365Standaard() {
   const app = useApp();
   const [profiel, setProfiel] = useState(() => localStorage.getItem('cstd.profiel') || 'nen');
   const [d, setD] = useState(null);
+  const rap = useInrichtingRapport(profiel);
   const laad = (fresh, p = profiel) => api('cstd.stand', { profile: p, fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
   useEffect(() => {
     laad(false);
@@ -106,13 +108,14 @@ export default function M365Standaard() {
   };
   return (<>
     <Hero icon={ClipboardList} titel={titel} sub={todo.length ? 'Wat de norm vraagt en de app kan regelen, zet je hier in één keer goed. De rest staat erbij met de stap die nodig is.' : 'Alles wat de app kan inrichten, staat goed.'}
-      acties={<>{todo.length > 0 && <Btn v="p" icon={Sparkles} onClick={() => inrichten(todo)}>{goed ? 'Ontbrekende onderdelen inrichten' : 'Alles inrichten'}</Btn>}{ververs}</>}>
+      acties={<>{todo.length > 0 && <Btn v="p" icon={Sparkles} onClick={() => inrichten(todo)}>{goed ? 'Ontbrekende onderdelen inrichten' : 'Alles inrichten'}</Btn>}{rap.knoppen}{ververs}</>}>
       <Kpi icon={CheckCircle2} n={`${goed} van ${d.parts.length}`} l="onderdelen in orde" s={todo.length ? `${todo.length} automatisch in te richten` : 'niets automatisch meer te doen'} k={goed === d.parts.length ? 'g' : 'o'} />
       <Kpi icon={ShieldCheck} n={`${d.score}%`} l={d.profile === 'nis2' ? 'NIS2-score' : 'NEN 7510-score'} s="technische maatregelen" k={d.score >= 85 ? 'g' : d.score >= 60 ? 'o' : 'r'} />
       <Kpi icon={KeyRound} n={d.p1 ? 'Ja' : 'Nee'} l="Entra ID P1" s={d.p1 ? 'voorwaardelijke toegang mogelijk' : d.securityDefaults ? 'Security Defaults staat aan' : 'Security Defaults staat uit'} k={d.p1 || d.securityDefaults ? 'g' : 'o'} />
       <Kpi icon={Users} n={d.breakglass.length} l="noodaccount(s)" s={d.breakglass.length ? d.breakglass.map((x) => x.name).join(', ') : 'nog geen gevonden'} k={d.breakglass.length ? 'g' : 'r'} />
     </Hero>
     {wissel}
+    {rap.regel}
     {rapport.length > 0 && <Msg kind="info"><span>{rapport.length === 1 ? '1 beleidsregel' : `${rapport.length} beleidsregels`} voor voorwaardelijke toegang {rapport.length === 1 ? 'kijkt' : 'kijken'} nog alleen mee. <button type="button" className="linkknop" onClick={aanzetten}>Nu aanzetten</button></span></Msg>}
     {d.otherCa > 0 && <div className="hint">Er {d.otherCa === 1 ? 'staat 1 ander beleid' : `staan ${d.otherCa} andere beleidsregels`} voor voorwaardelijke toegang. De app laat die staan; bekijk ze bij Voorwaardelijke toegang.</div>}
     {d.errors.length > 0 && <Msg kind="info">Niet alles kon worden gelezen ({d.errors.join(', ')}). Die controles tellen niet mee.</Msg>}
