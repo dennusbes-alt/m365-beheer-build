@@ -209,6 +209,7 @@ export const FUNCTIES = [
   { l: 'Computer hernoemen (Datto RMM)', v: 'start:rmm', k: 'hernoemen rename computernaam apparaat naam wijzigen datto bulk', h: 'Apparaten aanvinken > Hernoemen' },
   { l: 'Wachtwoord lokaal account justdata resetten (Datto RMM)', v: 'start:rmm', k: 'justdata wachtwoord reset lokaal beheeraccount admin administrator verlopen account aanmaken datto', h: 'Apparaten > apparaat > Wachtwoord justdata resetten' },
   { l: 'Datto-component uitvoeren (bijv. installatie)', v: 'start:rmm', k: 'component job script uitvoeren installeren software office printer coligo quickjob datto', h: 'Apparaten aanvinken > Datto-component uitvoeren' },
+  { l: 'Datto RMM opruimen: apparaten die lang niet gezien zijn', v: 'start:rmm', k: 'opruimen oud oude apparaten computers niet gezien offline verwijderen bulk datto rmm licenties inactief', h: 'Computers > tegel Lang niet gezien > alles selecteren > Definitief verwijderen' },
   { l: 'Apparaat naar andere klant / uit RMM halen', v: 'start:rmm', k: 'verplaatsen site andere klant verwijderen uit rmm opruimen datto', h: 'Apparaten aanvinken' },
   { l: 'E-mail en agenda inrichten (Mail.Send)', v: 'start:instellingen', k: 'mail e-mail agenda inrichten mail.send calendars opzetten_app toestemming', h: 'Instellingen > E-mail > Nu inrichten' },
   { l: 'Klantdashboard (organisatie met onderdelen, blokuren)', v: 'start:servicedesk', t: 'klant', k: 'klantdashboard dashboard scholen koepel organisatie blokuren uren ingekocht gebruikt beschikbaar langlopend sla', h: 'Servicedesk > Klantdashboard' },

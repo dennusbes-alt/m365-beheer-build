@@ -211,7 +211,7 @@ def _apparaten(vers: bool = False) -> list[dict]:
         ruw = _alles('/api/v2/account/devices', 'devices')
         if ruw:
             _log_velden('apparaat', ruw[0])
-        uit = [_vorm(d) for d in ruw]
+        uit = [_vorm(d) for d in ruw if d.get('deleted') is not True]   # in Datto verwijderd: niet meer tonen
         _APP_CACHE['dev'] = (time.time(), uit)
         return uit
 
@@ -251,6 +251,27 @@ def _laatst(w) -> str:
     except (ValueError, OSError):
         pass
     return str(w or '')[:16].replace('T', ' ')
+
+
+def _dagen_weg(d: dict) -> int | None:
+    """Hoeveel dagen niet gezien (online = 0). Nooit gezien: vanaf het toevoegen aan Datto. None = Datto geeft geen datum."""
+    from datetime import datetime, timezone
+    if d['online']:
+        return 0
+    for w in (d['lastSeen'], d.get('created')):
+        try:
+            if isinstance(w, (int, float)) or str(w or '').isdigit():
+                sec = int(w) / 1000
+            elif w:
+                t = datetime.fromisoformat(str(w).replace('Z', '+00:00'))
+                sec = (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).timestamp()
+            else:
+                continue
+        except (ValueError, OSError, OverflowError):
+            continue
+        if sec > 0:
+            return max(0, int((time.time() - sec) // 86400))
+    return None
 
 
 def _sites() -> dict:
@@ -350,7 +371,8 @@ def rmm_apparaten(c: Ctx, b: dict) -> dict:
         lijst = [d for d in lijst if all(w in f"{d['name']} {d['user']} {d['description']} {d['site']} {d['ip']}".lower() for w in woorden)]
     lijst = sorted(lijst, key=lambda d: (not d['online'], d['name'].lower()))
     max_ = 5000 if b.get('all') else 200   # tabblad Apparaten: alles (gegroepeerd per klant); kiezen vanuit een ticket: de eerste 200
-    return {'configured': True, 'total': len(lijst), 'devices': [{**d, 'lastSeen': _laatst(d['lastSeen'])} for d in lijst[:max_]]}
+    return {'configured': True, 'total': len(lijst), 'devices': [{**d, 'lastSeen': _laatst(d['lastSeen']), 'seenDays': _dagen_weg(d)} for d in lijst[:max_]],
+            'cleanupSite': OPRUIM_SITE}
 
 
 @api('rmm.apparaat')
@@ -560,15 +582,30 @@ def rmm_sites(c: Ctx, b: dict) -> dict:
                              for s in _sites().values() if s.get('uid')], key=lambda x: x['name'].lower())}
 
 
-def _verplaats(uids: list[str], site_uid: str) -> tuple[int, list[str]]:
+def _verplaats(uids: list[str], site_uid: str, site_naam: str = '', mislukt: list | None = None) -> tuple[int, list[str]]:
+    """Apparaten naar een andere site. De bekende lijst wordt ter plekke bijgewerkt (geen nieuwe opvraging per portie)."""
     ok, fouten = 0, []
-    for u in uids[:200]:
-        try:
-            _req('PUT', f'/api/v2/device/{u}/site/{site_uid}')
-            ok += 1
-        except Exception as e:  # noqa: BLE001
-            fouten.append(f'{u}: {str(e)[:120]}')
-    _APP_CACHE.pop('dev', None)
+    bekend = {d['uid']: d for d in (_APP_CACHE.get('dev') or (0, []))[1]}
+    for u in uids:
+        naam = (bekend.get(u) or {}).get('name') or u
+        for poging in range(4):
+            try:
+                _req('PUT', f'/api/v2/device/{u}/site/{site_uid}')
+                ok += 1
+                if u in bekend:
+                    log.info('Datto RMM: %s van site %s naar %s', naam, bekend[u]['site'], site_naam or site_uid)
+                    bekend[u].update(siteUid=site_uid, site=site_naam or bekend[u]['site'])
+                break
+            except Exception as e:  # noqa: BLE001
+                if getattr(e, 'status', 0) == 429 and poging < 3:   # Datto staat een beperkt aantal aanvragen per minuut toe
+                    time.sleep(20)
+                    continue
+                fouten.append(f'{naam}: {str(e)[:120]}')
+                if mislukt is not None:
+                    mislukt.append(u)
+                break
+    if not bekend or not site_naam:
+        _APP_CACHE.pop('dev', None)
     _APP_CACHE.pop('sites', None)
     return ok, fouten
 
@@ -581,24 +618,30 @@ def rmm_verplaatsen(c: Ctx, b: dict) -> dict:
     if not uids or not b.get('siteUid'):
         raise ApiFout('Kies de apparaten en de klant (site).')
     site = _sites().get(b['siteUid']) or {}
-    ok, fouten = _verplaats(uids, str(b['siteUid']))
+    ok, fouten = _verplaats(uids, str(b['siteUid']), site.get('name') or '')
     c.L(f"{ok} apparaat/apparaten verplaatst naar {site.get('name') or 'de site'} in Datto RMM" + (f'; {len(fouten)} niet' if fouten else '') + '.')
     return {'ok': ok, 'errors': fouten}
 
 
 def opruim_site() -> dict:
+    net = _WEG.get('site')   # net gemaakt: Datto toont een nieuwe site soms pas later in de lijst (anders ontstaat er een dubbele)
+    if net and time.time() - net[0] < 900:
+        return net[1]
     s = next((x for x in _sites().values() if (x.get('name') or '').strip().lower() == OPRUIM_SITE.lower()), None)
     if s:
         return s
     s = _req('PUT', '/api/v2/site', json={'name': OPRUIM_SITE, 'description': 'Apparaten die uit Datto RMM weg moeten (verwijder ze hier in de portal).',
                                             'notes': '', 'onDemand': False, 'splashtopAutoInstall': False})
     _APP_CACHE.pop('sites', None)
+    if (s or {}).get('uid'):
+        _WEG['site'] = (time.time(), s)
     return s or {}
 
 
 @api('rmm.opruimen')
 def rmm_opruimen(c: Ctx, b: dict) -> dict:
-    """{uids}: apparaten 'uit RMM halen': naar de site 'Te verwijderen (Justdata beheer)'; verwijderen kan alleen in de portal."""
+    """{uids, multi?, more?, before?}: apparaten 'uit RMM halen': naar de site 'Te verwijderen (Justdata beheer)'; verwijderen kan alleen in de portal.
+    De interface stuurt grote aantallen in porties (multi = er zijn er meer, dus de site openen en niet het ene apparaat)."""
     _zet_auth(c)
     if not (is_beheerder(c.staat) or is_sales(c.staat)):
         raise ApiFout('Apparaten uit Datto RMM halen kan alleen de directie of sales.')
@@ -608,22 +651,24 @@ def rmm_opruimen(c: Ctx, b: dict) -> dict:
     s = opruim_site()
     if not s.get('uid'):
         raise ApiFout('De site om op te ruimen kon niet worden aangemaakt in Datto RMM.')
-    al = {}
-    for u in uids[:50]:
+    al = {d['uid']: {'siteUid': d['siteUid'], 'portalUrl': d['portal']} for d in (_APP_CACHE.get('dev') or (0, []))[1] if d['uid'] in uids}
+    for u in [x for x in uids if x not in al][:50]:
         try:
             al[u] = _req('GET', f'/api/v2/device/{u}')
         except ApiFout:
             pass
+    mislukt: list = []
     mee = [u for u in uids if str((al.get(u) or {}).get('siteUid') or '') != str(s['uid'])]   # wat er al staat hoeft niet verplaatst
-    ok, fouten = _verplaats(mee, s['uid']) if mee else (0, [])
-    url = str((al.get(uids[0]) or {}).get('portalUrl') or '') if len(uids) == 1 else ''
+    ok, fouten = _verplaats(mee, s['uid'], s.get('name') or OPRUIM_SITE, mislukt) if mee else (0, [])
+    url = str((al.get(uids[0]) or {}).get('portalUrl') or '') if len(uids) == 1 and not b.get('multi') else ''
     url = url or str(s.get('portalUrl') or '')
     _WEG.update(url=url, w=None)
-    c.L(f'{len(uids) - len(fouten)} apparaat/apparaten klaar om definitief te verwijderen in Datto RMM.')
-    return {'ok': ok + len(uids) - len(mee), 'errors': fouten, 'site': {'uid': s.get('uid'), 'name': s.get('name') or OPRUIM_SITE, 'url': url}, 'window': VENSTER is not None}
+    if not b.get('more'):   # bij porties: alleen na de laatste een melding, met het totaal
+        c.L(f'{int(b.get("before") or 0) + len(uids) - len(fouten)} apparaat/apparaten klaar om definitief te verwijderen in Datto RMM.')
+    return {'ok': ok + len(uids) - len(mee), 'errors': fouten, 'failed': mislukt, 'site': {'uid': s.get('uid'), 'name': s.get('name') or OPRUIM_SITE, 'url': url}, 'window': VENSTER is not None}
 
 
-_WEG: dict = {'url': '', 'w': None}
+_WEG: dict = {'url': '', 'w': None, 'site': None}
 
 
 @api('rmm.weg.open')
@@ -648,7 +693,12 @@ def rmm_weg_stand(c: Ctx, b: dict) -> dict:
     """{uids}: welke zijn nu echt weg uit Datto RMM?"""
     _zet_auth(c)
     weg = []
-    for u in [str(x) for x in b.get('uids') or []][:50]:
+    uids = [str(x) for x in b.get('uids') or []]
+    if len(uids) > 10:   # veel tegelijk: één keer de hele lijst in plaats van een vraag per apparaat
+        er_nog = {d.get('uid') or d.get('deviceUid') for d in _alles('/api/v2/account/devices', 'devices') if d.get('deleted') is not True}
+        weg = [u for u in uids if u not in er_nog] if er_nog else []
+        uids = []
+    for u in uids:
         try:
             if _req('GET', f'/api/v2/device/{u}').get('deleted') is True:
                 weg.append(u)

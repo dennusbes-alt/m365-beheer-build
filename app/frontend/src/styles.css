@@ -5878,3 +5878,9 @@ button.prb-tegel:not(:disabled) { cursor: pointer; }
 .th-hand { display: flex; flex-direction: column; gap: 6px; background: #fff8e1; border-radius: 6px; padding: 9px 11px } .th-hand > b { color: #5b4a00; font-size: 13px }
 .th-hand small { display: block; color: #6b5a10 }
 .th-doc { color: var(--gr); font-weight: 700 }
+
+/* v2.164.2: Datto RMM opruimen (lang niet gezien) */
+.rmm-opruim { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px }
+.rmm-opruim .m { flex: 1; min-width: 240px }
+.rmm-opruim label { display: inline-flex; align-items: center; gap: 6px; margin: 0; white-space: nowrap; font-size: 13px }
+.rmm-opruim select { width: auto }

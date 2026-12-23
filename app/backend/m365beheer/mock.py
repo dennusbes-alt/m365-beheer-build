@@ -2804,11 +2804,23 @@ def _nep_rmm(methode, pad, sl=None, **kw):
     if pad == '/api/v2/account/sites':
         return {'sites': [{'uid': 's-1', 'name': 'Bakkerij De Korenaar B.V.', 'autotaskCompanyId': 101, 'autotaskCompanyName': 'Bakkerij De Korenaar B.V.'},
                           {'uid': 's-2', 'name': 'Installatiebedrijf Bos'}, {'uid': 's-3', 'name': 'Advocatenkantoor De Wit'}], 'pageDetails': {}}
+    if methode == 'PUT' and '/site/' in pad:   # verplaatsen naar een andere site
+        d = next(x for x in _NEP_DEV if x['uid'] == pad.split('/')[4])
+        d.update(siteUid=pad.rsplit('/', 1)[1], siteName=_HRMM.OPRUIM_SITE if pad.endswith('s-weg') else d['siteName'])
+        return {}
+    if methode == 'PUT' and pad == '/api/v2/site':
+        return {'uid': 's-weg', 'name': (kw.get('json') or {}).get('name'), 'portalUrl': 'https://pinotage.centrastage.net/csm/site/s-weg'}
     if pad.startswith('/api/v2/device/'):
         return next(d for d in _NEP_DEV if d['uid'] == pad.rsplit('/', 1)[1])
     return {}
 
 
+# v2.164.2: apparaten die lang niet gezien zijn (opruimen in bulk)
+for _i in range(70):
+    _NEP_DEV.append({'uid': f'oud-{_i}', 'hostname': f'OUD-{"SRV" if _i % 20 == 0 else "LT"}-{_i:03d}', 'lastLoggedInUser': f'oud.medewerker{_i}', 'online': False,
+                     'siteName': ('Bakkerij De Korenaar B.V.', 'Installatiebedrijf Bos', 'Advocatenkantoor De Wit')[_i % 3], 'siteUid': ('s-1', 's-2', 's-3')[_i % 3],
+                     'operatingSystem': 'Windows Server 2016' if _i % 20 == 0 else 'Windows 10 Pro 21H2', 'deviceType': {'category': 'Server' if _i % 20 == 0 else 'Laptop'},
+                     **({'creationDate': int((time.time() - 400 * 86400) * 1000)} if _i == 7 else {'lastSeen': int((time.time() - (20 + _i * 6) * 86400) * 1000)})})
 _HRMM._req = _nep_rmm
 _oud_v_req = _NEP_AT.req
 

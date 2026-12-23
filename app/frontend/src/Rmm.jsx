@@ -2,7 +2,7 @@
 // Meekijken gaat altijd op een ticket (bestaand of nieuw); de tijd van de sessie wordt geboekt (per kwartier naar boven) met een
 // omschrijving van de medewerker, daarna afronden of open laten.
 import { useEffect, useState } from 'react';
-import { Cog, Database, Download, ListTree, FolderOpen, MonitorUp, SquareTerminal, Terminal, Building2, CheckCircle2, ChevronDown, KeyRound, ChevronRight, ExternalLink, Laptop, MonitorPlay, Pencil, Play, Printer, Trash2, RotateCcw, MonitorSmartphone, Search, Server, Ticket, UserPlus, Wifi, WifiOff, SearchX } from 'lucide-react';
+import { Cog, Database, Download, ListTree, FolderOpen, MonitorUp, SquareTerminal, Terminal, Building2, CheckCircle2, ChevronDown, Clock, KeyRound, ChevronRight, ExternalLink, Laptop, MonitorPlay, Pencil, Play, Printer, Trash2, RotateCcw, MonitorSmartphone, Search, Server, Ticket, UserPlus, Wifi, WifiOff, SearchX } from 'lucide-react';
 import { act, api, lees, rust } from './api.js';
 import { ContactSnel } from './Contact.jsx';
 import { componentUitvoeren, hernoemen, justdataAccount, uitRmm, verplaatsen } from './DattoJobs.jsx';
@@ -14,7 +14,7 @@ import { openConsole, useConsole } from './consoleKnop.js';
 import { doorgeven, naast, openBedrijf } from './store.jsx';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
 import { openAgent } from './Agent.jsx';
-import { Btn, Chip, Loading, SearchBox, Leeg, Vernieuw, MeerMenu } from './ui.jsx';
+import { Btn, Chip, Loading, SearchBox, Leeg, Vernieuw, MeerMenu, csv } from './ui.jsx';
 
 // ---------------------------------------------------------------- lopende sessies (balk onderin, ook als je verder werkt)
 // Alleen LOPENDE sessies; de backend is de bron (rmm.sessies). Klaar (knop of venster dicht) = sessie weg en de tijd staat op de timer
@@ -210,7 +210,7 @@ function ApparaatLijst({ lijst, onKies, gekozen, kaal, vink, onVink }) {
         {onVink && <input type="checkbox" checked={vink.has(x.uid)} onClick={(e) => e.stopPropagation()} onChange={() => onVink([x.uid])} title="Selecteren (hernoemen of component uitvoeren voor meerdere tegelijk)" />}
         <span className={`mk-dev${x.online ? ' aan' : ''}`}>{x.type && /server/i.test(x.type) ? <Server size={15} /> : <Laptop size={15} />}</span>
         <span className="m"><b>{x.name}</b>{x.description && x.description !== x.name && <span title="Beschrijving in Datto RMM (bijv. locatie of van wie de laptop is)" style={{ marginLeft: 8, color: 'var(--navy)', fontWeight: 600 }}>{x.description}</span>}<div className="hint" style={{ margin: 0 }}>{[x.user, kaal ? '' : x.site, x.os].filter(Boolean).join(' · ')}</div></span>
-        {x.online ? <Chip k="g"><Wifi size={11} /> online</Chip> : <Chip k="mu" title={x.lastSeen ? `Laatst gezien ${x.lastSeen}` : ''}><WifiOff size={11} /> offline</Chip>}
+        {x.online ? <Chip k="g"><Wifi size={11} /> online</Chip> : <Chip k="mu" title={x.lastSeen ? `Laatst gezien ${x.lastSeen}` : ''}><WifiOff size={11} /> offline{x.seenDays > 0 ? ` · ${x.seenDays} d` : ''}</Chip>}
       </div>))}</div>);
 }
 
@@ -255,6 +255,8 @@ function IntuneKnop({ x, bedrijf }) {
     title={m?.deviceOk ? 'Hetzelfde apparaat in Intune (Microsoft 365): BitLocker, compliance, wissen, Autopilot' : m?.reason || 'Controleren...'}>In Intune</Btn>;
 }
 
+const DAGEN = [30, 60, 90, 120, 180, 365];
+
 // ---------------------------------------------------------------- tabblad Servicedesk > Apparaten
 export function Apparaten() {
   const [q, setQ] = useState(() => { const z = doorgeven.rmmZoek; delete doorgeven.rmmZoek; return z || ''; });   // vanuit een koppeling (Intune)
@@ -264,6 +266,8 @@ export function Apparaten() {
   const [det, setDet] = useState(null);
   const [vink, setVink] = useState(() => new Set());
   const [f, setF] = useState('alle');   // tegelfilter: alle, online, offline, server, herstart
+  const [dagen, setDagen] = useState(90);          // opruimen: niet gezien in de laatste N dagen
+  const [metServers, setMetServers] = useState(false);
   const [magWeg, setMagWeg] = useState(false);   // D15: definitief verwijderen mag de directie of sales (zoals de backend controleert)
   useEffect(() => { api('app.rol', {}, { quiet: true }).then((x) => setMagWeg(!!(x?.admin || x?.sales))).catch(() => {}); }, []);
   // onVink(ids): wisselen; onVink(ids, true/false): alles aan/uit (per klant)
@@ -292,12 +296,31 @@ export function Apparaten() {
   const rij = (l, w) => (w ? <div className="mk-rij"><span>{l}</span><b>{w}</b></div> : null);
   const alle = d?.devices || [];
   const isServer = (y) => /server/i.test(y.type || '') || /server/i.test(y.os || '');
-  const FILTER = { alle: () => true, online: (y) => y.online, offline: (y) => !y.online, server: isServer, herstart: (y) => y.reboot };
+  const klaargezet = alle.filter((y) => d?.cleanupSite && y.site === d.cleanupSite);   // staat al in de opruimsite, nog verwijderen in Datto
+  const langWeg = (y) => !y.online && y.seenDays != null && y.seenDays >= dagen && y.site !== d?.cleanupSite;
+  const FILTER = { oud: (y) => langWeg(y) && (metServers || !isServer(y)), alle: () => true, online: (y) => y.online, offline: (y) => !y.online, server: isServer, herstart: (y) => y.reboot };
   const getoond = alle.filter(FILTER[f]);
   const tel = (k) => alle.filter(FILTER[k]).length;
   const klanten = new Set(alle.map((y) => y.site || '')).size;
+  // Een andere keuze bij het opruimen begint met een lege selectie: zo verwijder je nooit iets dat niet meer in beeld is
+  const kiesF = (k) => { if (k === 'oud' || f === 'oud') setVink(new Set()); setF(k); };
+  const alleOud = f === 'oud' && getoond.length > 0 && getoond.every((y) => vink.has(y.uid));
+  const verwijder = async () => {
+    let lijst = gekozenApp();
+    if (f === 'oud') {   // eerst de laatste stand: wat intussen weer online kwam, blijft staan
+      const r = await act('rmm.apparaten', { all: true, fresh: true }, { msg: 'Laatste stand ophalen uit Datto RMM...' });
+      if (!r) return;
+      const nu = (r.devices || []).filter((y) => vink.has(y.uid));
+      lijst = nu.filter(FILTER.oud);
+      if (nu.length > lijst.length) toast(`${nu.length - lijst.length} apparaat/apparaten zijn intussen weer gezien en blijven staan.`);
+      if (!lijst.length) { laad(false); return; }
+    }
+    if (await uitRmm(lijst)) { setVink(new Set()); laad(true); }
+  };
+  const exporteer = () => csv(`datto-niet-gezien-${dagen}-dagen-${new Date().toISOString().slice(0, 10)}.csv`, [['Klant', 'Computer', 'Omschrijving', 'Laatste gebruiker', 'Soort', 'Besturingssysteem', 'Laatst gezien', 'Dagen niet gezien'],
+    ...[...getoond].sort((a, b) => b.seenDays - a.seenDays).map((y) => [y.site, y.name, y.description, y.user, y.type, y.os, y.lastSeen || 'nooit', y.seenDays])]);
   const tegel = (k, I, l, sub, kleur) => (
-    <button type="button" className={`qd-tegel mt-tegel${f === k ? ' on' : ''}`} onClick={() => setF(f === k ? 'alle' : k)} title="Klik om te filteren">
+    <button type="button" className={`qd-tegel mt-tegel${f === k ? ' on' : ''}`} onClick={() => kiesF(f === k ? 'alle' : k)} title="Klik om te filteren">
       <I size={18} /><span className="l">{l}</span><span className="n" style={kleur && tel(k) ? { color: `var(--${kleur})` } : undefined}>{d ? tel(k) : '…'}</span><span className="s">{sub}</span></button>);
   return (
     <>
@@ -318,7 +341,19 @@ export function Apparaten() {
         {tegel('offline', WifiOff, 'Offline', 'niet bereikbaar')}
         {tegel('server', Server, 'Servers', 'RDP en IT Glue-wachtwoorden')}
         {tegel('herstart', RotateCcw, 'Herstart nodig', 'volgens Datto', 'or')}
+        {tegel('oud', Clock, 'Lang niet gezien', `${dagen} dagen of langer`, 'or')}
       </div>
+      {f === 'oud' && d && <div className="card rmm-opruim">
+        <div className="m"><b>Opruimen: apparaten die Datto lang niet heeft gezien</b>
+          <div className="hint" style={{ margin: 0 }}>{getoond.length} apparaat/apparaten bij {new Set(getoond.map((y) => y.site)).size} klant(en){q ? ' (met deze zoekterm)' : ''}.
+            {!metServers && alle.some((y) => langWeg(y) && isServer(y)) ? ` ${alle.filter((y) => langWeg(y) && isServer(y)).length} server(s) staan er niet bij.` : ''}</div></div>
+        <label>Niet gezien in <select value={dagen} onChange={(e) => { setVink(new Set()); setDagen(Number(e.target.value)); }}>{DAGEN.map((n) => <option key={n} value={n}>{n === 365 ? '1 jaar' : `${n} dagen`}</option>)}</select></label>
+        <label><input type="checkbox" checked={metServers} onChange={(e) => { setVink(new Set()); setMetServers(e.target.checked); }} /> Ook servers</label>
+        <Btn s v="p" icon={CheckCircle2} disabled={!getoond.length} onClick={() => onVink(getoond.map((y) => y.uid), !alleOud)}>{alleOud ? 'Niets selecteren' : `Alle ${getoond.length} selecteren`}</Btn>
+        <Btn s icon={Download} disabled={!getoond.length} onClick={exporteer}>CSV</Btn>
+      </div>}
+      {magWeg && klaargezet.length > 0 && <Msg kind="info">{klaargezet.length} apparaat/apparaten staan al klaar om te verwijderen, maar zijn nog niet weg uit Datto.{' '}
+        <button className="linkknop" onClick={async () => { if (await uitRmm(klaargezet)) laad(true); }}>Nu verwijderen</button></Msg>}
     <div className="sd-twee rmm-twee">
       <div>
         {vink.size > 0 && <div className="btns sdq-bulk" style={{ alignItems: 'center', margin: '8px 0', background: 'var(--acl)' }}>
@@ -327,7 +362,7 @@ export function Apparaten() {
           <Btn s icon={Play} onClick={() => componentUitvoeren(null, gekozenApp())}>Datto-component uitvoeren</Btn>
           <Btn s icon={KeyRound} onClick={() => justdataAccount(gekozenApp())}>Wachtwoord justdata resetten</Btn>
           <Btn s icon={Building2} onClick={async () => { if (await verplaatsen(gekozenApp())) { setVink(new Set()); laad(true); } }}>Naar andere klant</Btn>
-          {magWeg && <Btn s v="d" icon={Trash2} onClick={async () => { if (await uitRmm(gekozenApp())) { setVink(new Set()); laad(true); } }}>Definitief verwijderen</Btn>}
+          {magWeg && <Btn s v="d" icon={Trash2} onClick={verwijder}>Definitief verwijderen</Btn>}
           <button className="linkknop" onClick={() => setVink(new Set())}>selectie wissen</button></div>}
         {!d ? <Loading text="Apparaten ophalen uit Datto RMM..." /> : <>
           {d.error && <Msg kind="warn">{d.error}</Msg>}

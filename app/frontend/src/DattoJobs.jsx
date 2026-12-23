@@ -259,7 +259,7 @@ function WegVenster({ apparaten, close }) {
     const r = await api('rmm.weg.stand', { uids: rest }, { quiet: true, nobusy: true }).catch(() => null);
     if (r?.gone.length) { wegR.current = [...wegR.current, ...r.gone]; setWeg(wegR.current); }
   };
-  useEffect(() => { if (!open) return undefined; const t = setInterval(kijk, 5000); return () => clearInterval(t); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!open) return undefined; const t = setInterval(kijk, apparaten.length > 10 ? 20000 : 5000); return () => clearInterval(t); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const klaar = weg.length >= apparaten.length;
   useEffect(() => { if (klaar) { toast(`${apparaten.length === 1 ? apparaten[0].name : `${apparaten.length} apparaten`} definitief verwijderd uit Datto RMM.`, 'g'); const t = setTimeout(() => close(true), 1200); return () => clearTimeout(t); } return undefined; }, [klaar]); // eslint-disable-line react-hooks/exhaustive-deps
   const openen = async () => { const r = await act('rmm.weg.open', {}); if (!r) return; setOpen(true); if (r.url) act('open.url', { url: r.url }, { nobusy: true, quiet: true }); };
@@ -267,16 +267,38 @@ function WegVenster({ apparaten, close }) {
     <>
       <h3>Definitief verwijderen uit Datto RMM</h3>
       <div className="list" style={{ maxHeight: 220 }}>{apparaten.map((d) => <div key={d.uid} className="li" style={{ cursor: 'default' }}>{weg.includes(d.uid) ? <CheckCircle2 size={16} color="var(--gr)" /> : <HardDrive size={16} />}<span className="m"><b>{d.name}</b><small>{weg.includes(d.uid) ? 'verwijderd' : open ? 'wacht tot je hem in Datto verwijdert' : 'klaar om te verwijderen'}</small></span></div>)}</div>
-      <Msg kind="info">{apparaten.length === 1 ? 'Datto opent bij dit apparaat. Kies daar Actions en dan Delete Device(s).' : 'Datto opent bij de site Te verwijderen. Selecteer daar deze apparaten en kies Delete Device(s).'} De app ziet vanzelf wanneer het klaar is. Datto laat deze laatste klik niet door een andere app doen.</Msg>
+      <Msg kind="info">{apparaten.length === 1 ? 'Datto opent bij dit apparaat. Kies daar Actions en dan Delete Device(s).' : 'Datto opent bij de site Te verwijderen. Vink daar alles aan (het vakje bovenaan de lijst) en kies Delete Device(s).'} De app ziet vanzelf wanneer het klaar is. Datto laat deze laatste klik niet door een andere app doen.</Msg>
       <div className="foot"><button type="button" className="btn" onClick={() => close(weg.length > 0 || true)}>Sluiten</button>{open && !klaar && <button type="button" className="btn" onClick={kijk}><RefreshCw size={14} /> Nu controleren</button>}{!klaar && <button type="button" className="btn p" autoFocus onClick={openen}>{open ? 'Datto nogmaals openen' : 'Openen en verwijderen'}</button>}</div>
     </>);
 }
 
+const PORTIE = 25;   // per keer klaarzetten: zo zie je de voortgang en duurt geen enkele aanvraag te lang
+const isServer = (d) => /server/i.test(d.type || '') || /server/i.test(d.os || '');
+
 export async function uitRmm(apparaten) {
-  if (!await askType(`${apparaten.length} apparaat/apparaten definitief verwijderen uit Datto RMM?\n\n${apparaten.map((d) => d.name).join(', ')}\n\nDit is niet terug te draaien: de geschiedenis van het apparaat in Datto gaat mee weg.`, 'VERWIJDER', 'Doorgaan')) return false;
-  const r = await act('rmm.opruimen', { uids: apparaten.map((d) => d.uid) }, { msg: 'Klaarzetten in Datto RMM...' });
-  if (!r) return false;
-  if (r.errors.length) toast(`Niet gelukt: ${r.errors.join('; ')}`, 'e');
-  await openModal((close) => <WegVenster apparaten={apparaten} close={close} />, { wide: true });
+  const n = apparaten.length;
+  if (!n) return false;
+  const perKlant = {};
+  apparaten.forEach((d) => { const k = d.site || 'Zonder klant'; perKlant[k] = (perKlant[k] || 0) + 1; });
+  const klanten = Object.entries(perKlant).sort((a, b) => b[1] - a[1]);
+  const wat = n <= 20 ? apparaten.map((d) => d.name).join(', ')
+    : `Bij ${klanten.length} klant(en): ${klanten.slice(0, 12).map(([k, a]) => `${k} (${a})`).join(', ')}${klanten.length > 12 ? ` en nog ${klanten.length - 12} klant(en)` : ''}`;
+  const servers = apparaten.filter(isServer);
+  const let_op = servers.length ? `\n\nLet op: hier zit${servers.length === 1 ? ' een server' : `ten ${servers.length} servers`} bij: ${servers.slice(0, 10).map((d) => d.name).join(', ')}.` : '';
+  if (!await askType(`${n} apparaat/apparaten definitief verwijderen uit Datto RMM?\n\n${wat}${let_op}\n\nDit is niet terug te draaien: de geschiedenis van het apparaat in Datto gaat mee weg.`, 'VERWIJDER', 'Doorgaan')) return false;
+  const klaar = [];
+  const fouten = [];
+  for (let i = 0; i < n; i += PORTIE) {
+    const deel = apparaten.slice(i, i + PORTIE);
+    // eslint-disable-next-line no-await-in-loop
+    const r = await act('rmm.opruimen', { uids: deel.map((d) => d.uid), multi: n > 1, more: i + PORTIE < n, before: klaar.length }, { msg: n > PORTIE ? `Klaarzetten in Datto RMM: ${i} van ${n}...` : 'Klaarzetten in Datto RMM...' });
+    if (!r) break;   // de foutmelding staat al op het scherm; wat klaarstaat gaat gewoon door
+    fouten.push(...r.errors);
+    klaar.push(...deel.filter((d) => !(r.failed || []).includes(d.uid)));
+  }
+  if (fouten.length) toast(`${fouten.length} niet gelukt: ${fouten.slice(0, 5).join('; ')}`, 'e');
+  if (!klaar.length) return false;
+  if (klaar.length < n) toast(`${klaar.length} van ${n} staan klaar in Datto RMM; de rest is niet gewijzigd.`);
+  await openModal((close) => <WegVenster apparaten={klaar} close={close} />, { wide: true });
   return true;
 }
