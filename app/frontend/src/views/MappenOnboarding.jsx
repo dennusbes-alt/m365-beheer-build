@@ -55,7 +55,7 @@ export default function MappenOnboarding({ site, vooraf, onTerug }) {
     toast(treffers.length ? `${treffers.length} map(pen) aangevinkt zoals ${upn}.` : `${upn} zit in geen van de mapgroepen.`, treffers.length ? 'g' : undefined);
   };
 
-  if (!kaart || !users) return <><Kop site={site} onTerug={onTerug} /><Loading text="Alle mappen met eigen machtigingen en hun groepen ophalen..." /></>;
+  if (!kaart || !users) return <><Kop site={site} onTerug={onTerug} /><Loading text="Alle mappen met eigen machtigingen en hun groepen ophalen (bij een grote bibliotheek kan dit een minuut duren)..." /></>;
   const zicht = kaart.folders.filter((d) => !q || `${d.rel} ${d.name} ${d.access.map((a) => a.name).join(' ')}`.toLowerCase().includes(q.toLowerCase()));
   const gekozen = kaart.folders.filter((d) => kies.includes(sleutel(d)));
   const plan = { sp: new Map(), entra: new Map(), direct: [] };
@@ -84,7 +84,8 @@ export default function MappenOnboarding({ site, vooraf, onTerug }) {
     <>
       <Kop site={site} onTerug={onTerug} />
       {fout && <Msg kind="warn">{fout}</Msg>}
-      {kaart.truncated && <Msg kind="info">Er zijn meer dan 400 mappen met eigen machtigingen; alleen de eerste 400 staan hieronder.</Msg>}
+      {kaart.errors?.length > 0 && <Msg kind="warn">{kaart.errors.map((e) => <div key={e}>{e}</div>)}</Msg>}
+      {kaart.truncated && <Msg kind="info">Er zijn meer dan 400 mappen met eigen machtigingen; de 400 minst diepe mappen staan hieronder.</Msg>}
       {klaar && <Msg kind={klaar.errors.length ? 'warn' : 'ok'}><b>{wie?.name}</b> heeft toegang gekregen via {klaar.done.join(', ') || '-'}.
         {klaar.errors.map((e) => <div key={e}>Niet gelukt: {e}</div>)}
         <div className="hint" style={{ margin: '4px 0 0' }}>Het kan een paar minuten duren voordat de mappen in OneDrive/Teams verschijnen.</div></Msg>}
@@ -129,7 +130,7 @@ export default function MappenOnboarding({ site, vooraf, onTerug }) {
                   </tr>);
               })}</tbody>
             </table>
-            {!zicht.length && <div className="hint">Geen mappen met eigen machtigingen gevonden.</div>}
+            {!zicht.length && !fout && <div className="hint">Geen mappen met eigen machtigingen gevonden.</div>}
           </Card>
           <div className="card" style={{ position: 'sticky', bottom: 0, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', boxShadow: 'var(--sh2)' }}>
             <Users size={18} style={{ color: 'var(--hd)' }} />

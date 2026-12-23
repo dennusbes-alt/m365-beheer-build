@@ -50,7 +50,7 @@ export default function Mappen() {
   };
   const map = pad.length ? pad[pad.length - 1] : null;
   const doel = lib && { site: site.url, listId: lib.id, itemId: map ? map.itemId : null, label: map ? map.name : lib.title };
-  const laadMappen = async (p) => { setMappen(null); try { setMappen((await api('spm.folders', { site: site.url, path: p }, { quiet: true })).folders); } catch (e) { setFout(e); setMappen([]); } };
+  const laadMappen = async (p) => { setMappen(null); try { setMappen((await api('spm.folders', { site: site.url, path: p, listId: lib.id }, { quiet: true })).folders); } catch (e) { setFout(e); setMappen([]); } };
   const laadRechten = async () => { setRechten(null); try { setRechten(await api('spm.perms', doel, { quiet: true })); } catch (e) { setFout(e); setRechten({ perms: [], levels: [] }); } };
   useEffect(() => { if (lib) { laadMappen(map ? map.path : lib.path); laadRechten(); } }, [lib, pad]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -217,7 +217,7 @@ export default function Mappen() {
               {!mappen ? <Loading text="Mappen ophalen..." /> : mappen.map((m) => (
                 <div key={m.path} className="li" onClick={() => setPad([...pad, m])}>
                   {m.unique ? <FolderLock size={15} style={{ flex: 'none', color: 'var(--or)' }} /> : <Folder size={15} style={{ flex: 'none' }} />}
-                  <span className="m"><b>{m.name}</b><small>{m.count} items{m.unique ? ' · eigen machtigingen' : ''}</small></span><ChevronRight size={14} />
+                  <span className="m"><b>{m.name}</b><small>{[m.count != null && `${m.count} items`, m.unique && 'eigen machtigingen'].filter(Boolean).join(' · ')}</small></span><ChevronRight size={14} />
                 </div>))}
               {mappen && !mappen.length && <div className="li empty">Geen submappen.</div>}
             </div>

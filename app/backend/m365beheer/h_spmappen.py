@@ -25,6 +25,7 @@ NIVEAUS = {'read': (2, 'Lezen', 'Bestanden openen en downloaden, niets wijzigen.
            'contribute': (3, 'Bijdragen', 'Bestanden toevoegen en wijzigen, geen lijsten/mappen beheren.'),
            'full': (5, 'Volledig beheer', 'Alles, ook machtigingen van anderen wijzigen.')}
 VERBORGEN = ('Limited Access', 'Beperkte toegang', 'Web-Only Limited Access', 'Alleen weergeven van beperkte toegang')
+BLOK = 4000   # item-ID's per vraag; SharePoint weigert vragen over meer dan 5000 items
 SOORT = {1: 'Gebruiker', 2: 'Distributielijst', 4: 'Beveiligingsgroep', 8: 'SharePoint-groep'}
 
 
@@ -38,6 +39,10 @@ def _host(site: str) -> str:
 class KlantLoginNodig(ApiFout):
     """SharePoint weigert het GDAP-account: de interface biedt 'inloggen met een beheeraccount van de klant' aan."""
     klant_login = True
+
+
+class TeGroot(ApiFout):
+    """SharePoint weigert de vraag omdat hij meer dan 5000 items doorloopt (drempelwaarde voor lijstweergave)."""
 
 
 def _token(c: Ctx, host: str) -> str:
@@ -64,7 +69,15 @@ def _req(c: Ctx, site: str, methode: str, pad: str, json=None, params=None, _opn
         h['Content-Type'] = 'application/json;odata=nometadata'
     elif methode == 'POST':
         h['Content-Length'] = '0'
-    r = _verstuur(_sessie(), methode, site + pad, json=json, params=params, headers=h, timeout=120)
+    for poging in range(4):
+        r = _verstuur(_sessie(), methode, site + pad, json=json, params=params, headers=h, timeout=120)
+        if r.status_code not in (429, 503) or poging == 3:
+            break
+        try:   # SharePoint vraagt om even te wachten (veel vragen na elkaar)
+            wacht = float(r.headers.get('Retry-After') or 0)
+        except ValueError:
+            wacht = 0
+        time.sleep(min(max(wacht, 2 * (poging + 1)), 30))
     if r.status_code in (401, 403):
         try:
             ms = (r.json().get('odata.error') or {}).get('message', {}).get('value') or ''
@@ -94,10 +107,14 @@ def _req(c: Ctx, site: str, methode: str, pad: str, json=None, params=None, _opn
                               'Regel eenmalig toegang via de Justdata-app (een globale beheerder van de klant geeft één keer toestemming), '
                               'of log in met een beheeraccount van de klant zelf (alleen deze sessie).', r.status_code)
     if r.status_code >= 400:
+        code = ''
         try:
-            ms = (r.json().get('odata.error') or {}).get('message', {}).get('value') or r.text
+            fout = r.json().get('odata.error') or {}
+            code, ms = str(fout.get('code') or ''), fout.get('message', {}).get('value') or r.text
         except ValueError:
             ms = r.text
+        if 'SPQueryThrottled' in code or any(t in str(ms).lower() for t in ('drempelwaarde voor lijstweergave', 'list view threshold')):
+            raise TeGroot(f'SharePoint: {str(ms)[:300]}', r.status_code)
         raise ApiFout(f'SharePoint: {str(ms)[:300]}', r.status_code)
     return r.json() if r.content else {}
 
@@ -163,9 +180,18 @@ def spm_libs(c: Ctx, b: dict) -> dict:
 @api('spm.folders')
 def spm_folders(c: Ctx, b: dict) -> dict:
     site, pad = b['site'], b['path']
-    j = _req(c, site, 'GET', "/_api/web/GetFolderByServerRelativePath(decodedurl=@p)/Folders",
-             params={'@p': "'" + pad.replace("'", "''") + "'", '$select': 'Name,ServerRelativeUrl,ItemCount,ListItemAllFields/Id,ListItemAllFields/HasUniqueRoleAssignments',
-                     '$expand': 'ListItemAllFields', '$top': '5000'})
+    try:
+        j = _req(c, site, 'GET', "/_api/web/GetFolderByServerRelativePath(decodedurl=@p)/Folders",
+                 params={'@p': "'" + pad.replace("'", "''") + "'", '$select': 'Name,ServerRelativeUrl,ItemCount,ListItemAllFields/Id,ListItemAllFields/HasUniqueRoleAssignments',
+                         '$expand': 'ListItemAllFields', '$top': '5000'})
+    except TeGroot:   # meer dan 5000 items in deze map: uit alle mappen van de bibliotheek halen (2 min onthouden, voor doorklikken)
+        if not b.get('listId'):
+            raise
+        alle = c.t.cache(f"spmappen:{b['listId']}", lambda: _alle_mappen(c, site, b['listId']), 120)
+        ouder = pad.rstrip('/').lower()
+        return {'folders': sorted([{'name': m['path'].rsplit('/', 1)[-1], 'path': m['path'], 'count': None, 'itemId': m['id'], 'unique': m['unique']}
+                                   for m in alle if m['path'].rsplit('/', 1)[0].lower() == ouder and not m['path'].endswith('/Forms')],
+                                  key=lambda x: x['name'].lower())}
     uit = []
     for f in j.get('value') or []:
         li = f.get('ListItemAllFields') or {}
@@ -241,6 +267,7 @@ def spm_grant(c: Ctx, b: dict) -> dict:
     if not rol:
         raise ApiFout(f'Het niveau {niveau[1]} bestaat niet op deze site.')
     nieuw = _eigen_maken(c, site, obj)
+    c.t.weg(f"spmappen:{b['listId']}")
     namen = []
     for p in b.get('principals') or []:
         pid = _principal(c, site, p)
@@ -255,6 +282,7 @@ def spm_grant(c: Ctx, b: dict) -> dict:
 def spm_revoke(c: Ctx, b: dict) -> dict:
     site, obj = b['site'], _object(b['listId'], b.get('itemId'))
     nieuw = _eigen_maken(c, site, obj)
+    c.t.weg(f"spmappen:{b['listId']}")
     _req(c, site, 'POST', obj + f"/roleassignments/getbyprincipalid({int(b['principalId'])})/deleteobject()")
     c.L(f"Toegang van {b.get('name', b['principalId'])} weggehaald op {b.get('label') or 'map'}" + (' (eigen machtigingen gemaakt)' if nieuw else '') + '.')
     return {}
@@ -264,22 +292,39 @@ def spm_revoke(c: Ctx, b: dict) -> dict:
 def spm_inherit(c: Ctx, b: dict) -> dict:
     site, obj = b['site'], _object(b['listId'], b.get('itemId'))
     _req(c, site, 'POST', obj + '/resetroleinheritance')
+    c.t.weg(f"spmappen:{b['listId']}")
     c.L(f"Machtigingen van {b.get('label') or 'map'} weer overgenomen van de bovenliggende map.")
     return {}
 
 
-def _mappen_met_eigen(c: Ctx, site: str, lijst: str) -> list[dict]:
-    """Alle mappen in een bibliotheek met eigen machtigingen (plus de bibliotheek zelf)."""
-    uit, url = [], f"/_api/web/lists(guid'{lijst}')/items"
-    params = {'$filter': 'FSObjType eq 1', '$select': 'Id,HasUniqueRoleAssignments,FileRef', '$top': '5000'}
-    for _ in range(40):
-        j = _req(c, site, 'GET', url, params=params)
-        uit += [{'id': x['Id'], 'path': x.get('FileRef') or ''} for x in j.get('value') or [] if x.get('HasUniqueRoleAssignments')]
-        volgende = j.get('odata.nextLink')
-        if not volgende:
-            break
-        url, params = volgende.split(site.rstrip('/'), 1)[-1], None
+def _alle_mappen(c: Ctx, site: str, lijst: str) -> list[dict]:
+    """Alle mappen in een bibliotheek, hoe groot die ook is. SharePoint weigert een vraag die meer dan 5000 items moet doorlopen
+    (drempelwaarde voor lijstweergave) en 'alleen mappen' (FSObjType) heeft geen index. Het item-ID wel: daarom per blok ID's."""
+    basis = f"/_api/web/lists(guid'{lijst}')/items"
+    laatste = _req(c, site, 'GET', basis, params={'$select': 'Id', '$orderby': 'Id desc', '$top': '1'}).get('value') or []
+    if not laatste:
+        return []
+    velden = 'Id,FileRef,FileSystemObjectType,HasUniqueRoleAssignments'
+
+    def blok(van: int) -> list[dict]:
+        grens = f'Id gt {van} and Id le {van + BLOK}'
+        try:
+            j = _req(c, site, 'GET', basis, params={'$filter': grens + ' and FSObjType eq 1', '$select': velden, '$top': '5000'})
+        except TeGroot:   # dan alleen op ID (heeft een index) en de mappen er zelf uit halen
+            j = _req(c, site, 'GET', basis, params={'$filter': grens, '$select': velden, '$top': '5000'})
+        return [{'id': x['Id'], 'path': x.get('FileRef') or '', 'unique': bool(x.get('HasUniqueRoleAssignments'))}
+                for x in j.get('value') or [] if x.get('FileSystemObjectType') == 1]
+    begin, hoogste = time.time(), int(laatste[0]['Id'])
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        uit = [m for deel in ex.map(achtergrond_fn(blok), range(0, hoogste, BLOK)) for m in deel]
+    log.info('SharePoint-mappen: %d mappen (%d met eigen machtigingen), item-ID tot %d, in %.1f s',
+             len(uit), sum(m['unique'] for m in uit), hoogste, time.time() - begin)
     return uit
+
+
+def _mappen_met_eigen(c: Ctx, site: str, lijst: str) -> list[dict]:
+    """Alle mappen in een bibliotheek met eigen machtigingen."""
+    return [{'id': m['id'], 'path': m['path']} for m in _alle_mappen(c, site, lijst) if m['unique']]
 
 
 @api('spm.zoals')
@@ -329,12 +374,20 @@ def spm_toegangskaart(c: Ctx, b: dict) -> dict:
     web = _req(c, site, 'GET', '/_api/web', params={'$select': 'AssociatedOwnerGroup/Id,AssociatedMemberGroup/Id,AssociatedVisitorGroup/Id',
                                                       '$expand': 'AssociatedOwnerGroup,AssociatedMemberGroup,AssociatedVisitorGroup'})
     standaard = {(web.get(k) or {}).get('Id') for k in ('AssociatedOwnerGroup', 'AssociatedMemberGroup', 'AssociatedVisitorGroup')} - {None}
-    doelen = []
+    doelen, fouten = [], []
     for lib in libs:
         root = lib['path'].rstrip('/')
         doelen.append({'lib': lib['title'], 'listId': lib['id'], 'itemId': None, 'path': root, 'name': lib['title'], 'rel': '', 'depth': 0,
                        'unique': lib['unique']})
-        for m in sorted(_mappen_met_eigen(c, site, lib['id']), key=lambda x: x['path'].lower()):
+        try:
+            eigen = _mappen_met_eigen(c, site, lib['id'])
+        except KlantLoginNodig:
+            raise
+        except ApiFout as e:   # één bibliotheek die niet lukt, houdt de andere niet tegen
+            log.warning('Mappen van bibliotheek niet opgehaald: %s', str(e)[:200])
+            fouten.append(f"Bibliotheek {lib['title']}: {e}")
+            continue
+        for m in sorted(eigen, key=lambda x: x['path'].lower()):
             rel = m['path'][len(root):].strip('/') if m['path'].startswith(root) else m['path']
             doelen.append({'lib': lib['title'], 'listId': lib['id'], 'itemId': m['id'], 'path': m['path'], 'name': rel.rsplit('/', 1)[-1] or rel,
                            'rel': rel, 'depth': rel.count('/') + 1, 'unique': True})
@@ -356,7 +409,9 @@ def spm_toegangskaart(c: Ctx, b: dict) -> dict:
         return {**d, 'access': sorted(uit, key=lambda g: (not (g['spGroup'] or g['entraId']), g['default'], g['name'].lower()))}
     begin = time.time()
     with ThreadPoolExecutor(max_workers=8) as ex:
-        kaart = list(ex.map(achtergrond_fn(wie), doelen[:400]))
+        # Meer dan 400: de minst diepe mappen houden (daar worden de groepen op gezet), in de gewone volgorde
+        houden = {id(d) for d in sorted(doelen, key=lambda d: d['depth'])[:400]}
+        kaart = list(ex.map(achtergrond_fn(wie), [d for d in doelen if id(d) in houden]))
     # Leden van de SharePoint-groepen die toegang geven (voor 'zoals collega' en 'al lid')
     groepen = {g['id']: g['name'] for d in kaart for g in d['access'] if g['spGroup']}
 
@@ -370,7 +425,7 @@ def spm_toegangskaart(c: Ctx, b: dict) -> dict:
         lid = dict(ex.map(achtergrond_fn(leden), list(groepen)))
     log.info('spm.toegangskaart: %d mappen, %d groepen in %.1f s', len(kaart), len(groepen), time.time() - begin)
     return {'folders': kaart, 'groups': [{'id': k, 'name': v, 'members': lid.get(k, []), 'default': k in standaard} for k, v in groepen.items()],
-            'truncated': len(doelen) > 400}
+            'truncated': len(doelen) > 400, 'errors': fouten}
 
 
 @api('spm.onboard')
