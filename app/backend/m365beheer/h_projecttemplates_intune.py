@@ -27,7 +27,7 @@ INTUNE = [
     ]),
     ('2. Basis: inschrijving, beheer en beveiliging', 5, 10, [
         ('Automatische inschrijving inrichten', 0.5, 'Computers komen vanzelf in beheer zodra een medewerker zich aanmeldt met het werkaccount.', [SI, 'iinschrijving'], [], []),
-        ('Autopilot inrichten voor nieuwe computers', 2, 'Profiel, vaste computernaam, voortgangsscherm en wat er klaar moet zijn voordat iemand begint.', [SI, 'autopilot'], [], []),
+        ('Autopilot inrichten voor nieuwe computers', 2, 'Profiel, vaste computernaam en met de klant kiezen: wel of geen inrichtingsscherm waarop de medewerker wacht tot alles klaar is.', [SI, 'autopilot'], [], []),
         ('Bestaande computers inschrijven en duidelijk benoemen', 1, 'Alle zakelijke computers in beheer, met een herkenbare naam.', [SI, 'intune'], [], []),
         ('Windows-updates inrichten', 1.5, 'Updates automatisch en buiten werktijd, met een uiterste datum voor herstarten.', [SI], [], []),
         ('Schijfversleuteling (BitLocker) inrichten', 1.5, 'Versleuteling zonder vragen aan de gebruiker; herstelsleutel veilig bewaard in Microsoft Entra.', [SI, 'bitlocker'], [], []),
@@ -70,7 +70,7 @@ TEMPLATES = {'intune': ('Intune-inrichting', 'Alle computers centraal beheerd: n
 # Voor de klant: onderdeel -> (naam, wat er nu is geregeld, wat de medewerker merkt, taken waaraan te zien is dat het klaar is)
 KLANT = {
     'autopilot': ('Nieuwe computers richten zichzelf in', 'Een nieuwe computer hoeft alleen nog uit de doos: de medewerker meldt zich aan en programma\'s, instellingen en beveiliging komen vanzelf.',
-                  'Bij een nieuwe computer inloggen en wachten tot alles klaar is.', ['Autopilot inrichten voor nieuwe computers']),
+                  'Bij een nieuwe computer inloggen; programma\'s en instellingen komen vanzelf, met of zonder inrichtingsscherm.', ['Autopilot inrichten voor nieuwe computers']),
     'updates': ('Windows-updates', 'Beveiligingsupdates worden automatisch geïnstalleerd, zo veel mogelijk buiten werktijd.', 'Af en toe een melding dat de computer opnieuw moet starten.', ['Windows-updates inrichten']),
     'bitlocker': ('Schijfversleuteling', 'De schijf is versleuteld. Raakt een computer kwijt of wordt hij gestolen, dan kan niemand bij de bestanden. De herstelsleutel is veilig bewaard.',
                   'Niets.', ['Schijfversleuteling (BitLocker) inrichten']),

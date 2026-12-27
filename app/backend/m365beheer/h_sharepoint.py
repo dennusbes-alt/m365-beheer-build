@@ -21,6 +21,7 @@ DELEN = {
     2: ('ExternalUserAndGuestSharing', 'Iedereen (ook anonieme links)'),
 }
 log = logging.getLogger('m365beheer')
+SP_BEHEERDER = 'f28a1f50-f6e7-4571-818b-6a12f2af6b6c'   # rol SharePoint Administrator (overal hetzelfde ID)
 TENANT_TYPE = '{268004ae-ef6b-4e9b-8425-127220d84719}'   # Microsoft.Online.SharePoint.TenantAdministration.Tenant
 FOUT_ROL = 'Hiervoor heb je bij deze klant de rol SharePoint Administrator nodig. Controleer de GDAP-relatie.'
 
@@ -46,7 +47,8 @@ def _token_info(token: str) -> str:
     try:
         deel = token.split('.')[1]
         j = _json.loads(base64.urlsafe_b64decode(deel + '=' * (-len(deel) % 4)))
-        return f"aud={j.get('aud')} wids={j.get('wids', 'GEEN')} scp={str(j.get('scp', ''))[:80]} idtyp={j.get('idtyp', '')}"
+        wids = j.get('wids') or []
+        return f"aud={j.get('aud')} rollen={len(wids)} SharePoint-beheerder={'ja' if SP_BEHEERDER in wids else 'nee'} scp={str(j.get('scp', ''))[:1200]} idtyp={j.get('idtyp', '')}"
     except Exception:  # noqa: BLE001
         return 'onleesbaar'
 
@@ -56,9 +58,10 @@ def _rollen(c: Ctx) -> list[str] | None:
     return list(k.get('roles') or []) if k else None
 
 
-def _sp(c: Ctx, methode: str, pad: str, json=None, data=None, ctype=None, _opnieuw: bool = True):
+def _sp(c: Ctx, methode: str, pad: str, json=None, data=None, ctype=None, _opnieuw: bool = True, token: str = ''):
+    """token: van het klantaccount zelf (auth.token_klant); leeg = je Justdata-account via GDAP."""
     t = c.t
-    token = t.sp_token()
+    klant, token = bool(token), token or t.sp_token()
     h = {'Authorization': 'Bearer ' + token, 'Accept': 'application/json;odata=nometadata'}
     if json is not None:
         h['Content-Type'] = 'application/json;odata=nometadata'
@@ -68,6 +71,8 @@ def _sp(c: Ctx, methode: str, pad: str, json=None, data=None, ctype=None, _opnie
     if r.status_code in (401, 403):
         ms = _ms_melding(r)
         logging.getLogger('m365beheer').info('SharePoint %s bij %s (%s): %s | token: %s', r.status_code, t.naam, pad.split('?')[0], ms, _token_info(token))
+        if klant:
+            raise ApiFout(f'SharePoint weigert de toegang ({r.status_code}). Melding van Microsoft: {ms or "geen"}.', r.status_code)
         # Misschien ontbreekt het SharePoint-recht nog in de koppeling: aanvullen en één keer opnieuw (met een vers token)
         if _opnieuw and t.id != c.staat.auth.home_tenant and t.rechten_nu() == 'aangevuld':
             time.sleep(5)

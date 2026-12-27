@@ -36,7 +36,8 @@ NAAR_VOREN = {'auth.login', 'auth.opnieuw'}   # alleen na inloggen in de browser
 GEBRUIKER_WIJZIGT = {'user.update', 'user.block', 'user.license', 'user.create', 'user.delete', 'offboard', 'inactive.delete', 'users.bulklicense', 'users.bulkdelete'}
 ONGELDIG = {
     'in.profile.assign': ('in.profielen',), 'in.profile.delete': ('in.profielen',), 'in.profile.new': ('in.profielen',),
-    'std.teams.zet': ('std.stand', 'std.teams', 'in.profielen'), 'std.zet': ('std.stand', 'in.profielen', 'in.apps', 'in.inschrijving', 'autopilot'), 'std.sleutels': ('std.stand',), 'std.hernoem': ('std.stand',), 'std.terug': ('std.stand', 'in.profielen', 'in.apps', 'autopilot'),
+    'mstd.zet': ('mstd.stand', 'in.profielen', 'in.apps', 'in.inschrijving'), 'mstd.serie': ('mstd.stand',),
+    'std.teams.zet': ('std.stand', 'std.teams', 'in.profielen'), 'std.zet': ('std.stand', 'in.profielen', 'in.apps', 'in.inschrijving', 'autopilot'), 'std.sleutels': ('std.stand',), 'std.scherm': ('std.stand', 'in.inschrijving'), 'std.hernoem': ('std.stand',), 'std.terug': ('std.stand', 'in.profielen', 'in.apps', 'autopilot'),
     'in.app.assign': ('in.apps',), 'in.app.delete': ('in.apps',), 'in.app.add': ('in.apps',),
     'in.whfb.set': ('in.inschrijving',), 'in.esp.set': ('in.inschrijving',), 'in.restrict.set': ('in.inschrijving',), 'in.limit.set': ('in.inschrijving',),
     'in.mdm.set': ('in.inschrijving',), 'in.android.create': ('in.inschrijving',), 'in.android.token': ('in.inschrijving',), 'in.android.delete': ('in.inschrijving',),
@@ -55,7 +56,7 @@ SNEL = {'dom.list', 'health.overview', 'health.messages', 'mig.batches', 'mig.en
         'auth.sspr', 'threat.list', 'dkim.list', 'rules.list', 'connectors.list', 'groups.list', 'shared.list', 'users', 'skus',
         'dev.list', 'ap.list', 'sp.sites', 'inactive', 'ss.list', 'cd.devices', 'cu.users', 'ar.overzicht', 'rd.copilot', 'rd.nen', 'cstd.stand', 'ret.list',
         'group.members', 'cal.get', 'cal.mailboxes', 'cal.extra', 'fwd.get', 'ar.get', 'ret.mailbox', 'user.get', 'user.groups', 'user.mfa', 'dev.get', 'dkim.get', 'dom.get',
-        'std.stand', 'std.teams.stand', 'std.teams.libs', 'in.profiles', 'in.apps', 'in.enroll', 'in.profile.status', 'in.app.status', 'spm.sites', 'spm.libs', 'spm.folders', 'spm.perms', 'spm.groupusers', 'ca.list', 'ca.apps'}
+        'std.stand', 'mstd.stand', 'std.teams.stand', 'std.teams.libs', 'in.profiles', 'in.apps', 'in.enroll', 'in.profile.status', 'in.app.status', 'spm.sites', 'spm.libs', 'spm.folders', 'spm.perms', 'spm.groupusers', 'ca.list', 'ca.apps'}
 # Acties die niets wijzigen: die maken de antwoordcache niet ongeldig
 LEES = SNEL | {'ak.producten', 'pr.planvoorstel', 'ak.handleiding', 'ak.voorbereiden', 'ak.voorbeeld', 'ak.lijst', 'wm.overzicht', 'wm.klant', 'wm.voorstel', 'wm.medewerker.opties', 'wm.intune.stand', 'mg.al.overzicht', 'mg.al.klant', 'sa.vv.start', 'sa.vv.stand', 'std.vervangen', 'std.namen', 'tel.proc.info', 'tel.proc.vpn', 'tel.proc.server.kijk', 'tel.proc.klaar', 'tel.proc.gegevens', 'tel.proc.overzicht', 'mw.rapport', 'mw.pdf', 'oa.lijst', 'oa.afname', 'oa.verzend.opties', 'oa.verzending', 'gdap.check', 'toegang.status', 'rmm.weg.open', 'rmm.weg.stand', 'info', 'activity', 'job.status', 'tenant.progress', 'gdap.status', 'update.status', 'auth.status', 'ping', 'prefs.get', 'prefs.ui', 'prefs.ui.set', 'prefs.fout',
                'customers', 'adm.status', 'tenant.prefetch', 'user.get', 'user.groups', 'user.mfa', 'user.sharedscan', 'group.members',

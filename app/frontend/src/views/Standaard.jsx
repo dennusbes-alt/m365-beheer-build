@@ -88,7 +88,7 @@ function Punt({ p }) {
   return <li className={p.s}><I size={15} /><span>{p.text}{p.why && <small>{p.why}</small>}</span></li>;
 }
 
-function Deel({ d, inrichten, mag }) {
+function Deel({ d, inrichten, mag, scherm, zetScherm }) {
   const I = ICOON[d.key] || ClipboardCheck;
   const [k, l] = STAAT[d.state];
   const open = d.points.filter((p) => p.s !== 'ok');
@@ -100,6 +100,7 @@ function Deel({ d, inrichten, mag }) {
       {open.length > 0 && <ul>{open.map((p) => <Punt key={p.text} p={p} />)}</ul>}
       <footer>
         {goed.length > 0 && <details><summary>{goed.length === 1 ? '1 punt in orde' : `${goed.length} punten in orde`}</summary><ul>{goed.map((p) => <Punt key={p.text} p={p} />)}</ul></details>}
+        {d.key === 'autopilot' && d.todo === 0 && <Btn s onClick={zetScherm}>{scherm ? 'Inrichtingsscherm uitzetten' : 'Inrichtingsscherm aanzetten'}</Btn>}
         {(d.todo > 0 || d.state === 'anders') && (mag ? <Btn s onClick={() => inrichten([d.key])}>Inrichten</Btn> : <small>Stelt de directie in</small>)}
       </footer>
     </article>);
@@ -113,6 +114,8 @@ function Keuzes({ delen, d, close }) {
   const bestaand = d.devices > 0;
   const [office, setOffice] = useState(bestaand && !(d.existing || []).some((x) => x.covers.office) ? 'nieuw' : 'alle');   // een onvolledige Office-app: meteen vervangen
   const [admin, setAdmin] = useState(false);
+  const [scherm, setScherm] = useState(!!d.screen);   // zoals het nu staat; bij een nieuwe klant dus uit
+  const vast = (k) => k === 'autopilot' && d.parts.some((p) => p.key === k && p.todo > 0);   // Autopilot hoort er altijd bij
   const [naam, setNaam] = useState(d.names.template || `${d.names.start}-%SERIAL%`);
   const [site, setSite] = useState(d.datto.length === 1 ? d.datto[0].uid : '');
   useEffect(() => { if (proef && !groepen) api('groups.list', { fresh: false }, { quiet: true }).then((r) => setGroepen(r.groups.filter((g) => ['M365', 'Beveiliging', 'Dynamisch'].includes(g.type)))).catch(() => setGroepen([])); }, [proef, groepen]);
@@ -126,7 +129,7 @@ function Keuzes({ delen, d, close }) {
   return (<>
     <h3>Intune inrichten</h3>
     <div className="hint" style={{ marginTop: 0 }}>De app zet elk gekozen onderdeel compleet neer. Wat er al stond en hetzelfde regelt, wordt vervangen, zodat niets dubbel blijft bestaan.</div>
-    {delen.length > 1 && <><label className="f">Wat inrichten</label><div className="stdi-keus">{d.parts.filter((p) => delen.includes(p.key)).map((p) => <Check key={p.key} checked={sel.includes(p.key)} onChange={(v) => setSel(v ? [...sel, p.key] : sel.filter((x) => x !== p.key))}>{p.title}</Check>)}</div></>}
+    {delen.length > 1 && <><label className="f">Wat inrichten</label><div className="stdi-keus">{d.parts.filter((p) => delen.includes(p.key)).map((p) => <Check key={p.key} checked={sel.includes(p.key)} disabled={vast(p.key)} onChange={(v) => setSel(v ? [...sel, p.key] : sel.filter((x) => x !== p.key))}>{p.title}</Check>)}</div>{delen.some(vast) && <div className="hint">Autopilot hoort er altijd bij: zonder komt een nieuwe computer niet vanzelf in Intune.</div>}</>}
     {gekozen.some((p) => !['updates', 'autopilot'].includes(p.key)) && <>
       <label className="f">Voor wie</label>
       <div className="btns"><Kies on={!proef} onClick={() => setProef(false)}>Alle computers</Kies><Kies on={proef} onClick={() => setProef(true)}>Eerst een proefgroep</Kies></div>
@@ -141,6 +144,9 @@ function Keuzes({ delen, d, close }) {
     {sel.includes('autopilot') && <>
       <label className="f">De medewerker is op een nieuwe computer</label>
       <div className="btns"><Kies on={!admin} onClick={() => setAdmin(false)}>Gewone gebruiker</Kies><Kies on={admin} onClick={() => setAdmin(true)}>Beheerder</Kies></div>
+      <label className="f">Inrichtingsscherm bij een nieuwe computer</label>
+      <div className="btns"><Kies on={!scherm} onClick={() => setScherm(false)}>Geen scherm</Kies><Kies on={scherm} onClick={() => setScherm(true)}>Wachten tot alles klaar is</Kies></div>
+      <div className="hint">{scherm ? 'De medewerker ziet de voortgang en kan pas aan het werk als alles is geïnstalleerd (hooguit een uur).' : 'De medewerker kan direct beginnen. Apps en instellingen komen er vanzelf op de achtergrond bij, dus in het begin kan er nog iets missen.'}</div>
       {!d.names.domain && <Naam v={naam} zet={setNaam} start={d.names.start} />}
     </>}
     {sel.includes('rmm') && (d.datto.length > 1 ? <>
@@ -163,7 +169,7 @@ function Keuzes({ delen, d, close }) {
     {(proef || (office === 'nieuw' && bestaand && sel.includes('office'))) && (d.existing || []).length > 0 && <div className="hint">{proef ? 'Bij een proefgroep blijft alles staan wat er al is. Vervangen gebeurt als je dit daarna voor alle computers uitvoert.' : 'De huidige Office-app blijft staan voor de bestaande computers. Kies Alle computers om hem te vervangen.'}</div>}
     {gekozen.length > 0 && <details className="stdi-merkt" open={delen.length === 1}><summary>Wat merkt de medewerker hiervan?</summary><ul>{gekozen.map((p) => <li key={p.key}><b>{p.title}</b>{p.notice}</li>)}</ul></details>}
     <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn><Btn v="p" icon={Sparkles} disabled={!sel.length || fout || (proef && !groep)}
-      onClick={() => close({ parts: sel, target: proef ? { groupId: groep.v, name: groep.l } : null, office, admin, template: d.names.domain ? '' : naam, site, replace: Object.fromEntries(oud.map((x) => [x.id, x.keus])), names: Object.fromEntries(oud.map((x) => [x.id, x.name])) })}>{sel.length === 1 ? 'Inrichten' : `${sel.length} onderdelen inrichten`}</Btn></div>
+      onClick={() => close({ parts: sel, target: proef ? { groupId: groep.v, name: groep.l } : null, office, admin, screen: sel.includes('autopilot') ? scherm : null, template: d.names.domain ? '' : naam, site, replace: Object.fromEntries(oud.map((x) => [x.id, x.keus])), names: Object.fromEntries(oud.map((x) => [x.id, x.name])) })}>{sel.length === 1 ? 'Inrichten' : `${sel.length} onderdelen inrichten`}</Btn></div>
   </>);
 }
 
@@ -211,6 +217,12 @@ export default function Standaard() {
     await toonKlus(k, { kolommen: [['tekst', 'Klaar']] });
     laad(true);
   };
+  const zetScherm = async () => {
+    const aan = !d.screen;
+    if (!await ask(aan ? 'Het inrichtingsscherm aanzetten?\n\nOp een nieuwe computer ziet de medewerker de voortgang en kan die pas aan het werk als alles is geïnstalleerd (hooguit een uur).'
+      : 'Het inrichtingsscherm uitzetten?\n\nOp een nieuwe computer kan de medewerker direct beginnen. Autopilot blijft gewoon werken: apps en instellingen komen er vanzelf op de achtergrond bij.', aan ? 'Aanzetten' : 'Uitzetten')) return;
+    if (await act('std.scherm', { on: aan }, { msg: 'Inrichtingsscherm instellen...' })) { toast(`Inrichtingsscherm staat ${aan ? 'aan' : 'uit'}.`, 'g'); laad(true); }
+  };
   const hernoem = async () => {
     const items = await openModal((close) => <Namen d={d} close={close} />, { wide: true });
     if (!items?.length) return;
@@ -237,7 +249,7 @@ export default function Standaard() {
     {d.unread.length > 0 && <Msg kind="info">Deze profielen kon de app niet lezen, kijk zelf of ze iets hiervan regelen: {d.unread.join(', ')}.</Msg>}
     {Object.entries(UITLEG).map(([g, u]) => (
       <section key={g} className="stdi-groep"><h3>{g}<small>{u}</small></h3>
-        <div className="stdi-raster">{d.parts.filter((p) => p.group === g).map((p) => <Deel key={p.key} d={p} mag={mag(p)} inrichten={inrichten} />)}</div>
+        <div className="stdi-raster">{d.parts.filter((p) => p.group === g).map((p) => <Deel key={p.key} d={p} mag={mag(p)} inrichten={inrichten} scherm={d.screen} zetScherm={zetScherm} />)}</div>
         {g === 'Basis' && !d.parts.some((p) => p.key === 'rmm') && <div className="hint">Deze klant heeft geen site in Datto RMM, dus dat onderdeel staat er niet bij.</div>}
       </section>))}
     <TeamsMappen />

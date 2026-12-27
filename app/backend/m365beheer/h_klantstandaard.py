@@ -135,7 +135,7 @@ CATALOGUS = {'onedrive': ('OneDrive', ONEDRIVE, ''), 'officebeleid': ('Office en
 # sleutel, groep, titel, wat het doet, wat de gebruiker merkt
 DELEN = [
     ('updates', 'Basis', 'Windows-updates', 'Updates komen vanzelf, buiten werktijd, volgens het patchbeheer van Justdata.', 'Af en toe een melding dat de computer opnieuw moet starten.'),
-    ('autopilot', 'Basis', 'Inschrijving en Autopilot', 'Een nieuwe computer richt zichzelf in zodra de medewerker zich aanmeldt.', 'Alleen bij een nieuwe computer: inloggen en wachten tot alles klaar is.'),
+    ('autopilot', 'Basis', 'Inschrijving en Autopilot', 'Een nieuwe computer richt zichzelf in zodra de medewerker zich aanmeldt.', 'Alleen bij een nieuwe computer: inloggen, daarna gaat het vanzelf. Met het inrichtingsscherm wacht de medewerker tot alles klaar is, zonder kan hij direct beginnen.'),
     ('rmm', 'Basis', 'Datto RMM', 'Zet Datto RMM vanzelf op elke zakelijke computer, bij de juiste klant.', 'Niets: installeren gebeurt op de achtergrond.'),
     ('office', 'Apps', 'Microsoft 365 Apps', 'Word, Excel, PowerPoint, Outlook (klassiek), OneNote, Teams en Access, in het Nederlands.', 'Office staat er vanzelf op.'),
     ('foxit', 'Apps', 'Foxit PDF Reader', 'Uit de Microsoft Store; werkt zichzelf bij.', 'Een extra programma om pdf\'s te openen.'),
@@ -410,9 +410,40 @@ def _autopilot(f: dict) -> list[dict]:
         if not D.domein(p):
             sj = (p or {}).get('deviceNameTemplate') or ''
             uit.append(_punt('Nieuwe computers krijgen een herkenbare naam', 'ok' if sj else 'mist', f'Volgens {sj}' if sj else 'Nu kiest Windows zelf, zoals DESKTOP-4F7K2LQ' if p else ''))
-    esp = [x for x in f['conf'] if str(x.get('@odata.type') or '').endswith('windows10EnrollmentCompletionPageConfiguration')]
-    uit.append(_punt('Voortgang zichtbaar: pas aan het werk als alles klaar is', 'ok' if any(x.get('showInstallationProgress') for x in esp) else 'mist'))
+    if 'conf' not in f['fouten']:   # een keuze per klant (v2.164.3): met of zonder scherm is allebei goed
+        uit.append(_punt('Inrichtingsscherm bij een nieuwe computer', 'ok', 'Staat aan: de medewerker wacht tot alles klaar is' if _scherm(f)
+                         else 'Staat uit: de medewerker kan direct beginnen, de rest komt vanzelf op de achtergrond'))
     return uit
+
+
+def _schermen(f: dict) -> list[dict]:
+    return [x for x in f['conf'] if str(x.get('@odata.type') or '').endswith('windows10EnrollmentCompletionPageConfiguration')]
+
+
+def _scherm(f: dict) -> bool:
+    return any(x.get('showInstallationProgress') for x in _schermen(f))
+
+
+def _scherm_zet(c: Ctx, f: dict, aan: bool) -> bool:
+    """Het scherm met de voortgang (inschrijvingsstatuspagina) aan of uit. Uit = overal uit, anders ziet een deel van de medewerkers het toch."""
+    if 'conf' in f['fouten']:
+        raise ApiFout('Het inrichtingsscherm is niet te lezen: ' + f['fouten']['conf'][:160])
+    if aan == _scherm(f):
+        return False
+    soort = 'windows10EnrollmentCompletionPageConfiguration'
+    if not aan:
+        for x in _schermen(f):
+            if x.get('showInstallationProgress'):
+                _patch_conf(c, x['id'], G + soort, {'showInstallationProgress': False})
+        return True
+    s = _standaard_conf(f, soort)
+    if not s:
+        raise ApiFout('Intune kent bij deze klant geen inrichtingsscherm.')
+    _patch_conf(c, s['id'], G + soort, {
+        'showInstallationProgress': True, 'allowLogCollectionOnInstallFailure': True, 'allowDeviceResetOnInstallFailure': True, 'allowDeviceUseOnInstallFailure': True,
+        'blockDeviceSetupRetryByUser': False, 'installProgressTimeoutInMinutes': 60, 'trackInstallProgressForAutopilotOnly': True,
+        'customErrorMessage': 'Het klaarzetten lukte niet helemaal. Probeer het opnieuw of neem contact op met Justdata.'})
+    return True
 
 
 def _app_van(f: dict, sleutel: str) -> list[dict]:
@@ -551,7 +582,7 @@ def _stand(c: Ctx) -> dict:
         delen.append({'key': k, 'group': groep, 'title': titel, 'what': wat, 'notice': merkt, 'state': _samen(p), 'points': p, 'todo': sum(x['s'] in ('mist', 'deels', 'dubbel') or x['s'] == 'anders' and x['pid'] in kan for x in p)})
     from .rechten import is_directie
     return {'license': lic, 'parts': delen, 'devices': len([d for d in f['dev'] if str(d.get('managedDeviceOwnerType') or '').lower() != 'personal']), 'bitlocker': _sleutels(f),
-            'datto': f['datto'], 'names': D.namen_stand(c, f), 'unread': f['nietGelezen'], 'rights': bool(f['recht']) and c.t.id == c.staat.auth.home_tenant, 'existing': f['kand'], 'mayUpdates': is_directie(c.staat)}
+            'datto': f['datto'], 'names': D.namen_stand(c, f), 'unread': f['nietGelezen'], 'rights': bool(f['recht']) and c.t.id == c.staat.auth.home_tenant, 'existing': f['kand'], 'screen': _scherm(f), 'mayUpdates': is_directie(c.staat)}
 
 
 @api('std.stand')
@@ -727,7 +758,7 @@ def _app(c: Ctx, f: dict, sleutel: str, doel: dict) -> str:
 
 
 # ---------------------------------------------------------------- inschrijving, Hello en updates
-def _autopilot_zet(c: Ctx, f: dict, sjabloon: str, beheerder: bool) -> str:
+def _autopilot_zet(c: Ctx, f: dict, sjabloon: str, beheerder: bool, scherm: bool | None = None) -> str:
     gedaan = []
     mdm = next((x for x in f['mdm'] if x.get('id') == INTUNE_APP), None)
     if 'mdm' not in f['fouten'] and (mdm or {}).get('appliesTo') != 'all':
@@ -738,15 +769,8 @@ def _autopilot_zet(c: Ctx, f: dict, sjabloon: str, beheerder: bool) -> str:
         in_restrict_set(c, {'id': w['id'], 'odata': w['odata'], 'field': w['field'], 'platform': 'windows', 'blocked': False, 'personalBlocked': w['v'].get('personalDeviceEnrollmentBlocked'),
                             'min': w['v'].get('osMinimumVersion'), 'max': w['v'].get('osMaximumVersion')})
         gedaan.append('Windows toegestaan')
-    esp = [x for x in f['conf'] if str(x.get('@odata.type') or '').endswith('windows10EnrollmentCompletionPageConfiguration')]
-    if not any(x.get('showInstallationProgress') for x in esp):
-        s = _standaard_conf(f, 'windows10EnrollmentCompletionPageConfiguration')
-        if s:
-            _patch_conf(c, s['id'], G + 'windows10EnrollmentCompletionPageConfiguration', {
-                'showInstallationProgress': True, 'allowLogCollectionOnInstallFailure': True, 'allowDeviceResetOnInstallFailure': True, 'allowDeviceUseOnInstallFailure': True,
-                'blockDeviceSetupRetryByUser': False, 'installProgressTimeoutInMinutes': 60, 'trackInstallProgressForAutopilotOnly': True,
-                'customErrorMessage': 'Het klaarzetten lukte niet helemaal. Probeer het opnieuw of neem contact op met Justdata.'})
-            gedaan.append('voortgang zichtbaar')
+    if scherm is not None and _scherm_zet(c, f, scherm):   # None = zo laten
+        gedaan.append('inrichtingsscherm ' + ('aan' if scherm else 'uit'))
     if 'ap' not in f['fouten'] and not any(_voor(p.get('assignments'), f['groepen'])[0] or _voor(p.get('assignments'), f['groepen'])[1] == AP_GROEP
                                            for p in f['ap'] if 'ap:' + p['id'] not in f['weg']):
         _autopilot_profiel(c, f, sjabloon, beheerder)
@@ -881,7 +905,7 @@ def _uitvoeren(c: Ctx, sleutel: str, b: dict) -> dict:
     elif sleutel == 'hello':
         t = _probeer(c, lambda: _hello_zet(c, f, doel))
     elif sleutel == 'autopilot':
-        t = _probeer(c, lambda: _autopilot_zet(c, f, b['sjabloon'], b['beheerder']))
+        t = _probeer(c, lambda: _autopilot_zet(c, f, b['sjabloon'], b['beheerder'], b.get('scherm')))
     elif sleutel == 'rmm':
         t = _probeer(c, lambda: D.zetten(c, f, doel, b.get('site') or ''))
     elif sleutel == 'updates':
@@ -900,7 +924,7 @@ def _uitvoeren(c: Ctx, sleutel: str, b: dict) -> dict:
 
 @api('std.zet')
 def std_zet(c: Ctx, b: dict) -> dict:
-    """{parts: [sleutel], target?: {groupId, name}, office: 'alle'|'nieuw', template: 'JD-%SERIAL%', site: Datto-site, admin: false, replace: {id: 'weg'|'eruit'|'los'|'houden'}, names}: klus die de gekozen onderdelen na elkaar inricht."""
+    """{parts: [sleutel], target?: {groupId, name}, office: 'alle'|'nieuw', template: 'JD-%SERIAL%', site: Datto-site, admin: false, screen: inrichtingsscherm (leeg = zo laten), replace: {id: 'weg'|'eruit'|'los'|'houden'}, names}: klus die de gekozen onderdelen na elkaar inricht."""
     volg = [k for k, *_ in DELEN]
     delen = sorted({str(x) for x in b.get('parts') or []} & set(volg), key=volg.index)
     if not delen:
@@ -913,11 +937,22 @@ def std_zet(c: Ctx, b: dict) -> dict:
     if not _licentie(c.g.all('/subscribedSkus'))['intune']:
         raise ApiFout('Deze klant heeft geen licentie met Intune (zoals Microsoft 365 Business Premium).')
     keus = {'doel': doel, 'office': 'nieuw' if b.get('office') == 'nieuw' else 'alle', 'sjabloon': sjabloon, 'site': str(b.get('site') or ''), 'beheerder': bool(b.get('admin')),
+            'scherm': bool(b['screen']) if b.get('screen') is not None else None,
             'vervang': {str(i): str(a) for i, a in (b.get('replace') or {}).items() if a in ('weg', 'eruit', 'los', 'houden')}, 'later': lambda k: set(delen[delen.index(k) + 1:])}
     if keus['vervang']:
         V.keuzes_onthouden(c.t.id, keus['vervang'], {str(i): str(n)[:120] for i, n in (b.get('names') or {}).items()})
     c.L(f"Standaardinrichting gestart: {', '.join(TITEL[k] for k in delen)}" + (f" (proefgroep {t.get('name') or ''})" if doel['kind'] == 'group' else '') + '.')
     return klussen.start(c, 'Standaardinrichting', delen, lambda sub, k: {'key': k, **_uitvoeren(sub, k, keus)}, lambda k: TITEL[k], tegelijk=1)
+
+
+@api('std.scherm')
+def std_scherm(c: Ctx, b: dict) -> dict:
+    """{on}: alleen het inrichtingsscherm bij een nieuwe computer aan of uit; de rest van Autopilot blijft zoals het is."""
+    aan = bool(b.get('on'))
+    gewijzigd = _probeer(c, lambda: _scherm_zet(c, _feiten(c), aan))
+    c.t.weg('std.stand', 'in.inschrijving')
+    c.L(('Inrichtingsscherm bij een nieuwe computer ' + ('aangezet' if aan else 'uitgezet') + '.') if gewijzigd else 'Het inrichtingsscherm stond al goed.')
+    return {'screen': aan}
 
 
 @api('std.sleutels')

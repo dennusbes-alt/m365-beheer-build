@@ -133,8 +133,9 @@ def _object(lijst: str, item) -> str:
 
 @api('spm.klantlogin')
 def spm_klantlogin(c: Ctx, b: dict) -> dict:
-    """Inloggen met een beheeraccount uit de tenant van de klant (browser), alleen voor SharePoint-site-inhoud."""
-    host = _host(b['site'])
+    """Inloggen met een beheeraccount uit de tenant van de klant (browser): inhoud van sites (site) of, zonder site, het SharePoint-beheer
+    (OneDrive aanmaken)."""
+    host = _host(b['site']) if b.get('site') else c.t.sp_admin()
     wie = c.staat.auth.login_klant(c.t.id, host)
     c.L(f'Voor SharePoint ingelogd met het klantaccount {wie} (alleen deze sessie).')
     return {'account': wie}

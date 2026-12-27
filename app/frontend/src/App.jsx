@@ -73,6 +73,7 @@ const [Gebruikers, NieuweGebruiker, UitDienst, Licenties, Agenda, Groepen, Oprui
 const intune = () => import('./views/Intune.jsx');
 VIEW_IMPORTS.push(intune);
 const Standaardinrichting = lazy(() => import('./views/Standaard.jsx'));
+const MacStandaard = lazy(() => import('./views/MacStandaard.jsx'));
 const M365Standaard = lazy(() => import('./views/M365Standaard.jsx'));
 const Hardening = lazy(() => import('./views/Hardening.jsx'));
 const LabelsView = lazy(() => import('./views/Labels.jsx'));
@@ -127,6 +128,7 @@ const MENU = [
   ]],
   ['Apparaten', [
     ['istandaard', 'Standaardinrichting', ClipboardCheck, Standaardinrichting],
+    ['macstandaard', 'Standaardinrichting Mac', Laptop, MacStandaard],
     ['apparaten', 'Apparaten (Intune)', MonitorSmartphone, Apparaten],
     ['autopilot', 'Autopilot', Rocket, Autopilot],
     ['iprofielen', 'Configuratieprofielen', SlidersHorizontal, Profielen],
@@ -161,7 +163,7 @@ const VOORAF = {
   users: [['users'], ['skus']], nieuw: [['users'], ['skus'], ['groups.list', { fresh: false }], ['shared.list']], uit: [['users']],
   lic: [['skus'], ['users']], auth: [['auth.methods']], ca: [['ca.list']], print: [['print.overzicht']], appreg: [['apps.list']], entapps: [['apps.list']], domeinen: [['dom.list']], agenda: [['cal.mailboxes']],
   groepen: [['groups.list', { fresh: false }]], sharepoint: [['sp.sites', { fresh: false }]], bedreiging: [['threat.list', { kind: 'spam' }]], opruim: [['skus'], ['inactive', { days: 90 }]],
-  istandaard: [['std.stand', { fresh: false }]], apparaten: [['dev.list', { fresh: false }]], autopilot: [['ap.list', { fresh: false }]], iprofielen: [['in.profiles', { fresh: false }]], iapps: [['in.apps', { fresh: false }]], iinschrijving: [['in.enroll', { fresh: false }]], migratie: [['mig.batches']],
+  istandaard: [['std.stand', { fresh: false }]], macstandaard: [['mstd.stand', { fresh: false }]], apparaten: [['dev.list', { fresh: false }]], autopilot: [['ap.list', { fresh: false }]], iprofielen: [['in.profiles', { fresh: false }]], iapps: [['in.apps', { fresh: false }]], iinschrijving: [['in.enroll', { fresh: false }]], migratie: [['mig.batches']],
   health: [['health.overview']], huisstijl: [['brand.get']], automatisering: [['auto.blokken'], ['auto.lijst']],
   afwezig: [['users'], ['shared.list']], securescore: [['ss.list']], capparaten: [['cd.devices']], cgebruikers: [['cu.users']], copilot: [['rd.copilot']], archief: [['ret.list']], nen7510: [['rd.nen']], cstandaard: [['cstd.stand', { profile: 'nen', fresh: false }]], hardening: [['th.catalogus'], ['th.stand']], labels: [['lab.stand']], printers: [['prt.status', { fresh: false }]], aibeheer: [['ai.stand']],
 };

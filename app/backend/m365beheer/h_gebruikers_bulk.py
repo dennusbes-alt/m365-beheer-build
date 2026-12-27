@@ -1,6 +1,7 @@
 """Gebruikers: kopiëren van een bestaande medewerker, bulkacties en OneDrive."""
 from __future__ import annotations
 
+import logging
 import re
 import secrets
 
@@ -9,6 +10,8 @@ from . import klussen
 from .clients import ApiFout, parallel
 from .context import Ctx, api
 from .h_gebruikers import user_create
+
+log = logging.getLogger('m365beheer')
 
 
 def wachtwoord(lengte: int = 16) -> str:
@@ -181,15 +184,78 @@ def _od_site(c: Ctx, upn: str) -> dict | None:
     return v[0] if v else None
 
 
+def _od_aanvraag(c: Ctx, upn: str, token: str = '') -> None:
+    """Net als Request-SPOPersonalSite: Tenant.RequestPersonalSites (CSOM). SharePoint antwoordt ook bij een weigering met 200; de reden
+    staat dan in ErrorInfo."""
+    from xml.sax.saxutils import escape
+    from .h_sharepoint import TENANT_TYPE, _sp
+    xml = (f'<Request AddExpandoFieldTypeSuffix="true" SchemaVersion="15.0.0.0" LibraryVersion="16.0.0.0" ApplicationName="M365Beheer" '
+           f'xmlns="http://schemas.microsoft.com/sharepoint/clientquery/2009"><Actions><ObjectPath Id="4" ObjectPathId="3" /><ObjectPath Id="6" ObjectPathId="5" />'
+           f'<Query Id="7" ObjectPathId="5"><Query SelectAllProperties="true"><Properties /></Query></Query></Actions><ObjectPaths>'
+           f'<Constructor Id="3" TypeId="{TENANT_TYPE}" /><Method Id="5" ParentId="3" Name="RequestPersonalSites"><Parameters><Parameter Type="Array">'
+           f'<Object Type="String">{escape(upn)}</Object></Parameter></Parameters></Method></ObjectPaths></Request>')
+    r = _sp(c, 'POST', '/_vti_bin/client.svc/ProcessQuery', data=xml.encode('utf-8'), ctype='text/xml', token=token)
+    try:
+        j = r.json()
+    except ValueError:
+        raise ApiFout('SharePoint gaf geen leesbaar antwoord op het aanmaken van OneDrive.') from None
+    fout = next((x['ErrorInfo'] for x in j if isinstance(x, dict) and x.get('ErrorInfo')), None) if isinstance(j, list) else {'ErrorMessage': str(j)[:200]}
+    if fout:
+        tekst = str(fout.get('ErrorMessage') or fout)[:250]
+        geweigerd = bool(re.search(r'unauthorized|access.?denied|toegang geweigerd', f"{tekst} {fout.get('ErrorTypeName') or ''}", re.I))
+        raise ApiFout(f'SharePoint: {tekst}', 403 if geweigerd else 400)
+
+
+def _od_profiel(c: Ctx, upn: str, token: str = '') -> None:
+    from .h_sharepoint import _sp
+    _sp(c, 'POST', '/_api/SP.UserProfiles.ProfileLoader.GetProfileLoader/CreatePersonalSiteEnqueueBulk', json={'emailIDs': [upn]}, token=token)
+
+
+def _od_aanmaken(c: Ctx, uid: str, upn: str) -> str:
+    """OneDrive laten aanmaken; geeft de weg terug die Microsoft accepteerde. Volgorde: de officiele beheeropdracht, de oudere opdracht via het
+    gebruikersprofiel (weigert Microsoft vaak voor een partneraccount), Graph (maakt een ontbrekende OneDrive aan bij het opvragen). Lukt niets
+    met je Justdata-account, dan het beheeraccount van de klant (KlantLoginNodig: de interface biedt inloggen aan)."""
+    from .h_spmappen import KlantLoginNodig
+    klant = c.staat.auth.klant_account(c.t.id)
+    token = (c.staat.auth.token_klant(c.t.id, c.t.sp_admin()) or '') if klant else ''
+    wegen = [('klantaccount', lambda: _od_aanvraag(c, upn, token)), ('klantaccount, via het profiel', lambda: _od_profiel(c, upn, token))] if token else []
+    wegen += [('beheeropdracht', lambda: _od_aanvraag(c, upn)), ('profiel', lambda: _od_profiel(c, upn)),
+              ('Graph', lambda: c.g.get(f'/users/{uid}/drive?$select=id,webUrl'))]
+    laatste = ''
+    for naam, fn in wegen:
+        try:
+            fn()
+            log.info('OneDrive aanmaken bij %s: geaccepteerd (%s)', c.t.naam, naam)
+            return naam
+        except ApiFout as e:
+            log.info('OneDrive aanmaken bij %s: %s niet gelukt (%s): %s', c.t.naam, naam, e.status, str(e)[:200])
+            if naam != 'Graph':
+                laatste = laatste or str(e)
+    zelf = 'Zonder beheerder kan het ook: laat de medewerker een keer OneDrive openen op office.com, dan maakt Microsoft hem direct aan.'
+    if token:
+        raise ApiFout(f'Ook met het account {klant} laat Microsoft dit niet toe. Dat account moet globale beheerder of SharePoint-beheerder zijn. {zelf} (Microsoft: {laatste[:200]})', 403)
+    raise KlantLoginNodig('Microsoft laat je Justdata-account bij deze klant geen OneDrive aanmaken, ook niet met de rol SharePoint-beheerder. '
+                          f'Log een keer in met een beheeraccount van de klant zelf (alleen deze sessie), dan maakt de app hem daarmee aan. {zelf}', 403)
+
+
+def _od_kan(d: dict) -> None:
+    """Microsoft slaat accounts zonder licentie of met geblokkeerde aanmelding stil over: dan nu al zeggen waarom het niet kan."""
+    if d.get('accountEnabled') is False:
+        raise ApiFout('Aanmelden is geblokkeerd voor deze gebruiker. Microsoft maakt dan geen OneDrive aan. Hef de blokkade op en probeer het opnieuw.')
+    if 'assignedPlans' in d and not any(p.get('service') == 'SharePoint' and p.get('capabilityStatus') in ('Enabled', 'Warning') for p in d['assignedPlans'] or []):
+        raise ApiFout('Deze gebruiker heeft geen licentie met OneDrive. Geef eerst een licentie; is die net toegewezen, probeer het dan over een paar minuten opnieuw.')
+
+
 @api('user.onedrive')
 def user_onedrive(c: Ctx, b: dict) -> dict:
     """OneDrive-gegevens (adres en opslag, zoals in het beheercentrum). Met provision=True wordt OneDrive aangemaakt als die
-    er nog niet is, net als Request-SPOPersonalSite (CreatePersonalSiteEnqueueBulk). Vereist de rol SharePoint Administrator."""
-    from .h_sharepoint import _sp
-    upn = b.get('upn') or c.g.get(f"/users/{b['id']}?$select=userPrincipalName")['userPrincipalName']
+    er nog niet is (_od_aanmaken). Vereist de rol SharePoint Administrator."""
+    u = c.g.get(f"/users/{b['id']}?$select=id,userPrincipalName,accountEnabled,assignedPlans") if b.get('provision') or not b.get('upn') else {}
+    upn = u.get('userPrincipalName') or b['upn']
     s = _od_site(c, upn)
     if not s and b.get('provision'):
-        _sp(c, 'POST', '/_api/SP.UserProfiles.ProfileLoader.GetProfileLoader/CreatePersonalSiteEnqueueBulk', json={'emailIDs': [upn]})
+        _od_kan(u)
+        _od_aanmaken(c, b['id'], upn)
         c.L(f'OneDrive voor {upn} wordt aangemaakt (meestal binnen enkele minuten klaar).')
         return {'exists': False, 'queued': True}
     if not s:

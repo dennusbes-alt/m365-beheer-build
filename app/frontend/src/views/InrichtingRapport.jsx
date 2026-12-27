@@ -5,7 +5,7 @@ import { act, api } from '../api.js';
 import { ask, toast } from '../overlays.jsx';
 import { Btn } from '../ui.jsx';
 
-const NAAM = { std: 'Standaardinrichting', nen: 'NEN 7510', nis2: 'NIS2' };
+const NAAM = { std: 'Standaardinrichting', mac: 'Standaardinrichting Mac', nen: 'NEN 7510', nis2: 'NIS2' };
 const datum = (iso) => { try { return new Date(iso).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', year: 'numeric' }); } catch { return ''; } };
 
 // Geeft de twee knoppen (voor in de Hero) en een regel met de vastgelegde nulmeting.

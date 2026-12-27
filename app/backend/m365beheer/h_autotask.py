@@ -63,6 +63,8 @@ MINUTEN: dict[str, tuple[str, int]] = {
     'ca.save': ('Beleid voor voorwaardelijke toegang ingesteld', 10), 'ca.state': ('Beleid voor voorwaardelijke toegang aan/uit gezet', 3),
     'ca.delete': ('Beleid voor voorwaardelijke toegang verwijderd', 3), 'ca.loc.save': ('Benoemde locatie ingesteld', 5), 'ca.loc.delete': ('Benoemde locatie verwijderd', 2),
     'in.profile.assign': ('Intune-configuratieprofiel toegewezen', 5), 'in.profile.delete': ('Intune-configuratieprofiel verwijderd', 3),
+    'std.scherm': ('Inrichtingsscherm voor nieuwe computers ingesteld', 5), 'mstd.zet': ('Macs ingericht volgens de standaard', 15), 'mstd.cert.csr': ('Apple-certificaat aangevraagd', 5), 'mstd.cert.zet': ('Apple-certificaat ingesteld', 10),
+    'mstd.ade.start': ('Koppeling met Apple Business klaargezet', 5), 'mstd.ade.token': ('Apple Business gekoppeld', 10), 'mstd.ade.sync': ('Macs opgehaald uit Apple Business', 2), 'mstd.serie': ('Macs aangemeld als zakelijk', 5), 'mstd.zakelijk': ('Macs zakelijk gemaakt', 5),
     'std.teams.zet': ('Teams-mappen in Verkenner ingericht', 20), 'std.zet': ('Intune ingericht volgens de standaard', 15), 'std.terug': ('Intune-onderdeel teruggezet', 5), 'std.hernoem': ('Computers een andere naam gegeven', 10), 'std.sleutels': ('BitLocker-sleutels opnieuw opgeslagen', 5),
     'in.app.add': ('App toegevoegd aan Intune', 10), 'in.app.assign': ('Intune-app toegewezen', 5), 'in.app.delete': ('Intune-app verwijderd', 3),
     'in.whfb.set': ('Windows Hello for Business ingesteld', 10), 'in.esp.set': ('Inschrijvingsstatuspagina ingesteld', 5),
@@ -886,8 +888,8 @@ def registreer(staat, tid: str, actie: str, regels: list[str]) -> None:
         except Exception as e:  # noqa: BLE001 - terugval: gewone werkregistratie
             log.info('Microsoft 365-actie naar ticketregistratie: %s', e)
     with _wl:
-        if actie.startswith('std.'):   # Standaardinrichting: vaker klikken is een en dezelfde klus, dan telt de tijd die je er echt mee bezig bent
-            eerder = [i for i in s['items'] if i['actie'].startswith('std.') and not i['skip']]
+        if actie.startswith(('std.', 'mstd.')):   # Standaardinrichting: vaker klikken is een en dezelfde klus, dan telt de tijd die je er echt mee bezig bent
+            eerder = [i for i in s['items'] if i['actie'].startswith(actie.split('.')[0] + '.') and not i['skip']]
             if eerder:
                 sinds = (time.time() - datetime.fromisoformat(eerder[0]['ts']).timestamp()) / 60
                 minuten = int(min(20.0, max(0.0, sinds - sum(float(i['minuten']) for i in eerder))))

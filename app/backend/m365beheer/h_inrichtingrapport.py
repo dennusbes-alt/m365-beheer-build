@@ -5,7 +5,7 @@
   soort; een nieuwe nulmeting vervangt de oude) en maakt de PDF 'Nulmeting'.
 - `ir.rapport {kind}`: meet vers en maakt het voortgangsrapport: de stand nu, en ten opzichte van de nulmeting wat beter is geworden,
   wat achteruit ging en wat nog open staat. Zonder nulmeting is het een rapport van de huidige stand.
-Soorten: 'std' (Standaardinrichting), 'nen' (NEN 7510), 'nis2' (NIS2). PDF in Downloads, direct geopend; zelfde huisstijl als het
+Soorten: 'std' (Standaardinrichting), 'mac' (Standaardinrichting Mac), 'nen' (NEN 7510), 'nis2' (NIS2). PDF in Downloads, direct geopend; zelfde huisstijl als het
 baselinerapport (fpdf2, Lato, logo).
 """
 from __future__ import annotations
@@ -23,6 +23,7 @@ log = logging.getLogger('m365beheer')
 
 SOORTEN = {
     'std': ('Standaardinrichting', 'Standaardinrichting computers (Intune)', 'Standaardinrichting'),
+    'mac': ('Standaardinrichting Mac', 'Standaardinrichting Macs (Intune)', 'Standaardinrichting-Mac'),
     'nen': ('NEN 7510', 'Inrichting Microsoft 365 volgens NEN 7510', 'NEN7510'),
     'nis2': ('NIS2', 'Inrichting Microsoft 365 volgens NIS2', 'NIS2'),
 }
@@ -36,6 +37,8 @@ RANG = {'ok': 3, 'warn': 1, 'err': 0, 'unknown': -1}
 INTRO = {
     'std': 'De Standaardinrichting is de vaste manier waarop Justdata Windows-computers inricht via Microsoft Intune: updates, '
            'Autopilot, Office en andere apps, OneDrive, beleid voor Office en Edge, Windows Hello en BitLocker-versleuteling.',
+    'mac': 'De Standaardinrichting Mac is de vaste manier waarop Justdata Macs inricht via Microsoft Intune: inloggen met het werkaccount, '
+           'updates, FileVault-versleuteling, firewall, schermvergrendeling, Office en andere apps, OneDrive en beheer op afstand.',
     'nen': 'NEN 7510 is de norm voor informatiebeveiliging in de zorg. Dit rapport gaat over de technische maatregelen in Microsoft 365 '
            'die de norm vraagt: aanmelden met MFA, veilige e-mail, veilig delen, logging, beheer van accounts en apparaten en '
            'classificatie van gegevens.',
@@ -60,8 +63,8 @@ def _ik(c: Ctx) -> str:
 # ------------------------------------------------------------------------------------------------ meten en gelijk trekken
 def _meten(c: Ctx, soort: str) -> dict:
     """Verse meting in één vorm voor beide schermen: score, kerncijfers en per onderdeel de punten (status ok/warn/err/unknown)."""
-    if soort == 'std':
-        d = API['std.stand'](c, {'fresh': True})
+    if soort in ('std', 'mac'):
+        d = API['std.stand' if soort == 'std' else 'mstd.stand'](c, {'fresh': True})
         delen = []
         for p in d.get('parts') or []:
             punten = [{'k': x.get('text') or '', 't': x.get('text') or '', 'x': x.get('why') or '', 's': STD_PUNT.get(x.get('s'), 'unknown'), 'r': ''}
@@ -74,12 +77,16 @@ def _meten(c: Ctx, soort: str) -> dict:
                ['Windows-computers in Intune', str(d.get('devices') or 0)],
                ['Schijven versleuteld (BitLocker)', f"{bl.get('encrypted', 0)} van {bl.get('total', 0)}" if bl.get('total') else '-'],
                ['Zonder herstelsleutel in Entra', str(len(bl.get('noKey') or [])) if bl.get('readable') else 'niet te lezen']]
-        if lic.get('premium'):
+        if soort == 'mac':
+            macs, cert = d.get('macs') or [], d.get('cert') or {}
+            kpi = [kpi[0], ['Macs in Intune', str(len(macs))], ['Schijven versleuteld (FileVault)', f"{sum(m['encrypted'] for m in macs)} van {len(macs)}" if macs else '-'],
+                   ['Apple-certificaat', {'ok': 'In orde', 'bijna': 'Bijna verlopen', 'verlopen': 'Verlopen', 'mist': 'Ontbreekt'}.get(cert.get('state'), 'Niet te lezen')]]
+        if soort == 'std' and lic.get('premium'):
             kpi.append(['Business Premium in gebruik', f"{lic.get('used', 0)} van {lic.get('seats', 0)}"])
         uit = {'score': _score(delen), 'parts': delen, 'kpi': kpi}
         if not lic.get('intune'):
             uit['note'] = ('Deze klant heeft (nog) geen licentie met Intune. Die zit in Microsoft 365 Business Premium; zonder die licentie '
-                           'kan de Standaardinrichting niet worden ingericht.')
+                           'kan dit niet worden ingericht.')
         return uit
     d = API['cstd.stand'](c, {'profile': soort, 'fresh': True})
     delen = []

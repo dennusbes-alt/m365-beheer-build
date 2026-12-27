@@ -13,7 +13,8 @@ ALLE = {'target': {'@odata.type': G + 'allDevicesAssignmentTarget'}}
 CONF = '/deviceManagement/deviceEnrollmentConfigurations'
 SOORTEN = {'/deviceManagement/configurationPolicies': 'sc', '/deviceManagement/deviceConfigurations': 'dc', '/deviceManagement/groupPolicyConfigurations': 'gp',
            '/deviceManagement/intents': 'intents', '/deviceAppManagement/mobileApps': 'apps', CONF: 'conf', '/deviceManagement/windowsAutopilotDeploymentProfiles': 'ap', '/groups': 'groepen',
-           '/deviceManagement/deviceManagementScripts': 'scr'}
+           '/deviceManagement/deviceManagementScripts': 'scr', '/deviceManagement/deviceCompliancePolicies': 'cp', '/deviceManagement/deviceShellScripts': 'shell'}
+ADE = '/deviceManagement/depOnboardingSettings'
 
 
 def keuze(did: str, v: str, kids: list | None = None) -> dict:
@@ -39,6 +40,7 @@ class NepIntune:
             'esp': {'@odata.type': G + 'windows10EnrollmentCompletionPageConfiguration', 'id': 'esp', 'priority': 0, 'showInstallationProgress': False},
             'bep': {'@odata.type': G + 'deviceEnrollmentPlatformRestrictionsConfiguration', 'id': 'bep', 'priority': 0, 'windowsRestriction': {'platformBlocked': False, 'personalDeviceEnrollmentBlocked': True}}}
         self.dev, self.keys = [], []
+        self._mac_begin()
         if not bestaand:
             return
         self.d['groepen'] = {'g1': {'id': 'g1', 'displayName': 'Intune - Laptops'}}
@@ -88,7 +90,7 @@ class NepIntune:
         if '/beta/' not in p:   # net als Microsoft: deze onderdelen kent v1.0 niet
             if str((body or {}).get('@odata.type') or '').endswith('winGetApp'):
                 raise ApiFout('Invalid OData type specified: "microsoft.graph.winGetApp".', 400)
-            if re.search(r'configurationPolicies|groupPolicy|deviceManagementScripts|/intents|AutopilotDeploymentProfiles|rotateBitLocker|setDeviceName', p):
+            if re.search(r'configurationPolicies|groupPolicy|deviceManagementScripts|/intents|AutopilotDeploymentProfiles|rotateBitLocker|setDeviceName|deviceShellScripts|depOnboardingSettings|importedDeviceIdentities|dataSharingConsents', p):
                 raise ApiFout('Resource not found for the segment ' + p, 400)
         for (mm, stuk), (st, tekst) in self.weiger.items():
             if mm == m and stuk in p:
@@ -101,9 +103,89 @@ class NepIntune:
             raise ApiFout('Resource not found', 404)
         return self.d[soort][oid]
 
+    # ---- Mac: Apple-certificaat, Apple Business en Macs
+    def _mac_begin(self) -> None:
+        self.akkoord, self.cert, self.ade, self.ident, self.macs, self.serie = False, {}, {}, [], [], []
+
+    def _apple(self, m: str, p: str, body=None):
+        """Antwoord voor de Apple-onderdelen, of None als het pad daar niet bij hoort."""
+        p = re.sub(r'^https://graph\.microsoft\.com/(beta|v1\.0)', '', p).partition('?')[0]
+        if p.startswith('/deviceManagement/dataSharingConsents/appleMDMPushCertificate'):
+            if m == 'POST':
+                self.akkoord = True
+            return {'id': 'appleMDMPushCertificate', 'granted': self.akkoord}
+        if p.endswith('/downloadApplePushNotificationCertificateSigningRequest'):
+            if not self.akkoord:
+                raise ApiFout('Data sharing consent is required', 400)
+            return {'value': 'UExJU1Q='}
+        if p == '/deviceManagement/applePushNotificationCertificate':
+            if m == 'PATCH':
+                self.cert = {**body, 'topicIdentifier': body.get('topic') or 'com.apple.mgmt.External.nieuw', 'expirationDateTime': '2027-12-20T08:00:00Z'}
+                return {}
+            if not self.cert:
+                raise ApiFout('Resource not found', 404)
+            return dict(self.cert)
+        if p.endswith('/importDeviceIdentityList'):
+            self.serie += [x['importedDeviceIdentifier'] for x in body['importedDeviceIdentities']]
+            return {'value': [{'importedDeviceIdentifier': x['importedDeviceIdentifier'], 'status': True} for x in body['importedDeviceIdentities']]}
+        if m == 'PATCH' and p.startswith('/deviceManagement/managedDevices/'):
+            next(x for x in self.macs if p.endswith('/' + x['id'])).update(body)
+            return {}
+        if not p.startswith(ADE):
+            return None
+        rest = [x for x in p[len(ADE):].split('/') if x]
+        if not rest:
+            if m == 'GET':
+                return [{k: v for k, v in x.items() if k not in ('prof', 'std')} for x in self.ade.values()]
+            if not body.get('dataSharingConsentGranted'):
+                raise ApiFout('Data sharing consent is required', 400)
+            i = f'ade{len(self.ade) + 1}'
+            self.ade[i] = {**body, 'id': i, 'tokenExpirationDateTime': '0001-01-01T00:00:00Z', 'syncedDeviceCount': 0, 'prof': {}, 'std': ''}
+            return {'id': i}
+        t = self.ade[rest[0]]
+        w = rest[1] if len(rest) > 1 else ''
+        if w in ('getEncryptionPublicKey', 'generateEncryptionPublicKey'):
+            if m == 'POST':
+                t['sleutel'] = True
+            elif not t.get('sleutel'):
+                raise ApiFout('Not found', 404)
+            return {'value': '-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----'}
+        if w == 'uploadDepToken':
+            t.update(tokenExpirationDateTime='2027-12-20T08:00:00Z', appleIdentifier=body['appleId'], token=body['depToken'])
+            self.ident = [{'serialNumber': f'C02TEST{i}AA', 'platform': 'macOS'} for i in range(2)]
+            return {}
+        if w == 'syncWithAppleDeviceEnrollmentProgram':
+            t.update(lastSuccessfulSyncDateTime='2026-12-27T08:00:00Z', syncedDeviceCount=len(self.ident))
+            return {}
+        if w == 'importedAppleDeviceIdentities':
+            return [dict(x) for x in self.ident]
+        if w == 'defaultMacOsEnrollmentProfile':
+            if not t['std']:
+                raise ApiFout('Not found', 404)
+            return dict(t['prof'][t['std']])
+        if len(rest) == 2:
+            if m == 'GET':
+                return [dict(x) for x in t['prof'].values()]
+            i = f"mp{len(t['prof']) + 1}"
+            t['prof'][i] = {**copy.deepcopy(body), 'id': i}
+            return {'id': i}
+        if m == 'PATCH':
+            t['prof'][rest[2]].update(copy.deepcopy(body))
+        elif rest[-1] == 'setDefaultProfile':
+            t['std'] = rest[2]
+        elif rest[-1] == 'updateDeviceProfileAssignment':
+            for x in self.ident:
+                if x['serialNumber'] in body['deviceIds']:
+                    x['requestedEnrollmentProfileId'] = rest[2]
+        return {}
+
     # ---- Graph
     def all(self, p: str) -> list:
         self._check('GET', p)
+        if (r := self._apple('GET', p)) is not None:
+            return r
+        if '/managedDevices' in p and "'macOS'" in p:
+            return copy.deepcopy(self.macs)
         soort, oid, sub, vraag = self._pad(p)
         if soort == '/subscribedSkus':
             return self.sku
@@ -130,6 +212,8 @@ class NepIntune:
 
     def get(self, p: str) -> dict:
         self._check('GET', p)
+        if (r := self._apple('GET', p)) is not None:
+            return r
         if 'mobileDeviceManagementPolicies' in p:
             return {'value': [{'id': '0000000a-0000-0000-c000-000000000000', 'appliesTo': self.mdm, 'includedGroups': []}]}
         if 'deviceRegistrationPolicy' in p:
@@ -143,6 +227,10 @@ class NepIntune:
         if 'getByIds' in p:
             return {'value': [g for i, g in self.d['groepen'].items() if i in body['ids']]}
         self._check('POST', p, body)
+        if (r := self._apple('POST', p, body)) is not None:
+            return r
+        if p.endswith('/deviceCompliancePolicies') and not body.get('scheduledActionsForRule'):   # net als Microsoft
+            raise ApiFout('Compliance policy must have at least one block action', 400)
         soort, oid, sub, _ = self._pad(p)
         if 'rotateBitLockerKeys' in p:
             d = next(x for x in self.dev if f"/{x['id']}/" in p)
@@ -176,6 +264,8 @@ class NepIntune:
         if 'mobileDeviceManagementPolicies' in p:
             self.mdm = body['appliesTo']
             return {}
+        if (r := self._apple('PATCH', p, body)) is not None:
+            return r
         soort, oid, _, _ = self._pad(p)
         self._een(soort, oid).update(copy.deepcopy(body))
         return {}

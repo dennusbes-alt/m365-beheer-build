@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { startTab } from '../store.jsx';
 import { inAutotask } from '../KoppelVensters.jsx';
-import { UserCheck, UserX, Globe2, AtSign, Ban, Cloud, ExternalLink, FileText, Fingerprint, IdCard, KeyRound, LockKeyhole, LogOut, Mailbox, Plus, RefreshCw, Save, Trash2, Unlock, UserPlus, Users, X, SearchX } from 'lucide-react';
+import { UserCheck, UserX, Globe2, AtSign, Ban, Cloud, ExternalLink, FileText, Fingerprint, IdCard, KeyRound, LockKeyhole, LogIn, LogOut, Mailbox, Plus, RefreshCw, Save, Trash2, Unlock, UserPlus, Users, X, SearchX } from 'lucide-react';
 import { act, api } from '../api.js';
 import { Msg, ask, askType, openModal, toast } from '../overlays.jsx';
 import { toonKlus } from '../Klus.jsx';
@@ -540,11 +540,24 @@ function BulkBalk({ ids, users, inBeeld, onKlaar, onLeeg, onAlleenBeeld, naKlus 
 function OneDrive({ u }) {
   const [d, setD] = useState(null);
   const [bezig, setBezig] = useState(false);
-  const haal = async (provision) => {
-    setBezig(true);
-    const r = await act('user.onedrive', { id: u.id, provision });
-    setBezig(false);
-    if (r) setD(r);
+  const [fout, setFout] = useState(null);
+  const [wacht, setWacht] = useState(0);   // na het aanvragen kijkt het scherm zelf of OneDrive er al is
+  const haal = async (provision, stil) => {
+    if (!stil) { setBezig(true); setFout(null); }
+    try {
+      const r = await api('user.onedrive', { id: u.id, provision }, { quiet: true, nobusy: stil });
+      setD((oud) => (!r.exists && oud?.queued ? { ...r, queued: true } : r));
+      if (r.queued) setWacht(1);
+    } catch (e) { if (!e.stale && !stil) setFout(e); }
+    if (!stil) setBezig(false);
+  };
+  useEffect(() => {
+    if (!wacht || wacht > 20 || d?.exists) return undefined;
+    const t = setTimeout(async () => { await haal(false, true); setWacht((n) => n + 1); }, 15000);
+    return () => clearTimeout(t);
+  }, [wacht, d?.exists]); // eslint-disable-line react-hooks/exhaustive-deps
+  const klantLogin = async () => {
+    if (await act('spm.klantlogin', {}, { msg: 'Inloggen met het beheeraccount van de klant (browser)...' })) haal(true);
   };
   const pct = d && d.totalGb ? Math.min(100, (d.usedGb / d.totalGb) * 100) : 0;
   return (
@@ -553,8 +566,9 @@ function OneDrive({ u }) {
         bijvoorbeeld na het aanmaken van nieuwe gebruikers, en zie je de opslag zoals in het beheercentrum.</p>
       {!d && <Btn v="p" icon={Cloud} disabled={bezig} onClick={() => haal(true)}>{bezig ? 'Bezig...' : 'OneDrive ophalen en zo nodig aanmaken'}</Btn>}
       {bezig && <Loading text="OneDrive ophalen of aanmaken (de eerste keer kan dit even duren)..." />}
+      {fout && !bezig && <Msg kind="warn">{fout.message}{fout.klantLogin && <div style={{ marginTop: 8 }}><Btn s icon={LogIn} onClick={klantLogin}>Inloggen met beheeraccount van de klant</Btn></div>}</Msg>}
       {d && !d.exists && (d.queued
-        ? <Msg kind="ok">OneDrive wordt aangemaakt. Dat is meestal binnen enkele minuten klaar; klik daarna op Vernieuwen.</Msg>
+        ? <Msg kind="ok">OneDrive wordt aangemaakt. Dat is meestal binnen enkele minuten klaar; dit scherm kijkt zelf of hij er al is.</Msg>
         : <Msg kind="warn">Deze gebruiker heeft nog geen OneDrive.</Msg>)}
       {d && !d.exists && <div style={{ marginTop: 8 }}><Btn s icon={RefreshCw} onClick={() => haal(false)}>Vernieuwen</Btn></div>}
       {d && d.exists && (

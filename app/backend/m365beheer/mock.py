@@ -1346,7 +1346,51 @@ _STD_KOPIE: dict = {}
 _KS.V._opslaan, _KS.V._laden = _STD_KOPIE.__setitem__, _STD_KOPIE.get
 API['std.vervangen'] = lambda c, b: _KS.V.std_vervangen(_std_ctx(c), b)
 API['std.terug'] = lambda c, b: _KS.V.std_terug(_std_ctx(c), b)
+# Standaardinrichting Mac (v2.165): zelfde nagebootste Intune, met een paar Macs en een bestaand profiel dat afwijkt
+from . import h_macapple as _MA, h_macstandaard as _MS  # noqa: E402
+_MS_DOE = _MS._uitvoeren
+
+
+def _mac_ctx(c):
+    x = _std_ctx(c)
+    if not x.g.macs:
+        x.g.macs = [{'id': 'mac1', 'deviceName': 'MacBook-Pro-Anouk', 'serialNumber': 'C02TEST00001', 'userDisplayName': 'Anouk de Vries', 'osVersion': '26.1', 'isEncrypted': True, 'complianceState': 'compliant', 'managedDeviceOwnerType': 'company'},
+                    {'id': 'mac2', 'deviceName': 'iMac-Receptie', 'serialNumber': 'C02TEST00002', 'userDisplayName': 'Receptie', 'osVersion': '14.7.2', 'isEncrypted': False, 'complianceState': 'noncompliant', 'managedDeviceOwnerType': 'personal'},
+                    {'id': 'mac3', 'deviceName': 'MacBook-Air-Bram', 'serialNumber': 'C02TEST00003', 'userDisplayName': 'Bram Jansen', 'osVersion': '15.6', 'isEncrypted': True, 'complianceState': 'unknown', 'managedDeviceOwnerType': 'personal'}]
+        slot = _MS._slot({})[1]
+        slot['groupSettingCollectionValue'][0]['children'][0]['simpleSettingValue']['value'] = 3600
+        x.g.d['sc']['macoud'] = {'id': 'macoud', 'name': 'Mac schermbeveiliging', 'platforms': 'macOS', 'technologies': 'mdm', 'settings': [{'settingInstance': slot}],
+                                 'assignments': [{'target': {'@odata.type': '#microsoft.graph.allDevicesAssignmentTarget'}}]}
+    return x
+
+
+_MA._opslaan = lambda naam, data: 'C:\\Users\\test\\Downloads\\' + naam
+_MS._adres = lambda uid: f'https://pinotage.rmm.datto.com/download-agent/mac/{uid}'
+_MS._rmm_macs = lambda uids: [{'name': 'MacBook-Pro-Anouk', 'av': 'Datto AV', 'avStatus': 'RunningAndUpToDate'}, {'name': 'iMac-Receptie', 'av': '', 'avStatus': 'NotDetected'}]
+_MS._uitvoeren = lambda c, k, b: (time.sleep(0.4), _MS_DOE(_mac_ctx(c), k, b))[1]
+for _k, _fn in {'mstd.stand': _MS.mstd_stand, 'mstd.zet': _MS.mstd_zet, 'mstd.serie': _MS.mstd_serie, 'mstd.zakelijk': _MS.mstd_zakelijk, 'mstd.cert.csr': _MA.cert_csr, 'mstd.cert.zet': _MA.cert_zet,
+                'mstd.ade.start': _MA.ade_start, 'mstd.ade.token': _MA.ade_token, 'mstd.ade.sync': _MA.ade_sync}.items():
+    API[_k] = (lambda fn: lambda c, b: (time.sleep(0.4), fn(_mac_ctx(c), b))[1])(_fn)
 API['std.sleutels'] = lambda c, b: _KS.std_sleutels(_std_ctx(c), b)
+API['std.scherm'] = lambda c, b: (time.sleep(0.4), _KS.std_scherm(_std_ctx(c), b))[1]
+_OD_MOCK: dict = {}   # OneDrive aanmaken (v2.164.3): eerst inloggen met het klantaccount, daarna in de wachtrij, na 8 seconden klaar
+
+
+def _mock_onedrive(c, b):
+    from .h_spmappen import KlantLoginNodig
+    time.sleep(0.6)
+    at = _OD_MOCK.get(b['id'])
+    if at and time.time() - at > 8:
+        return {'exists': True, 'url': 'https://voorbeeld-my.sharepoint.com/personal/medewerker', 'usedGb': 0, 'usedMb': 1, 'totalGb': 1024.0, 'deletedGb': 0, 'state': 'normal', 'modified': '', 'created': ''}
+    if not b.get('provision') or at:
+        return {'exists': False, **({'queued': True} if at else {})}
+    if not _SPM_KLANT['acc']:
+        raise KlantLoginNodig('Microsoft laat je Justdata-account bij deze klant geen OneDrive aanmaken. Log een keer in met een beheeraccount van de klant zelf (alleen deze sessie).', 403)
+    _OD_MOCK[b['id']] = time.time()
+    return {'exists': False, 'queued': True}
+
+
+API['user.onedrive'] = _mock_onedrive
 _KS.D.sites = lambda tid, naam: [{'uid': '11111111-2222-4333-8444-555555555555', 'name': 'Testklant'}, {'uid': '11111111-2222-4333-8444-666666666666', 'name': 'Testklant filiaal'}]
 _KS.D.adres = lambda uid: f'https://pinotage.rmm.datto.com/download-agent/windows/{uid}'
 API['std.namen'] = lambda c, b: (time.sleep(0.4), _KS.D.std_namen(_std_ctx(c), b))[1]
