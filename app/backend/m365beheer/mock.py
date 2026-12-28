@@ -1371,6 +1371,63 @@ _MS._uitvoeren = lambda c, k, b: (time.sleep(0.4), _MS_DOE(_mac_ctx(c), k, b))[1
 for _k, _fn in {'mstd.stand': _MS.mstd_stand, 'mstd.zet': _MS.mstd_zet, 'mstd.serie': _MS.mstd_serie, 'mstd.zakelijk': _MS.mstd_zakelijk, 'mstd.cert.csr': _MA.cert_csr, 'mstd.cert.zet': _MA.cert_zet,
                 'mstd.ade.start': _MA.ade_start, 'mstd.ade.token': _MA.ade_token, 'mstd.ade.sync': _MA.ade_sync}.items():
     API[_k] = (lambda fn: lambda c, b: (time.sleep(0.4), fn(_mac_ctx(c), b))[1])(_fn)
+from . import h_printbeheer as _HPB0  # noqa: E402
+_HPB_ECHT = {k: getattr(_HPB0, k) for k in ('_groep_leden', '_lid', '_bestaande_ids')}
+# Kioskcomputers (v2.167): zelfde nagebootste Intune, met het Windows 10-sjabloon dat op Windows 11 niet werkt. Computers melden zich na elkaar.
+from . import h_kiosk as _KI  # noqa: E402
+_KI_DOE = _KI._uitvoeren
+
+
+def _kiosk_ctx(c):
+    x = _std_ctx(c)
+    if 'kioud' not in x.g.d['dc']:
+        G = '#microsoft.graph.'
+        for i, d in enumerate(x.g.dev):
+            d.setdefault('osVersion', '10.0.19045.5011' if i == 4 else '10.0.26100.7171')
+            d.setdefault('skuFamily', 'Enterprise')
+            d['lastSyncDateTime'] = datetime.now(timezone.utc).isoformat()
+        x.g.d['groepen']['gkiosk'] = {'id': 'gkiosk', 'displayName': 'OBS Kiosk Devices', 'lid': [{'id': f'obj-e{i}', 'displayName': f'LT-{i:02}', '@odata.type': G + 'device'} for i in (0, 1, 2)]}
+        w = lambda n, p, **k: {'@odata.type': G + 'windowsKioskWin32App', 'name': n, 'classicAppPath': p, 'startLayoutTileSize': 'medium', **k}   # noqa: E731
+        x.g.d['dc']['kioud'] = {'id': 'kioud', '@odata.type': G + 'windowsKioskConfiguration', 'displayName': 'Kiosk theorieborden', 'assignments': [{'target': {'@odata.type': G + 'groupAssignmentTarget', 'groupId': 'gkiosk'}}],
+                                'kioskProfiles': [{'profileName': 'Theorie', 'appConfiguration': {'@odata.type': G + 'windowsKioskMultipleApps', 'allowAccessToDownloadsFolder': True, 'showTaskBar': True, 'apps': [
+                                    w('Word', 'C:\\Program Files\\Microsoft Office\\root\\Office16\\WINWORD.EXE'), w('OneDrive', 'C:\\Program Files\\Microsoft OneDrive\\OneDrive.exe'),
+                                    w('Task Manager', 'C:\\Windows\\System32\\Taskmgr.exe'), w('Verkenner', 'C:\\Windows\\explorer.exe'), w('Paint', 'C:\\Windows\\System32\\mspaint.exe'), w('Kladblok', 'C:\\Windows\\System32\\notepad.exe'),
+                                    w('Microsoft Edge', 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', autoLaunch=True), w('Foxit PDF Reader', 'C:\\Program Files (x86)\\Foxit Software\\Foxit PDF Reader\\FoxitPDFReader.exe'),
+                                    w('Lesplanner', 'C:\\Program Files\\Lesplanner\\Lesplanner.exe'), w('Schermtoetsenbord', 'C:\\Windows\\System32\\osk.exe')]},
+                                    'userAccountsConfiguration': [{'@odata.type': G + 'windowsKioskAzureADUser', 'userPrincipalName': _users(_dom())[0]['upn']}]}]}
+    return x
+
+
+def _kiosk_melden(g):
+    """Doet na wat de computers terugmelden: de eerste werkt, de tweede mist een programma, bij de derde is het account beheerder, de rest heeft nog niets gemeld."""
+    for i, s in g.d['scr'].items():
+        spec = _KI.lees_spec(base64.b64decode(s.get('scriptContent') or '').decode('utf-8', 'ignore'))
+        if not spec:
+            continue
+        leden = [x['id'] for x in g.d['groepen'].get(spec['groupId'], {}).get('lid') or []]
+        rij = [d for d in g.dev if 'obj-' + d['azureADDeviceId'] in leden]
+        s['deviceRunStates'] = [{'id': f"{i}:{d['id']}", 'runState': 'success', 'lastStateUpdateDateTime': datetime.now(timezone.utc).isoformat(), 'managedDevice': {'id': d['id'], 'deviceName': d['deviceName']},
+                                 'resultMessage': _KI.UIT + json.dumps({'v': _KI.maak_xml(spec)[1], 'n': spec['ronde'], 'c': 'ok', 'z': 0, 'e': '', 'mis': [len(spec['apps']) - 1] if n == 1 else [], 'lnk': [], 'id': [],
+                                                                        'adm': [0] if n == 2 else [], 'ses': [0] if n == 0 else [], 'wie': [0]})} for n, d in enumerate(rij[:3])]
+
+
+def _kiosk(fn):
+    def doe(c, b):
+        time.sleep(0.3)
+        x = _kiosk_ctx(c)
+        if (b.get('spec') or {}).get('users'):
+            b = {**b, 'spec': {**b['spec'], 'users': [{**u, 'id': u['id'] if len(str(u.get('id'))) == 36 else str(uuid.uuid5(uuid.NAMESPACE_DNS, u['upn']))} for u in b['spec']['users']]}}
+        if fn is _KI.kiosk_stand:
+            _kiosk_melden(x.g)
+        return fn(x, b)
+    return doe
+
+
+_KI._opslaan = lambda naam, data: 'C:\\Users\\test\\Downloads\\' + naam
+_KI._uitvoeren = lambda c, *a: (time.sleep(0.4), _KI_DOE(_kiosk_ctx(c), *a))[1]
+for _k, _fn in {'stand': _KI.kiosk_stand, 'keuzes': _KI.kiosk_keuzes, 'overnemen': _KI.kiosk_overnemen, 'lijst': _KI.kiosk_lijst, 'voorbeeld': _KI.kiosk_voorbeeld, 'zet': _KI.kiosk_zet, 'controle': _KI.kiosk_controle,
+                'herstart': _KI.kiosk_herstart, 'weg': _KI.kiosk_weg, 'proef': _KI.kiosk_proef}.items():
+    API['kiosk.' + _k] = _kiosk(_fn)
 API['std.sleutels'] = lambda c, b: _KS.std_sleutels(_std_ctx(c), b)
 API['std.scherm'] = lambda c, b: (time.sleep(0.4), _KS.std_scherm(_std_ctx(c), b))[1]
 _OD_MOCK: dict = {}   # OneDrive aanmaken (v2.164.3): eerst inloggen met het klantaccount, daarna in de wachtrij, na 8 seconden klaar
@@ -7856,3 +7913,13 @@ from . import mock_hardening  # noqa: E402,F401   (v2.164 tenanthardening)
 
 # ---------- Agendarechten (echte verwerking op een nep-Exchange) ----------
 from . import mock_agenda  # noqa: E402,F401
+
+
+# v2.167: de kiosk gebruikt dezelfde hulpfuncties voor groepen, maar dan op de nagebootste Intune
+def _pb_of_intune(naam, nep):
+    echt = _HPB_ECHT[naam]
+    return lambda c, wat, *a: echt(c, wat, *a) if isinstance(getattr(c, 'g', None), _MI.NepIntune) else nep(c, wat, *a)
+
+
+for _k in _HPB_ECHT:
+    setattr(_HPB, _k, _pb_of_intune(_k, getattr(_HPB, _k)))

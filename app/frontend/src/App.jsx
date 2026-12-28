@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { KlusDock } from './Klus.jsx';
-import { ClipboardCheck, Tag, LockKeyhole, Megaphone, Network, Headset, CalendarCheck, Printer, FileKey2, Blocks, ArrowLeftRight, Building2, CalendarDays, Download, History, KeyRound, LayoutGrid, MonitorSmartphone, ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings, GraduationCap, MonitorUp, CheckIcon } from 'lucide-react';
+import { ClipboardCheck, Tag, LockKeyhole, Megaphone, Network, Headset, CalendarCheck, Printer, FileKey2, Blocks, ArrowLeftRight, Building2, CalendarDays, Download, History, KeyRound, LayoutGrid, MonitorSmartphone, ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings, GraduationCap, MonitorUp, CheckIcon, Presentation } from 'lucide-react';
 import logoWit from './assets/logo-wit.png';   // v2.161: inlogscherm in het Justdata-donkerblauw (zoals het tv-aanmeldscherm)
 import { act, api, bye, kijkOpen, ping, setTenant, startOpen } from './api.js';
 import { Msg, Overlays, ask, busyText, openModal, toast } from './overlays.jsx';
@@ -74,6 +74,7 @@ const intune = () => import('./views/Intune.jsx');
 VIEW_IMPORTS.push(intune);
 const Standaardinrichting = lazy(() => import('./views/Standaard.jsx'));
 const MacStandaard = lazy(() => import('./views/MacStandaard.jsx'));
+const Kiosk = lazy(() => import('./views/Kiosk.jsx'));
 const M365Standaard = lazy(() => import('./views/M365Standaard.jsx'));
 const Hardening = lazy(() => import('./views/Hardening.jsx'));
 const LabelsView = lazy(() => import('./views/Labels.jsx'));
@@ -129,6 +130,7 @@ const MENU = [
   ['Apparaten', [
     ['istandaard', 'Standaardinrichting', ClipboardCheck, Standaardinrichting],
     ['macstandaard', 'Standaardinrichting Mac', Laptop, MacStandaard],
+    ['kiosk', 'Kioskcomputers', Presentation, Kiosk],
     ['apparaten', 'Apparaten (Intune)', MonitorSmartphone, Apparaten],
     ['autopilot', 'Autopilot', Rocket, Autopilot],
     ['iprofielen', 'Configuratieprofielen', SlidersHorizontal, Profielen],
@@ -163,7 +165,7 @@ const VOORAF = {
   users: [['users'], ['skus']], nieuw: [['users'], ['skus'], ['groups.list', { fresh: false }], ['shared.list']], uit: [['users']],
   lic: [['skus'], ['users']], auth: [['auth.methods']], ca: [['ca.list']], print: [['print.overzicht']], appreg: [['apps.list']], entapps: [['apps.list']], domeinen: [['dom.list']], agenda: [['cal.mailboxes']],
   groepen: [['groups.list', { fresh: false }]], sharepoint: [['sp.sites', { fresh: false }]], bedreiging: [['threat.list', { kind: 'spam' }]], opruim: [['skus'], ['inactive', { days: 90 }]],
-  istandaard: [['std.stand', { fresh: false }]], macstandaard: [['mstd.stand', { fresh: false }]], apparaten: [['dev.list', { fresh: false }]], autopilot: [['ap.list', { fresh: false }]], iprofielen: [['in.profiles', { fresh: false }]], iapps: [['in.apps', { fresh: false }]], iinschrijving: [['in.enroll', { fresh: false }]], migratie: [['mig.batches']],
+  istandaard: [['std.stand', { fresh: false }]], macstandaard: [['mstd.stand', { fresh: false }]], kiosk: [['kiosk.stand', { fresh: false }]], apparaten: [['dev.list', { fresh: false }]], autopilot: [['ap.list', { fresh: false }]], iprofielen: [['in.profiles', { fresh: false }]], iapps: [['in.apps', { fresh: false }]], iinschrijving: [['in.enroll', { fresh: false }]], migratie: [['mig.batches']],
   health: [['health.overview']], huisstijl: [['brand.get']], automatisering: [['auto.blokken'], ['auto.lijst']],
   afwezig: [['users'], ['shared.list']], securescore: [['ss.list']], capparaten: [['cd.devices']], cgebruikers: [['cu.users']], copilot: [['rd.copilot']], archief: [['ret.list']], nen7510: [['rd.nen']], cstandaard: [['cstd.stand', { profile: 'nen', fresh: false }]], hardening: [['th.catalogus'], ['th.stand']], labels: [['lab.stand']], printers: [['prt.status', { fresh: false }]], aibeheer: [['ai.stand']],
 };

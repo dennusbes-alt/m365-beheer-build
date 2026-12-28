@@ -39,7 +39,7 @@ class NepIntune:
             'hello': {'@odata.type': G + 'deviceEnrollmentWindowsHelloForBusinessConfiguration', 'id': 'hello', 'priority': 0, 'state': 'notConfigured', 'pinMinimumLength': 4, 'pinMaximumLength': 127},
             'esp': {'@odata.type': G + 'windows10EnrollmentCompletionPageConfiguration', 'id': 'esp', 'priority': 0, 'showInstallationProgress': False},
             'bep': {'@odata.type': G + 'deviceEnrollmentPlatformRestrictionsConfiguration', 'id': 'bep', 'priority': 0, 'windowsRestriction': {'platformBlocked': False, 'personalDeviceEnrollmentBlocked': True}}}
-        self.dev, self.keys = [], []
+        self.dev, self.keys, self.rollen, self.wachtrij = [], [], {}, []
         self._mac_begin()
         if not bestaand:
             return
@@ -201,11 +201,19 @@ class NepIntune:
             return copy.deepcopy(next(w for w in self._een(soort, oid)['waarden'] if w['id'] == sub.split('/')[1]).get('presentationValues') or [])
         if soort == 'groepen' and "'Team'" in vraag:
             return [copy.deepcopy(g) for g in self.d['groepen'].values() if g.get('resourceProvisioningOptions')]
+        if soort == 'groepen' and sub == 'members' and 'lid' in self._een(soort, oid):
+            return copy.deepcopy(self._een(soort, oid)['lid'])
         if soort == 'groepen' and sub == 'members':
             return [{'id': f'u{i}'} for i in range(self._een(soort, oid).get('leden') or 0)]
         if soort == 'groepen' and 'displayName eq' in vraag:
             naam = re.search(r"displayName eq '([^']+)'", vraag)[1]
             return [copy.deepcopy(g) for g in self.d['groepen'].values() if g['displayName'] == naam]
+        if sub in ('deviceRunStates', 'deviceStatuses'):
+            return copy.deepcopy(self._een(soort, oid).get(sub) or [])
+        if soort == '/devices':
+            return [{'id': f"obj-{d['azureADDeviceId']}", 'deviceId': d['azureADDeviceId'], 'displayName': d['deviceName']} for d in self.dev]
+        if soort.startswith('/users/') and 'directoryRole' in soort:
+            return copy.deepcopy(self.rollen.get(soort.split('/')[2]) or [])
         if soort in self.d and not oid:
             return [{k: v for k, v in copy.deepcopy(x).items() if k not in ('settings', 'scriptContent')} for x in self.d[soort].values()]
         raise ApiFout('Resource not found for the segment ' + p, 404)
@@ -232,6 +240,13 @@ class NepIntune:
         if p.endswith('/deviceCompliancePolicies') and not body.get('scheduledActionsForRule'):   # net als Microsoft
             raise ApiFout('Compliance policy must have at least one block action', 400)
         soort, oid, sub, _ = self._pad(p)
+        if p.endswith(('/syncDevice', '/rebootNow')):
+            self.wachtrij.append(tuple(p.split('/')[-2:]))
+            return {}
+        if soort == 'groepen' and sub == 'members/$ref':
+            i = body['@odata.id'].rsplit('/', 1)[-1]
+            self._een(soort, oid).setdefault('lid', []).append({'id': i, 'displayName': i, '@odata.type': G + ('device' if i.startswith('obj-') else 'user')})
+            return {}
         if 'rotateBitLockerKeys' in p:
             d = next(x for x in self.dev if f"/{x['id']}/" in p)
             self.keys.append({'deviceId': d['azureADDeviceId']})
@@ -283,6 +298,9 @@ class NepIntune:
         self._check('DELETE', p)
         soort, oid, sub, _ = self._pad(p)
         x = self._een(soort, oid)
+        if soort == 'groepen' and sub.startswith('members/'):
+            x['lid'] = [y for y in x.get('lid') or [] if y['id'] != sub.split('/')[1]]
+            return {}
         if sub.startswith('assignments/'):
             x['assignments'] = [a for a in x['assignments'] if a['id'] != sub.split('/')[1]]
             return {}

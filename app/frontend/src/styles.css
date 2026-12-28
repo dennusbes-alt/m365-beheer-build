@@ -5891,3 +5891,13 @@ button.prb-tegel:not(:disabled) { cursor: pointer; }
 .rmm-opruim .m { flex: 1; min-width: 240px }
 .rmm-opruim label { display: inline-flex; align-items: center; gap: 6px; margin: 0; white-space: nowrap; font-size: 13px }
 .rmm-opruim select { width: auto }
+
+/* v2.167: Kioskcomputers */
+.kio-maak h2 { margin: 16px 0 12px; font-size: 20px; color: var(--navy) } .kio-deel { background: #fff; border: 1px solid var(--bd); border-radius: 6px; padding: 16px 18px; margin-bottom: 14px; max-width: 1100px; box-sizing: border-box } .kio-deel h3 { margin: 0 0 10px; font-size: 16px; color: var(--navy) } .kio-deel .hint { margin-bottom: 10px }
+.kio-twee { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 26px } .kio-groep { margin-top: 12px } .kio-groep > b { display: block; color: var(--navy); font-size: 13.5px; margin-bottom: 3px }
+.kio-gekozen { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px } .kio-gekozen li { border: 1px solid var(--bd); border-radius: 6px; padding: 7px 8px 8px 12px; min-width: 0 } .kio-gekozen small { display: block; color: var(--mu); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; margin-top: 3px } .kio-gekozen input[aria-label] { margin-top: 6px }
+.kio-rij { display: flex; align-items: center; justify-content: space-between; gap: 8px } .kio-rij b { color: var(--navy); font-size: 14px } .kio-rij span { display: flex; gap: 2px; flex: none } .kio-rij button { width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 6px; background: transparent; color: var(--mu); cursor: pointer } .kio-rij button:hover:not(:disabled) { background: var(--acl); color: var(--navy) } .kio-rij button:disabled { opacity: .35; cursor: default }
+.kio-opties { display: flex; flex-wrap: wrap; gap: 0 18px; font-size: 13px }
+.kio-voet { position: sticky; bottom: -50px; z-index: 3; display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; background: #fff; border: 1px solid var(--bd); border-radius: 6px; padding: 11px 16px; max-width: 1100px; box-sizing: border-box; box-shadow: 0 -4px 14px rgba(6, 38, 61, .08) } .kio-voet > span { color: var(--mu); font-size: 13.5px }
+.kio-stappen { margin: 10px 0; padding-left: 20px; display: grid; gap: 10px; line-height: 1.5; font-size: 14px } .kio-stappen b { overflow-wrap: anywhere } .kio-let { margin: 6px 0 0; padding-left: 18px } .kio-knoppen { margin-bottom: 12px } .kio-tijd { color: var(--mu); font-size: 12.5px; margin-left: auto; text-align: right; padding-top: 4px }
+@media (max-width: 860px) { .kio-twee { grid-template-columns: minmax(0, 1fr) } }
