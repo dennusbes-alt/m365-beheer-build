@@ -80,6 +80,9 @@ function AanUit {
 }
 $persoonlijk = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\PersonalizationCSP'
 $beeldmap = "$env:ProgramFiles\Justdata\Kiosk"
+$hku = 'Registry::HKEY_USERS'
+$beleid = 'Software\Microsoft\Windows\CurrentVersion\Policies\System'
+function Aangemeld { @(([string](Get-ItemProperty -Path $merk -ErrorAction SilentlyContinue).sids -split ',') | Where-Object { $_ -and (Test-Path "$hku\$_") }) }
 function BeeldZet($af) {
     # waar als de afbeelding er staat en is ingesteld
     $pad = Join-Path $beeldmap "achtergrond-$af.jpg"
@@ -89,6 +92,15 @@ function BeeldZet($af) {
     Set-ItemProperty -Path $persoonlijk -Name DesktopImageUrl -Value $pad -Type String
     Set-ItemProperty -Path $persoonlijk -Name DesktopImageStatus -Value 1 -Type DWord
     Set-ItemProperty -Path $merk -Name beeld -Value $af
+    # ook als beleid bij de kioskaccounts zelf: dat werkt op elke Windows-editie en gaat voor een achtergrond die met de hand is gezet. Alleen bij wie
+    # nu is aangemeld: het profiel van een afgemeld account openen kan een aanmelding in de weg zitten.
+    foreach ($s in Aangemeld) {
+        $k = "$hku\$s\$beleid"
+        if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+        Set-ItemProperty -Path $k -Name Wallpaper -Value $pad -Type String
+        Set-ItemProperty -Path $k -Name WallpaperStyle -Value '10' -Type String
+        if ([string](Get-ItemProperty -Path "$hku\$s\Control Panel\Desktop" -ErrorAction SilentlyContinue).WallPaper -eq $pad) { Set-ItemProperty -Path $merk -Name beeldgezien -Value $af }
+    }
     return $true
 }
 function BeeldUit {
@@ -96,7 +108,11 @@ function BeeldUit {
     if ([string](Get-ItemProperty -Path $persoonlijk -ErrorAction SilentlyContinue).DesktopImagePath -like "$beeldmap\*") {
         foreach ($x in 'DesktopImagePath', 'DesktopImageUrl', 'DesktopImageStatus') { Remove-ItemProperty -Path $persoonlijk -Name $x -ErrorAction SilentlyContinue }
     }
-    Remove-ItemProperty -Path $merk -Name beeld -ErrorAction SilentlyContinue
+    foreach ($s in Aangemeld) {
+        $k = "$hku\$s\$beleid"
+        if ([string](Get-ItemProperty -Path $k -ErrorAction SilentlyContinue).Wallpaper -like "$beeldmap\*") { foreach ($x in 'Wallpaper', 'WallpaperStyle') { Remove-ItemProperty -Path $k -Name $x -ErrorAction SilentlyContinue } }
+    }
+    foreach ($x in 'beeld', 'beeldgezien') { Remove-ItemProperty -Path $merk -Name $x -ErrorAction SilentlyContinue }
 }
 function TaakUit { Unregister-ScheduledTask -TaskName $aantaak -Confirm:$false -ErrorAction SilentlyContinue }
 """.replace('{TAAK}', TAAK)
@@ -111,7 +127,11 @@ try {
         $er = [string](Get-CimInstance -Namespace 'root\cimv2\mdm\dmmap' -ClassName 'MDM_AssignedAccess').Configuration -like '*JD-*'
     }
 } catch { exit 0 }
-if ($er) { if ($naam) { AanZet $naam } }
+if ($er) {
+    if ($naam) { AanZet $naam }
+    $beeld = [string](Get-ItemProperty -Path $merk -ErrorAction SilentlyContinue).beeld
+    if ($beeld) { [void](BeeldZet $beeld) }
+}
 else { if ($naam) { AanUit }; BeeldUit; TaakUit }
 """
 
@@ -186,7 +206,9 @@ try {
 # 5. achtergrond: de afbeelding zelf komt met eigen scripts mee
 $beeld = '{BEELD}'
 try {
-    if ($beeld) { if ($u.c -eq 'ok' -and (BeeldZet $beeld)) { $u.bg = $beeld; TaakAan } }
+    if (-not (Test-Path $merk)) { New-Item -Path $merk -Force | Out-Null }
+    Set-ItemProperty -Path $merk -Name sids -Value ($sids -join ',')
+    if ($beeld) { if ($u.c -eq 'ok' -and (BeeldZet $beeld)) { $u.bg = $beeld; $u.bz = [int]([string](Get-ItemProperty -Path $merk).beeldgezien -eq $beeld); TaakAan } }
     else { BeeldUit; if (-not $u.af) { TaakUit } }
 } catch { $u.be = ([string]$_.Exception.Message -replace '\s+', ' ').Trim(); if ($u.be.Length -gt 150) { $u.be = $u.be.Substring(0, 150) } }
 """
@@ -236,7 +258,10 @@ def beeld_stap(af: str, r: dict, zet) -> None:
     if r.get('be'):
         zet('fout', 'De achtergrond instellen lukte niet', str(r['be']))
     elif r.get('bg') == af:
-        zet('ok', 'De achtergrond is ingesteld')
+        if r.get('bz'):
+            zet('ok', 'De achtergrond is te zien')
+        else:
+            zet('ok', 'De achtergrond staat klaar: te zien na opnieuw opstarten')
     else:
         zet('wacht', 'De achtergrond is nog onderweg', 'De computer haalt de afbeelding op via Intune. Na opnieuw opstarten gaat het sneller.')
 

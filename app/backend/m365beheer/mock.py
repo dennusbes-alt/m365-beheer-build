@@ -1420,7 +1420,7 @@ def _kiosk_melden(g):
         rij = [d for d in g.dev if 'obj-' + d['azureADDeviceId'] in leden]
         s['deviceRunStates'] = [{'id': f"{i}:{d['id']}", 'runState': 'success', 'lastStateUpdateDateTime': datetime.now(timezone.utc).isoformat(), 'managedDevice': {'id': d['id'], 'deviceName': d['deviceName']},
                                  'resultMessage': _KI.UIT + json.dumps({'v': _KI.maak_xml(spec)[1], 'n': spec['ronde'], 'c': 'ok', 'z': 0, 'e': '', 'mis': [len(spec['apps']) - 1] if n == 1 else [], 'lnk': [], 'id': [],
-                                                                        'adm': [0] if n == 2 else [], 'ses': [0] if n == 0 else [], 'wie': [0], **_kiosk_aan(spec, d, n), **({'bg': spec['beeld']['af']} if spec['beeld'] and n != 1 else {})})} for n, d in enumerate(rij[:3])]
+                                                                        'adm': [0] if n == 2 else [], 'ses': [0] if n == 0 else [], 'wie': [0], **_kiosk_aan(spec, d, n), **({'bg': spec['beeld']['af'], 'bz': int(n == 0)} if spec['beeld'] and n != 1 else {})})} for n, d in enumerate(rij[:3])]
 
 
 def _kiosk(fn):

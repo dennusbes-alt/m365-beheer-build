@@ -68,7 +68,7 @@ CATALOGUS = {
     'outlooknieuw': ('Outlook (nieuw)', 'Office', [], 'Microsoft.OutlookForWindows_8wekyb3d8bbwe!Microsoft.OutlookforWindows', '', ''),
     'teams': ('Teams', 'Office', [], 'MSTeams_8wekyb3d8bbwe!MSTeams', '', ''),
     'onedrive': ('OneDrive', 'Office', [PF + '\\Microsoft OneDrive\\OneDrive.exe', PF86 + '\\Microsoft OneDrive\\OneDrive.exe'], '', ALLE_MENU + 'OneDrive.lnk',
-                 'Kies hieronder Alle mappen, anders zijn de bestanden niet te zien. Ontbreekt OneDrive op de computer, dan wordt hij geïnstalleerd voor alle gebruikers.'),
+                 'Kies hieronder Alle mappen, anders zijn de bestanden niet te zien. De app zet de nieuwste OneDrive van Microsoft op de computer, voor alle gebruikers.'),
     'whiteboard': ('Microsoft Whiteboard', 'Office', [], '', '', 'Opent in een eigen venster van Edge. Microsoft is in oktober 2026 gestopt met de losse app voor Windows.'),
     'verkenner': ('Verkenner', 'Windows', [WIN + '\\explorer.exe'], '', EIGEN_MENU + 'File Explorer.lnk', ''),
     'kladblok': ('Kladblok', 'Windows', [WIN + '\\System32\\notepad.exe'], 'Microsoft.WindowsNotepad_8wekyb3d8bbwe!App', '', ''),
@@ -309,18 +309,51 @@ function Tekst($b) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String
 $apps = @((Tekst '{APPS}') | ConvertFrom-Json | ForEach-Object { $_ })
 $sids = @('{SIDS}' -split ',')
 $xml = Tekst '{XML}'
-$u = [ordered]@{ v = $versie; n = $ronde; c = 'geen'; z = 0; e = ''; mis = @(); lnk = @(); id = @(); adm = @(); ses = @(); wie = @(); k = ''; af = ''; ai = 0; ab = @(); ae = ''; bg = ''; be = '' }
+$u = [ordered]@{ v = $versie; n = $ronde; c = 'geen'; z = 0; e = ''; mis = @(); lnk = @(); id = @(); adm = @(); ses = @(); wie = @(); k = ''; af = ''; ai = 0; ab = @(); ae = ''; bg = ''; bz = 0; be = ''; od = ''; oa = ''; oe = ''; bl = @() }
 if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ne 'S-1-5-18') {
     Write-Output 'Dit script moet als SYSTEM draaien. Start het via Datto RMM (snelle taak of component), niet vanuit een gewoon venster.'
     exit 1
 }
 function Vol($p) { [Environment]::ExpandEnvironmentVariables($p) }
+function OdVersie($f) { try { [version](Get-Item -LiteralPath $f).VersionInfo.ProductVersion } catch { [version]'0.0' } }
+function OneDrive($paden) {
+    # De OneDrive die bij Windows zit is vaak ruim een jaar oud. Heeft een account al met een nieuwere gewerkt, dan kan een oude de gegevens niet lezen en geeft
+    # hij fout 0x8004def4. Daarom altijd de nieuwste van Microsoft, en nooit de oude uit Windows. Versie 26.218 = dag 218 van 2026.
+    $zoek = { @($paden | ForEach-Object { Vol $_ } | Where-Object { Test-Path -LiteralPath $_ })[0] }
+    # de oude Store-app van OneDrive geeft volgens Microsoft dezelfde fout
+    try { Get-AppxPackage -AllUsers -Name 'microsoft.microsoftskydrive' | Remove-AppxPackage -AllUsers } catch { }
+    $exe = & $zoek
+    $nu = if ($exe) { OdVersie $exe } else { [version]'0.0' }
+    $account = [version]'0.0'
+    foreach ($s in $sids) { try { $v = [version][string](Get-ItemProperty -Path "$hku\$s\Software\Microsoft\OneDrive" -ErrorAction Stop).Version; if ($v -gt $account) { $account = $v } } catch { } }
+    $grens = (Get-Date).AddDays(-150)
+    if (-not $exe -or $nu -lt $account -or $nu -lt [version]"$($grens.Year - 2000).$($grens.DayOfYear)") {
+        $bestand = Join-Path $beeldmap 'OneDriveSetup.exe'
+        try {
+            New-Item -ItemType Directory -Force -Path $beeldmap | Out-Null
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://go.microsoft.com/fwlink/?linkid=844652' -OutFile $bestand -TimeoutSec 900
+            $h = Get-AuthenticodeSignature -LiteralPath $bestand
+            if ([string]$h.Status -ne 'Valid' -or $h.SignerCertificate.Subject -notlike '*O=Microsoft Corporation,*') { throw 'Het gedownloade bestand is niet van Microsoft.' }
+            if (-not $exe -or (OdVersie $bestand) -gt $nu) {
+                $pr = Start-Process -FilePath $bestand -ArgumentList '/allusers /silent' -PassThru
+                [void]$pr.WaitForExit(600000)
+                for ($w = 0; $w -lt 24; $w++) { $exe = & $zoek; if ($exe -and (OdVersie $exe) -gt $nu) { break }; Start-Sleep 5 }
+                if (-not $exe -or (OdVersie $exe) -le $nu) { throw 'OneDrive is gedownload, maar de installatie is niet gelukt.' }
+            }
+        } catch { $script:u.oe = ([string]$_.Exception.Message -replace '\s+', ' ').Trim(); if ($script:u.oe.Length -gt 150) { $script:u.oe = $script:u.oe.Substring(0, 150) } }
+        Remove-Item -LiteralPath $bestand -Force -ErrorAction SilentlyContinue
+    }
+    if ($exe) { $script:u.od = [string](OdVersie $exe); if ((OdVersie $exe) -lt $account) { $script:u.oa = [string]$account } }
+    $exe
+}
 {DELEN}
 # 1. programma's en snelkoppelingen
 $shell = New-Object -ComObject WScript.Shell
 $menu = Vol '%ALLUSERSPROFILE%\Microsoft\Windows\Start Menu\Programs'
 $bestaand = @(Get-ChildItem -LiteralPath $menu -Recurse -Filter *.lnk -ErrorAction SilentlyContinue)
 $pakketten = $null
+$mappen = @{}
 for ($i = 0; $i -lt $apps.Count; $i++) {
     $a = $apps[$i]
     try {
@@ -334,16 +367,10 @@ for ($i = 0; $i -lt $apps.Count; $i++) {
             if ($ids.Count -and $ids -notcontains $app) { $u.id += "$i=$($ids[0])" }
             continue
         }
-        $exe = @($a.p | ForEach-Object { Vol $_ } | Where-Object { Test-Path -LiteralPath $_ })[0]
-        if (-not $exe -and $a.o) {
-            $setup = @("$env:SystemRoot\System32\OneDriveSetup.exe", "$env:SystemRoot\SysWOW64\OneDriveSetup.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-            if ($setup) {
-                $pr = Start-Process -FilePath $setup -ArgumentList '/allusers /silent' -PassThru
-                [void]$pr.WaitForExit(300000)
-                for ($w = 0; $w -lt 12 -and -not $exe; $w++) { $exe = @($a.p | ForEach-Object { Vol $_ } | Where-Object { Test-Path -LiteralPath $_ })[0]; if (-not $exe) { Start-Sleep 5 } }
-            }
-        }
+        if ($a.o) { $exe = OneDrive $a.p }
+        else { $exe = @($a.p | ForEach-Object { Vol $_ } | Where-Object { Test-Path -LiteralPath $_ })[0] }
         if (-not $exe) { $u.mis += $i; continue }
+        $mappen[$i] = (Split-Path $exe).ToLower() + '\'
         if (-not $a.l -or $a.l -like '%APPDATA%*') { continue }
         $doel = Vol $a.l
         if ((Test-Path -LiteralPath $doel) -and (-not $a.u -or $shell.CreateShortcut($doel).Arguments -eq $a.u)) { continue }
@@ -394,6 +421,13 @@ for ($i = 0; $i -lt $sids.Count; $i++) {
     }
     if ((Get-ItemProperty -Path $merk -ErrorAction SilentlyContinue).$s -eq $versie) { $u.ses += $i }
 }
+# heeft de kiosk een onderdeel van een gekozen programma tegengehouden (AppLocker, de laatste twee dagen)
+try {
+    $dicht = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-AppLocker/EXE and DLL'; Id = 8004; StartTime = (Get-Date).AddDays(-2) } -MaxEvents 300 -ErrorAction Stop | Where-Object { $sids -contains [string]$_.UserId } |
+        ForEach-Object { ([xml]$_.ToXml()).Event.UserData.RuleAndFileData.FullFilePath } | Where-Object { $_ } | Select-Object -Unique)
+    $win = (Vol '%windir%').ToLower()
+    foreach ($i in $mappen.Keys) { if (-not $mappen[$i].StartsWith($win)) { foreach ($p in $dicht) { if ($p.ToLower().StartsWith($mappen[$i]) -and $u.bl.Count -lt 5) { $u.bl += "$i=$(Split-Path $p -Leaf)" } } } }
+} catch { }
 {STAP}$u.e = ([string]$u.e -replace '\s+', ' ').Trim()
 if ($u.e.Length -gt 400) { $u.e = $u.e.Substring(0, 400) }
 if ($leesbaar) {
@@ -530,6 +564,20 @@ def computer_stand(spec: dict, dev: dict, run: dict | None, prof: dict | None) -
             zet('fout', f'Geen snelkoppeling gemaakt voor {_lijst(lnk)}', str(r.get('e') or ''))
         if not (mis or lnk or any(str(x).partition('=')[2] for x in ids)):
             zet('ok', f"{'Het programma is' if n == 1 else f'Alle {n} programma' + chr(39) + 's zijn'} gevonden")
+        if r.get('oe'):
+            zet('fout', 'OneDrive bijwerken lukte niet', str(r['oe']))
+        elif r.get('oa'):
+            zet('fout', 'OneDrive is ouder dan de versie waarmee het account werkte', f"Op de computer staat {r.get('od')}, het account gebruikte {r['oa']}. Klik op Opnieuw controleren, dan probeert de computer het nog een keer.")
+        elif r.get('od'):
+            zet('ok', f"OneDrive is bijgewerkt ({'.'.join(str(r['od']).split('.')[:2])})")
+        bl = r.get('bl') if isinstance(r.get('bl'), list) else [r['bl']] if r.get('bl') else []
+        dicht: dict[int, list[str]] = {}
+        for x in bl:
+            i, _, f = str(x).partition('=')
+            if f and i.isdigit() and int(i) < n:
+                dicht.setdefault(int(i), []).append(f)
+        for i, f in dicht.items():
+            zet('fout', f"De kiosk houdt een onderdeel van {spec['apps'][i]['name']} tegen: {_lijst(f)}", 'Werkt het programma niet goed, voeg dit onderdeel dan toe als eigen programma.')
         if adm:
             zet('fout', f"{_lijst(adm)} {'is' if len(adm) == 1 else 'zijn'} beheerder van deze computer", 'Voor een beheerder start Windows nooit een kiosk. Haal het account uit de lokale groep Administrators.')
         else:
