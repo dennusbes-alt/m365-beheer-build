@@ -25,7 +25,7 @@ import uuid
 from datetime import datetime, timezone
 from xml.sax.saxutils import quoteattr
 
-from . import h_klantdatto as D, h_klantstandaard as K, h_printbeheer as P, klussen
+from . import h_kioskaan as A, h_klantdatto as D, h_klantstandaard as K, h_printbeheer as P, klussen
 from .clients import ApiFout, parallel
 from .context import Ctx, VERS, api
 from .h_intune import BETA, _groepnamen, _probeer
@@ -35,11 +35,13 @@ G = '#microsoft.graph.'
 VOOR = 'Justdata - Kiosk '
 UITLEG = 'Gemaakt door Justdata beheer (Kioskcomputers). Niet handmatig aanpassen.'
 DC = BETA + '/deviceManagement/deviceConfigurations'
+VOOR_BEELD = 'Justdata - Kioskachtergrond '   # begint bewust anders dan VOOR: dit zijn geen kiosken
 SC = BETA + '/deviceManagement/configurationPolicies'
 SCRIPTS = BETA + '/deviceManagement/deviceManagementScripts'
 APPS = BETA + '/deviceAppManagement/mobileApps'
 OMA = './Vendor/MSFT/AssignedAccess/Configuration'
 OMA_EDGE = './Device/Vendor/MSFT/Policy/Config/ApplicationDefaults/DefaultAssociationsConfiguration'
+OMA_HELLO = './Device/Vendor/MSFT/PassportForWork/{}/Policies/DisablePostLogonProvisioning'
 MIN_BUILD = 22621   # Windows 11 22H2: vanaf hier kent Windows v5:StartPins
 MERK = '# jd-kiosk:'
 UIT = 'JDKIOSK:'
@@ -65,8 +67,9 @@ CATALOGUS = {
     'outlook': ('Outlook (classic)', 'Office', _office('OUTLOOK.EXE'), '', ALLE_MENU + 'Outlook (classic).lnk', ''),
     'outlooknieuw': ('Outlook (nieuw)', 'Office', [], 'Microsoft.OutlookForWindows_8wekyb3d8bbwe!Microsoft.OutlookforWindows', '', ''),
     'teams': ('Teams', 'Office', [], 'MSTeams_8wekyb3d8bbwe!MSTeams', '', ''),
-    'onedrive': ('OneDrive', 'Office', [PF + '\\Microsoft OneDrive\\OneDrive.exe'], '', ALLE_MENU + 'OneDrive.lnk', 'Kies hieronder Alle mappen, anders zijn de bestanden niet te zien.'),
-    'whiteboard': ('Microsoft Whiteboard', 'Office', [], 'Microsoft.Whiteboard_8wekyb3d8bbwe!Whiteboard', '', 'Staat niet standaard op Windows. De app zet hem klaar in Intune.'),
+    'onedrive': ('OneDrive', 'Office', [PF + '\\Microsoft OneDrive\\OneDrive.exe', PF86 + '\\Microsoft OneDrive\\OneDrive.exe'], '', ALLE_MENU + 'OneDrive.lnk',
+                 'Kies hieronder Alle mappen, anders zijn de bestanden niet te zien. Ontbreekt OneDrive op de computer, dan wordt hij geïnstalleerd voor alle gebruikers.'),
+    'whiteboard': ('Microsoft Whiteboard', 'Office', [], '', '', 'Opent in een eigen venster van Edge. Microsoft is in oktober 2026 gestopt met de losse app voor Windows.'),
     'verkenner': ('Verkenner', 'Windows', [WIN + '\\explorer.exe'], '', EIGEN_MENU + 'File Explorer.lnk', ''),
     'kladblok': ('Kladblok', 'Windows', [WIN + '\\System32\\notepad.exe'], 'Microsoft.WindowsNotepad_8wekyb3d8bbwe!App', '', ''),
     'paint': ('Paint', 'Windows', [], 'Microsoft.Paint_8wekyb3d8bbwe!App', '', ''),
@@ -78,12 +81,13 @@ CATALOGUS = {
                  ALLE_MENU + 'Accessories\\Windows Media Player Legacy.lnk', ''),
     'foxit': ('Foxit PDF Reader', 'Overig', [PF + '\\Foxit Software\\Foxit PDF Reader\\FoxitPDFReader.exe', PF86 + '\\Foxit Software\\Foxit PDF Reader\\FoxitPDFReader.exe'], '',
               ALLE_MENU + 'Foxit PDF Reader\\Foxit PDF Reader.lnk', ''),
-    'acrobat': ('Adobe Acrobat', 'Overig', [PF + '\\Adobe\\Acrobat DC\\Acrobat\\Acrobat.exe', PF86 + '\\Adobe\\Acrobat Reader DC\\Reader\\AcroRd32.exe'], '', ALLE_MENU + 'Adobe Acrobat.lnk', ''),
+    'acrobat': ('Adobe Acrobat', 'Overig', [PF + '\\Adobe\\Acrobat DC\\Acrobat\\Acrobat.exe', PF86 + '\\Adobe\\Acrobat DC\\Acrobat\\Acrobat.exe', PF86 + '\\Adobe\\Acrobat Reader DC\\Reader\\AcroRd32.exe'], '', ALLE_MENU + 'Adobe Acrobat.lnk', ''),
     'rollback': ('Rollback Desktop', 'Overig', [PF + '\\Datto\\Datto Rollback Driver\\RollbackDesktop\\rollbackDesktop.exe'], '', ALLE_MENU + 'Datto\\Rollback Desktop.lnk', 'Onderdeel van Datto.'),
     'agentbrowser': ('Datto Agent Browser', 'Overig', [PF86 + '\\CentraStage\\Gui.exe'], '', ALLE_MENU + 'CentraStage\\Agent Browser.lnk',
                      'Voor beheerders. Datto RMM zelf werkt gewoon door, ook zonder dit programma.'),
 }
-STORE = {'whiteboard': ('9MSPC6MP8FM4', 'Microsoft Whiteboard')}
+WEB = {'whiteboard': 'https://whiteboard.cloud.microsoft/'}   # opent als eigen venster in Edge
+WHITEBOARD_STORE = '9MSPC6MP8FM4'
 # Windows zet deze in een kiosk zelf uit of laat ermee de kiosk omzeilen
 NIET = {'taskmgr.exe': 'Taakbeheer: Windows zet dit in een kiosk altijd uit, ook als je het toestaat. Vastgelopen programma\'s sluit je met Alt+F4, of door af te melden.',
         'cmd.exe': 'Opdrachtprompt: hiermee is de kiosk te omzeilen.', 'powershell.exe': 'PowerShell: hiermee is de kiosk te omzeilen.', 'pwsh.exe': 'PowerShell: hiermee is de kiosk te omzeilen.',
@@ -92,6 +96,7 @@ VERKENNER = {'geen': 'Geen mappen', 'downloads': 'Alleen Downloads', 'usb': 'Dow
 
 _AUMID = re.compile(r'^[A-Za-z0-9.-]+_[a-z0-9]{13}![A-Za-z0-9._-]+$')
 _PAD = re.compile(r'^(?:[A-Za-z]:|%[A-Za-z0-9()]+%)\\[^<>"|?*\r\n\t/]+\.exe$', re.I)
+_URL = re.compile(r'^https?://[^\s"<>\'`|^]{3,400}$', re.I)
 _LNK = re.compile(r'^(?:[A-Za-z]:|%[A-Za-z0-9()]+%)\\[^<>"|?*\r\n\t/]+\.lnk$', re.I)
 _NAAM = re.compile(r'^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$')
 _VASTE_MAP = (('c:\\program files (x86)\\', PF86 + '\\'), ('c:\\program files\\', PF + '\\'), ('c:\\programdata\\', '%ALLUSERSPROFILE%\\'), ('c:\\windows\\', WIN + '\\'),
@@ -122,6 +127,8 @@ def _bekend(pad: str, aumid: str, naam: str, link: str = '') -> str:
         return 'paint'
     if exe:
         return next((k for k, x in CATALOGUS.items() if any(_exe(p) == exe for p in x[2]) and not (exe == 'msedge.exe' and re.search('edge (dev|beta|sxs)', pad, re.I))), '')
+    if aumid.lower().startswith('microsoft.whiteboard_'):
+        return 'whiteboard'
     if aumid:
         return next((k for k, x in CATALOGUS.items() if x[3] and x[3].split('_')[0].lower() == aumid.split('_')[0].lower()), '')
     n = re.sub(r'[^a-z]', '', naam.lower())
@@ -130,7 +137,18 @@ def _bekend(pad: str, aumid: str, naam: str, link: str = '') -> str:
 
 def _uit_catalogus(k: str) -> dict:
     naam, _, paden, aumid, link, _ = CATALOGUS[k]
-    return {'key': k, 'name': naam, 'paths': list(paden), 'aumid': aumid, 'link': link, 'args': ''}
+    if k in WEB:
+        return _website(k, naam, WEB[k])
+    return {'key': k, 'name': naam, 'paths': list(paden), 'aumid': aumid, 'link': link, 'args': '', 'url': ''}
+
+
+def _website(k: str, naam: str, url: str) -> dict:
+    """Een website als programma: een snelkoppeling naar Edge die alleen die site opent, zonder adresbalk."""
+    return {'key': k, 'name': naam, 'paths': list(CATALOGUS['edge'][2]), 'aumid': '', 'link': EIGEN + naam + '.lnk', 'args': '', 'url': url}
+
+
+def _linkargs(a: dict) -> str:
+    return '--app=' + a['url'] if a.get('url') else ''
 
 
 def app_van(x: dict) -> dict:
@@ -145,17 +163,22 @@ def app_van(x: dict) -> dict:
     pad, aumid, link = _netjes(x.get('path') or (x.get('paths') or [''])[0]), str(x.get('aumid') or '').strip(), _netjes(x.get('link'))
     if not naam:
         raise ApiFout('Geef elk eigen programma een naam.')
+    url = str(x.get('url') or '').strip()
+    if url:
+        if not _URL.match(url):
+            raise ApiFout(f'{naam}: vul het volledige adres van de website in, beginnend met https://.')
+        return _website('', naam, url)
     if aumid:
         if not _AUMID.match(aumid):
             raise ApiFout(f"{naam}: '{aumid[:80]}' is geen geldige naam van een Store-app. Die ziet eruit als Uitgever.App_1234567890abc!App.")
-        return {'key': '', 'name': naam, 'paths': [], 'aumid': aumid, 'link': '', 'args': args}
+        return {'key': '', 'name': naam, 'paths': [], 'aumid': aumid, 'link': '', 'args': args, 'url': ''}
     if _exe(pad) in NIET:
         raise ApiFout(NIET[_exe(pad)])
     if not _PAD.match(pad) or '\\..' in pad:
         raise ApiFout(f'{naam}: vul het volledige pad naar het programma in, eindigend op .exe (bijvoorbeeld C:\\Program Files\\Naam\\programma.exe).')
     if link and not _LNK.match(link):
         link = ''
-    return {'key': '', 'name': naam, 'paths': [pad], 'aumid': '', 'link': link or EIGEN + naam + '.lnk', 'args': args}
+    return {'key': '', 'name': naam, 'paths': [pad], 'aumid': '', 'link': link or EIGEN + naam + '.lnk', 'args': args, 'url': ''}
 
 
 def _sid(oid: str) -> str:
@@ -171,7 +194,7 @@ def keur(b: dict) -> dict:
     apps, gezien = [], set()
     for x in b.get('apps') or []:
         a = app_van(x)
-        sleutel = a['key'] or a['aumid'].lower() or a['paths'][0].lower()
+        sleutel = a['key'] or a['url'] or a['aumid'].lower() or a['paths'][0].lower()
         if sleutel not in gezien:
             gezien.add(sleutel)
             apps.append(a)
@@ -226,15 +249,14 @@ def _taakbalk(spec: dict) -> str:
 
 def _xml(spec: dict, versie: str) -> str:
     gid, rijen, gezien = '{' + spec['pid'].upper() + '}', [], set()
+    s = next((a for a in spec['apps'] if spec['start'] == _id(a)), None)   # één programma mag vanzelf starten: een Store-app via zijn eigen naam, anders het eerste pad
+    begin, args = ((s['aumid'] or s['paths'][0]).lower(), _linkargs(s) or s['args']) if s else ('', '')
     for a in spec['apps']:
-        begin = spec['start'] == _id(a)
         for soort, w in [('DesktopAppPath', p) for p in a['paths']] + ([('AppUserModelId', a['aumid'])] if a['aumid'] else []):
             if w.lower() in gezien:
                 continue
             gezien.add(w.lower())
-            extra = ''
-            if begin and (soort == 'AppUserModelId' or not a['aumid']):   # één programma mag vanzelf starten: een Store-app via zijn eigen naam, anders het eerste pad
-                extra, begin = ' rs5:AutoLaunch="true"' + (f" rs5:AutoLaunchArguments={quoteattr(a['args'])}" if a['args'] else ''), False
+            extra = ' rs5:AutoLaunch="true"' + (f' rs5:AutoLaunchArguments={quoteattr(args)}' if args else '') if w.lower() == begin else ''
             rijen.append(f'          <App {soort}={quoteattr(w)}{extra} />')
     mappen = {'geen': '', 'downloads': '<rs5:AllowedNamespace Name="Downloads" />', 'usb': '<rs5:AllowedNamespace Name="Downloads" /><v3:AllowRemovableDrives />', 'alles': '<v3:NoRestriction />'}[spec['files']]
     configs = '\n'.join(f"""    <Config>
@@ -287,13 +309,13 @@ function Tekst($b) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String
 $apps = @((Tekst '{APPS}') | ConvertFrom-Json | ForEach-Object { $_ })
 $sids = @('{SIDS}' -split ',')
 $xml = Tekst '{XML}'
-$u = [ordered]@{ v = $versie; n = $ronde; c = 'geen'; z = 0; e = ''; mis = @(); lnk = @(); id = @(); adm = @(); ses = @(); wie = @() }
+$u = [ordered]@{ v = $versie; n = $ronde; c = 'geen'; z = 0; e = ''; mis = @(); lnk = @(); id = @(); adm = @(); ses = @(); wie = @(); k = ''; af = ''; ai = 0; ab = @(); ae = ''; bg = ''; be = '' }
 if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ne 'S-1-5-18') {
     Write-Output 'Dit script moet als SYSTEM draaien. Start het via Datto RMM (snelle taak of component), niet vanuit een gewoon venster.'
     exit 1
 }
 function Vol($p) { [Environment]::ExpandEnvironmentVariables($p) }
-
+{DELEN}
 # 1. programma's en snelkoppelingen
 $shell = New-Object -ComObject WScript.Shell
 $menu = Vol '%ALLUSERSPROFILE%\Microsoft\Windows\Start Menu\Programs'
@@ -305,22 +327,31 @@ for ($i = 0; $i -lt $apps.Count; $i++) {
         if ($a.a) {
             if ($null -eq $pakketten) { $pakketten = @(Get-AppxPackage -AllUsers) }
             $fam, $app = $a.a -split '!', 2
-            $p = $pakketten | Where-Object { $_.PackageFamilyName -eq $fam } | Select-Object -First 1
-            if (-not $p) { $u.mis += $i; continue }
+            $p = @($pakketten | Where-Object { $_.PackageFamilyName -eq $fam })
+            if (-not $p.Count) { $u.mis += $i; continue }
             $ids = @()
-            try { $ids = @((Get-AppxPackageManifest -Package $p.PackageFullName).Package.Applications.Application | ForEach-Object { $_.Id }) } catch { }
+            foreach ($x in $p) { try { [xml]$mf = Get-Content -LiteralPath (Join-Path $x.InstallLocation 'AppxManifest.xml') -Raw; $ids += @($mf.Package.Applications.Application | ForEach-Object { $_.Id } | Where-Object { $_ }) } catch { } }
             if ($ids.Count -and $ids -notcontains $app) { $u.id += "$i=$($ids[0])" }
             continue
         }
         $exe = @($a.p | ForEach-Object { Vol $_ } | Where-Object { Test-Path -LiteralPath $_ })[0]
+        if (-not $exe -and $a.o) {
+            $setup = @("$env:SystemRoot\System32\OneDriveSetup.exe", "$env:SystemRoot\SysWOW64\OneDriveSetup.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+            if ($setup) {
+                $pr = Start-Process -FilePath $setup -ArgumentList '/allusers /silent' -PassThru
+                [void]$pr.WaitForExit(300000)
+                for ($w = 0; $w -lt 12 -and -not $exe; $w++) { $exe = @($a.p | ForEach-Object { Vol $_ } | Where-Object { Test-Path -LiteralPath $_ })[0]; if (-not $exe) { Start-Sleep 5 } }
+            }
+        }
         if (-not $exe) { $u.mis += $i; continue }
         if (-not $a.l -or $a.l -like '%APPDATA%*') { continue }
         $doel = Vol $a.l
-        if (Test-Path -LiteralPath $doel) { continue }
+        if ((Test-Path -LiteralPath $doel) -and (-not $a.u -or $shell.CreateShortcut($doel).Arguments -eq $a.u)) { continue }
         New-Item -ItemType Directory -Force -Path (Split-Path $doel) | Out-Null
-        $zelfde = $bestaand | Where-Object { try { $shell.CreateShortcut($_.FullName).TargetPath -eq $exe } catch { $false } } | Select-Object -First 1
+        $zelfde = $null
+        if (-not $a.u) { $zelfde = $bestaand | Where-Object { try { $l = $shell.CreateShortcut($_.FullName); $l.TargetPath -eq $exe -and $l.Arguments -notlike '*--app=*' } catch { $false } } | Select-Object -First 1 }
         if ($zelfde) { Copy-Item -LiteralPath $zelfde.FullName -Destination $doel -Force }
-        else { $s = $shell.CreateShortcut($doel); $s.TargetPath = $exe; $s.WorkingDirectory = (Split-Path $exe); $s.Save() }
+        else { $s = $shell.CreateShortcut($doel); $s.TargetPath = $exe; if ($a.u) { $s.Arguments = $a.u }; $s.WorkingDirectory = (Split-Path $exe); $s.Save() }
         if (-not (Test-Path -LiteralPath $doel)) { $u.lnk += $i }
     } catch { $u.lnk += $i; if (-not $u.e) { $u.e = $_.Exception.Message } }
 }
@@ -346,7 +377,6 @@ try {
 }
 
 # 3. accounts: beheerder (dan start de kiosk niet), en al eens als kiosk gestart
-$merk = 'HKLM:\SOFTWARE\Justdata\Kiosk'
 $beheer = @()
 try {
     $naam = (New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544').Translate([Security.Principal.NTAccount]).Value.Split('\')[-1]
@@ -364,7 +394,7 @@ for ($i = 0; $i -lt $sids.Count; $i++) {
     }
     if ((Get-ItemProperty -Path $merk -ErrorAction SilentlyContinue).$s -eq $versie) { $u.ses += $i }
 }
-$u.e = ([string]$u.e -replace '\s+', ' ').Trim()
+{STAP}$u.e = ([string]$u.e -replace '\s+', ' ').Trim()
 if ($u.e.Length -gt 400) { $u.e = $u.e.Substring(0, 400) }
 if ($leesbaar) {
     Write-Output ('Kiosk op deze computer: ' + @{ ok = 'JA, staat erop'; oud = 'NEE, er staat nog een andere kiosk'; geen = 'NEE'; fout = 'NEE, Windows geeft een fout' }[$u.c])
@@ -382,9 +412,13 @@ $ErrorActionPreference = 'Stop'
 $k = Get-CimInstance -Namespace 'root\cimv2\mdm\dmmap' -ClassName 'MDM_AssignedAccess'
 $k.Configuration = $null
 Set-CimInstance -CimInstance $k
+{DELEN}
+if ((Get-ItemProperty -Path $merk -ErrorAction SilentlyContinue).aan) { AanUit }
+BeeldUit
+TaakUit
 Remove-Item -LiteralPath (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Justdata Kiosk') -Recurse -Force -ErrorAction SilentlyContinue
 Write-Output 'De kiosk is weg. Start de computer opnieuw op.'
-"""
+""".replace('{DELEN}', A.DELEN)
 
 
 def _b64(t: str) -> str:
@@ -393,9 +427,9 @@ def _b64(t: str) -> str:
 
 def maak_script(spec: dict, ronde: str, leesbaar: bool = False) -> str:
     xml, versie = maak_xml(spec)
-    apps = json.dumps([{'n': a['name'], 'p': a['paths'], 'a': a['aumid'], 'l': a['link']} for a in spec['apps']], ensure_ascii=True)
-    t = SCRIPT
-    for k, v in {'MERK': MERK, 'SPEC': _b64(json.dumps({**spec, 'ronde': ronde}, ensure_ascii=True)), 'LEESBAAR': '$true' if leesbaar else '$false', 'VERSIE': versie, 'RONDE': ronde,
+    apps = json.dumps([{'n': a['name'], 'p': a['paths'], 'a': a['aumid'], 'l': a['link'], 'u': _linkargs(a), 'o': a['key'] == 'onedrive'} for a in spec['apps']], ensure_ascii=True)
+    t = SCRIPT.replace('{DELEN}', A.DELEN).replace('{STAP}', A.STAP)
+    for k, v in {'AAN': A.rijen(spec), 'NAMEN': _b64(json.dumps([u['upn'] for u in spec['users']], ensure_ascii=True)), 'TAAKB64': A.taak_b64(), 'BEELD': (spec.get('beeld') or {}).get('af') or '', 'MERK': MERK, 'SPEC': _b64(json.dumps({**{x: w for x, w in spec.items() if x != 'auto'}, 'ronde': ronde}, ensure_ascii=True)), 'LEESBAAR': '$true' if leesbaar else '$false', 'VERSIE': versie, 'RONDE': ronde,
                  'APPS': _b64(apps), 'SIDS': ','.join(_sid(u['id']) for u in spec['users']), 'XML': _b64(xml), 'UIT': UIT}.items():
         t = t.replace('{' + k + '}', v)
     return t
@@ -408,7 +442,11 @@ def lees_spec(inhoud: str) -> dict | None:
         return None
     try:
         s = json.loads(base64.b64decode(m[1]).decode('utf-8'))
-        return {**keur(s), 'ronde': str(s.get('ronde') or ''), 'groupId': str(s.get('groupId') or '')}
+        v = re.search(r"\$versie = '(JD-[0-9a-f]{12})'", inhoud)
+        s2 = keur(s)
+        bg = s.get('beeld') if isinstance(s.get('beeld'), dict) else {}
+        bg = {'af': bg['af'], 'name': str(bg.get('name') or '')[:80]} if re.fullmatch(r'[0-9a-f]{12}', str(bg.get('af') or '')) else {}
+        return {**s2, 'auto': A.lees(inhoud, s2), 'beeld': bg, 'versie': v[1] if v else '', 'ronde': str(s.get('ronde') or ''), 'groupId': str(s.get('groupId') or '')}
     except (ValueError, KeyError, TypeError, ApiFout) as e:
         log.info('Kioskscript niet te lezen: %s', e)
         return None
@@ -447,7 +485,7 @@ def _namen(rij, lijst: list, veld: str) -> list[str]:
 
 def computer_stand(spec: dict, dev: dict, run: dict | None, prof: dict | None) -> dict:
     """Per computer: de controlestappen (ok / wacht / fout), met bij een fout wat eraan te doen is. Alleen 'werkt' als de computer het zelf heeft gemeld."""
-    versie = maak_xml(spec)[1]
+    versie = spec.get('versie') or maak_xml(spec)[1]
     r = lees_uitslag((run or {}).get('resultMessage'))
     nu = bool(r and r.get('v') == versie)
     stap = []
@@ -486,11 +524,11 @@ def computer_stand(spec: dict, dev: dict, run: dict | None, prof: dict | None) -
             zet('fout', f"{len(mis)} van {n} programma's niet gevonden: {_lijst(mis)}", 'Installeer ze op deze computer, of haal ze uit de kiosk. Een programma dat er niet op staat, verschijnt niet in het startmenu.')
         for x in ids:
             i, _, echt = str(x).partition('=')
-            if i.isdigit() and int(i) < n:
+            if echt and i.isdigit() and int(i) < n:
                 zet('fout', f"{spec['apps'][int(i)]['name']} heet op deze computer anders", f"Voeg het programma opnieuw toe met: {spec['apps'][int(i)]['aumid'].split('!')[0]}!{echt}")
         if lnk:
             zet('fout', f'Geen snelkoppeling gemaakt voor {_lijst(lnk)}', str(r.get('e') or ''))
-        if not (mis or ids or lnk):
+        if not (mis or lnk or any(str(x).partition('=')[2] for x in ids)):
             zet('ok', f"{'Het programma is' if n == 1 else f'Alle {n} programma' + chr(39) + 's zijn'} gevonden")
         if adm:
             zet('fout', f"{_lijst(adm)} {'is' if len(adm) == 1 else 'zijn'} beheerder van deze computer", 'Voor een beheerder start Windows nooit een kiosk. Haal het account uit de lokale groep Administrators.')
@@ -500,12 +538,17 @@ def computer_stand(spec: dict, dev: dict, run: dict | None, prof: dict | None) -
             zet('ok', f'De kiosk is gestart met {_lijst(ses)}')
         else:
             zet('wacht', 'Nog niet gezien dat iemand als kiosk is aangemeld', 'Meld aan met een kioskaccount, blijf aangemeld en klik hier op Opnieuw controleren.')
+    a = (spec.get('auto') or {}).get(dev['id'])
+    if a and nu:
+        A.stappen(spec, a, r, zet)
+    if nu and spec.get('beeld'):
+        A.beeld_stap(spec['beeld']['af'], r, zet)
     if str((prof or {}).get('status') or '').lower() == 'conflict':
         zet('fout', 'Intune meldt een conflict', 'Er regelt nog een ander profiel de kiosk of de standaardbrowser op deze computer.')
     s = {x['s'] for x in stap}
     k = 'fout' if 'fout' in s else 'werkt' if s == {'ok'} else 'bijna' if nu and r.get('c') == 'ok' else 'wacht'
     return {'id': dev['id'], 'name': dev.get('deviceName') or dev['id'], 'state': k, 'steps': stap, 'reported': (run or {}).get('lastStateUpdateDateTime') if r else '', 'fresh': bool(r and r.get('n') == spec.get('ronde')),
-            'sync': dev.get('lastSyncDateTime') or ''}
+            'sync': dev.get('lastSyncDateTime') or '', 'auto': a['user'] if a else '', 'key': bool(r and A.vinger(r.get('k')))}
 
 
 # ---------------------------------------------------------------- lezen
@@ -575,6 +618,11 @@ def _kiosken(c: Ctx, f: dict) -> list[dict]:
     return uit
 
 
+def _verouderd(spec: dict) -> bool:
+    """Zou de app deze kiosk nu anders maken dan hij is uitgerold (na een verbetering in de app)?"""
+    return spec['versie'] != maak_xml(spec)[1]
+
+
 def _een_stand(c: Ctx, k: dict, dev: dict, entra: dict) -> dict:
     spec, prof = k['spec'], k['prof']
     r = parallel({'run': lambda: c.g.all(f"{SCRIPTS}/{k['sid']}/deviceRunStates?$expand=managedDevice($select=id,deviceName)"),
@@ -586,8 +634,8 @@ def _een_stand(c: Ctx, k: dict, dev: dict, entra: dict) -> dict:
     leden = [] if 'leden' in mis else [x['id'] for x in r['leden'] if x['type'] == 'device']
     rug = {o: i for i, o in entra.items()}
     lijst = [dev[rug[o]] for o in leden if rug.get(o) in dev]
-    return {'id': k['sid'], 'name': spec['name'], 'spec': spec, 'devices': [computer_stand(spec, d, runs.get(d['id']), profs.get(str(d.get('deviceName') or '').lower())) for d in sorted(lijst, key=lambda d: str(d.get('deviceName')).lower())],
-            'broken': '' if prof else 'Het profiel van deze kiosk is uit Intune verdwenen. Klik op Aanpassen en rol hem opnieuw uit.',
+    return {'id': k['sid'], 'name': spec['name'], 'spec': {x: w for x, w in spec.items() if x != 'auto'}, 'devices': [computer_stand(spec, d, runs.get(d['id']), profs.get(str(d.get('deviceName') or '').lower())) for d in sorted(lijst, key=lambda d: str(d.get('deviceName')).lower())],
+            'outdated': _verouderd(spec), 'broken': '' if prof else 'Het profiel van deze kiosk is uit Intune verdwenen. Klik op Aanpassen en rol hem opnieuw uit.',
             'unread': 'Niet alles was te lezen bij Microsoft: ' + '; '.join(mis.values()) if mis else ''}
 
 
@@ -615,7 +663,7 @@ def kiosk_stand(c: Ctx, b: dict) -> dict:
 def kiosk_keuzes(c: Ctx, b: dict) -> dict:
     """Voor het samenstellen: de programma's en de Windows-computers van deze klant."""
     dev = _probeer(c, lambda: _computers(c))
-    return {'apps': [{'key': k, 'name': x[0], 'group': x[1], 'note': x[5]} for k, x in CATALOGUS.items()], 'files': [{'v': k, 'l': t} for k, t in VERKENNER.items()],
+    return {'apps': [{'key': k, 'name': x[0], 'group': x[1], 'note': x[5], 'web': k in WEB} for k, x in CATALOGUS.items()], 'files': [{'v': k, 'l': t} for k, t in VERKENNER.items()],
             'computers': sorted(({'id': d['id'], 'name': d.get('deviceName') or d['id'], 'user': d.get('userPrincipalName') or '', 'old': bool(_build(d.get('osVersion'))) and _build(d.get('osVersion')) < MIN_BUILD}
                                  for d in dev if d.get('azureADDeviceId')), key=lambda d: d['name'].lower())}
 
@@ -636,6 +684,8 @@ def uit_sjabloon(p: dict) -> dict:
             k = _bekend(pad, aumid if '!' in aumid else '', naam, link)
             if k:
                 x = {'key': k, 'name': CATALOGUS[k][0], 'args': ''}
+                if k == 'whiteboard':
+                    notes.append('Whiteboard: Microsoft is gestopt met de losse app voor Windows. Whiteboard opent nu in een eigen venster van Edge.')
                 if _exe(pad) == 'mspaint.exe':
                     notes.append('Paint: mspaint.exe bestaat niet meer in Windows 11. De app gebruikt nu de Paint van Windows 11.')
             else:
@@ -747,7 +797,9 @@ def _profiel(c: Ctx, spec: dict, gid: str, oud: dict | None) -> str:
     def oma(naam: str, uri: str, waarde: str) -> dict:
         return {'@odata.type': G + 'omaSettingString', 'displayName': naam, 'description': UITLEG, 'omaUri': uri, 'value': waarde}
     body = {'@odata.type': G + 'windows10CustomConfiguration', 'displayName': VOOR + spec['name'], 'description': UITLEG, 'roleScopeTagIds': ['0'],
-            'omaSettings': [oma('AssignedAccess_Configuration', OMA, maak_xml(spec)[0])] + ([oma('Edge als standaardbrowser', OMA_EDGE, _b64(edge_xml()))] if spec['edgeDefault'] else [])}
+            'omaSettings': [oma('AssignedAccess_Configuration', OMA, maak_xml(spec)[0])] + ([oma('Edge als standaardbrowser', OMA_EDGE, _b64(edge_xml()))] if spec['edgeDefault'] else [])
+            # wie vanzelf aanmeldt, moet niet alsnog een pincode instellen (Windows Hello for Business vraagt daar na het aanmelden om)
+            + ([{'@odata.type': G + 'omaSettingBoolean', 'displayName': 'Geen pincode instellen na aanmelden', 'description': UITLEG, 'omaUri': OMA_HELLO.format(c.t.id), 'value': True}] if spec.get('auto') and P.GUID.match(str(c.t.id)) else [])}
     if oud:
         c.g.patch(f"{DC}/{oud['id']}", body)
     pid = oud['id'] if oud else c.g.post(DC, body)['id']
@@ -778,18 +830,27 @@ def _script(c: Ctx, spec: dict, gid: str, sid: str) -> str:
     return sid
 
 
-def _store(c: Ctx, sleutel: str, gid: str) -> None:
-    """Een Store-app die niet standaard op Windows staat, verplicht op de kioskcomputers zetten. Bestaande toewijzingen blijven staan."""
-    pakket, naam = STORE[sleutel]
-    a = next((x for x in c.g.all(APPS + '?$expand=assignments&$top=500') if x.get('packageIdentifier') == pakket), None)
-    al = (a or {}).get('assignments') or []
-    if any(t.get('intent') == 'required' and ((t.get('target') or {}).get('groupId') == gid or 'allDevices' in str((t.get('target') or {}).get('@odata.type'))) for t in al):
-        return
-    aid = a['id'] if a else c.g.post(APPS, {'@odata.type': G + 'winGetApp', 'displayName': naam, 'publisher': 'Microsoft Corporation', 'description': naam + '. ' + UITLEG, 'packageIdentifier': pakket,
-                                            'installExperience': {'@odata.type': 'microsoft.graph.winGetAppInstallExperience', 'runAsAccount': 'system'}})['id']
-    houd = [{'@odata.type': G + 'mobileAppAssignment', **{x: t[x] for x in ('intent', 'target', 'settings') if t.get(x) is not None}} for t in al]
-    houd.append({'@odata.type': G + 'mobileAppAssignment', 'intent': 'required', 'target': {'@odata.type': G + 'groupAssignmentTarget', 'groupId': gid}})
-    K._nog_eens(lambda: c.g.post(f'{APPS}/{aid}/assign', {'mobileAppAssignments': houd}), 9)
+def _whiteboard_weg(c: Ctx, gid: str) -> None:
+    """v2.167.0 zette de Whiteboard-app uit de Store klaar. Die bestaat niet meer en geeft in Intune alleen fouten: onze toewijzing eraf, en onze eigen app weg als niemand hem meer gebruikt.
+    Lukt het niet, dan gaat de rest gewoon door: het is alleen opruimen."""
+    try:
+        _whiteboard_eraf(c, gid)
+    except ApiFout as e:
+        c.L(f'FOUT De oude Whiteboard-app in Intune opruimen lukte niet: {e}')
+
+
+def _whiteboard_eraf(c: Ctx, gid: str) -> None:
+    for a in c.g.all(APPS + '?$expand=assignments&$top=500'):
+        al = a.get('assignments') or []
+        houd = [t for t in al if (t.get('target') or {}).get('groupId') != gid]
+        if a.get('packageIdentifier') != WHITEBOARD_STORE or len(houd) == len(al):
+            continue
+        if not houd and UITLEG in str(a.get('description') or ''):
+            c.g.delete(f"{APPS}/{a['id']}")
+        else:
+            c.g.post(f"{APPS}/{a['id']}/assign", {'mobileAppAssignments': [{'@odata.type': G + 'mobileAppAssignment', **{x: t[x] for x in ('intent', 'target', 'settings') if t.get(x) is not None}} for t in houd]})
+        c.t.weg('in.apps')
+        c.L('De Whiteboard-app uit de Store is niet meer nodig en is weggehaald: Whiteboard opent nu in Edge.')
 
 
 def _oude_weg(c: Ctx, wat: dict, gid: str) -> list[str]:
@@ -824,7 +885,8 @@ def _uitvoeren(c: Ctx, spec: dict, comp: list, oud: dict) -> dict:
     f = _probeer(c, lambda: _basis(c))
     ks = _kiosken(c, f)
     zelf = next((k for k in ks if k['spec']['name'].lower() == spec['name'].lower()), None)
-    spec = {**spec, 'pid': zelf['spec']['pid']} if zelf else spec
+    if zelf:   # vanzelf aanmelden blijft zoals het is, voor computers en accounts die blijven
+        spec = {**spec, 'pid': zelf['spec']['pid'], 'beeld': zelf['spec']['beeld'], 'auto': {d: a for d, a in zelf['spec']['auto'].items() if d in comp and a['user'] in {u['id'] for u in spec['users']}}}
     entra = _entra(c)
     per = {d['id']: d for d in f['dev']}
     leden, weg = {}, []
@@ -848,15 +910,7 @@ def _uitvoeren(c: Ctx, spec: dict, comp: list, oud: dict) -> dict:
     _probeer(c, lambda: _profiel(c, spec, gid, prof))
     klussen.stap(c, 'Controlescript maken', 0.6)
     _probeer(c, lambda: _script(c, spec, gid, zelf['sid'] if zelf else ''))
-    let = []
-    for k in STORE:
-        if any(a['key'] == k for a in spec['apps']):
-            klussen.stap(c, f'{STORE[k][1]} klaarzetten', 0.7)
-            try:
-                _store(c, k, gid)
-            except ApiFout as e:
-                let.append(f'{STORE[k][1]} klaarzetten lukte niet: {str(e)[:150]}')
-                c.L(f'FOUT {STORE[k][1]} klaarzetten: {e}')
+    _whiteboard_weg(c, gid)
     klussen.stap(c, 'Oude profielen', 0.8)
     af = _probeer(c, lambda: _oude_weg(c, oud, gid))
     klussen.stap(c, 'Computers waarschuwen', 0.9)
@@ -864,7 +918,7 @@ def _uitvoeren(c: Ctx, spec: dict, comp: list, oud: dict) -> dict:
     c.t.weg('kiosk.stand', 'kiosk.anderen', 'in.profielen', 'in.apps', 'groepen')
     c.L(f"Kiosk '{spec['name']}' {'bijgewerkt' if zelf else 'aangemaakt'} voor {len(leden)} {'computer' if len(leden) == 1 else 'computers'}.")
     t = f"Uitgerold naar {len(leden)} {'computer' if len(leden) == 1 else 'computers'}, {n} direct gewaarschuwd. Start ze opnieuw op."
-    return {'tekst': ' '.join([t] + ([f'Uitgezet: {_lijst(af)}.'] if af else []) + ([f'Niet in Entra ID en overgeslagen: {_lijst(weg)}.'] if weg else []) + let)}
+    return {'tekst': ' '.join([t] + ([f'Uitgezet: {_lijst(af)}.'] if af else []) + ([f'Niet in Entra ID en overgeslagen: {_lijst(weg)}.'] if weg else []))}
 
 
 @api('kiosk.zet')
@@ -900,13 +954,96 @@ def _leden_intune(c: Ctx, spec: dict) -> list[dict]:
 
 @api('kiosk.controle')
 def kiosk_controle(c: Ctx, b: dict) -> dict:
-    """{id}: elke computer opnieuw laten controleren. Intune draait een script maar één keer; een nieuw ronde-nummer laat het opnieuw draaien."""
+    """{id}: elke computer opnieuw laten controleren. Intune draait een script maar één keer; een nieuw ronde-nummer laat het opnieuw draaien.
+    Maakt de app deze kiosk inmiddels anders (verouderd), dan gaat het profiel meteen mee."""
     spec = _zoek(c, b.get('id'))
+    if _verouderd(spec):
+        prof = next((p for p in _probeer(c, lambda: c.g.all(DC + '?$select=id,displayName')) if p.get('displayName') == VOOR + spec['name']), None)
+        _probeer(c, lambda: _profiel(c, spec, spec['groupId'], prof))
+        _whiteboard_weg(c, spec['groupId'])
     _probeer(c, lambda: _script(c, spec, spec['groupId'], str(b['id'])))
     n = _sync(c, [d['id'] for d in _leden_intune(c, spec)])
     c.t.weg('kiosk.stand')
     c.L(f"Kiosk '{spec['name']}': nieuwe controle gevraagd aan {n} {'computer' if n == 1 else 'computers'}. Dit kan een paar uur duren; na opnieuw opstarten gaat het sneller.")
     return {'done': n}
+
+
+@api('kiosk.aanmelden')
+def kiosk_aanmelden(c: Ctx, b: dict) -> dict:
+    """{id, computers: {computer: account-ID | ''}, passwords: {account-ID: wachtwoord}}: welke computers melden vanzelf aan, en met wie ('' = niet).
+    Het wachtwoord wordt hier per computer versleuteld en verder nergens bewaard of gelogd. Zonder nieuw wachtwoord blijft wat er al stond."""
+    spec = _zoek(c, b.get('id'))
+    namen = {u['id']: u['upn'] for u in spec['users']}
+    ww = {str(k): str(v) for k, v in (b.get('passwords') or {}).items() if v}
+    dev = {d['id']: d.get('deviceName') or d['id'] for d in _leden_intune(c, spec)}
+    runs = _probeer(c, lambda: c.g.all(f"{SCRIPTS}/{b['id']}/deviceRunStates?$expand=managedDevice($select=id,deviceName)"))
+    sleutel = {(x.get('managedDevice') or {}).get('id') or str(x.get('id') or '').rsplit(':', 1)[-1]: str((lees_uitslag(x.get('resultMessage')) or {}).get('k') or '') for x in runs}
+    auto = {d: a for d, a in spec['auto'].items() if d in dev}
+    for d, u in (b.get('computers') or {}).items():
+        if d not in dev or (u and u not in namen):
+            raise ApiFout('Kies computers en accounts van deze kiosk. Vernieuw het scherm en probeer het opnieuw.')
+        oud, fp = auto.get(d), A.vinger(sleutel.get(d))
+        if not u:
+            auto.pop(d, None)
+        elif not (oud and oud['user'] == u and u not in ww and (not fp or fp == oud['fp'])):
+            if not fp:
+                raise ApiFout(f"{dev[d]} heeft nog geen sleutel gemeld. Klik op Opnieuw controleren, start de computer opnieuw op en probeer het daarna nog eens.")
+            if u not in ww:
+                raise ApiFout(f'Vul het wachtwoord van {namen[u]} in.')
+            auto[d] = {'fp': fp, 'user': u, 'blob': A.versleutel(sleutel[d], ww[u])}
+    if auto == spec['auto']:
+        raise ApiFout('Er is niets gewijzigd.')
+    nieuw = {**spec, 'auto': auto}
+    prof = next((p for p in _probeer(c, lambda: c.g.all(DC + '?$select=id,displayName')) if p.get('displayName') == VOOR + spec['name']), None)
+    _probeer(c, lambda: _profiel(c, nieuw, spec['groupId'], prof))
+    _probeer(c, lambda: _script(c, nieuw, spec['groupId'], str(b['id'])))
+    _sync(c, list(dev))
+    c.t.weg('kiosk.stand')
+    aan = [f"{dev[d]} met {namen[a['user']]}" for d, a in auto.items()]
+    c.L(f"Kiosk '{spec['name']}': " + (f"vanzelf aanmelden ingesteld voor {_lijst(aan)}." if aan else 'geen enkele computer meldt nog vanzelf aan.') + ' Start de computers opnieuw op.')
+    return {'on': len(auto)}
+
+
+def _beeld_scripts(c: Ctx, naam: str) -> list[dict]:
+    patroon = re.compile(re.escape(VOOR_BEELD + naam) + r' \([0-9a-f]{12}, deel \d+ van \d+\)')
+    return [s for s in c.g.all(SCRIPTS + '?$select=id,displayName') if patroon.fullmatch(str(s.get('displayName') or ''))]
+
+
+@api('kiosk.achtergrond')
+def kiosk_achtergrond(c: Ctx, b: dict) -> dict:
+    """{id, image: 'data:image/jpeg;base64,...', name} of {id, off: true}: een eigen achtergrond op de computers van deze kiosk."""
+    spec = _zoek(c, b.get('id'))
+    oud = _probeer(c, lambda: _beeld_scripts(c, spec['name']))
+    beeld, nieuw = {}, []
+    if not b.get('off'):
+        m = re.match(r'^data:image/jpeg;base64,([A-Za-z0-9+/=]+)$', str(b.get('image') or ''))
+        if not m:
+            raise ApiFout('Kies een afbeelding.')
+        af, delen = A.beeld_delen(base64.b64decode(m[1]))
+        beeld = {'af': af, 'name': re.sub(r'[^\w .()-]', '', str(b.get('name') or ''))[:80]}
+        zelfde = [s for s in oud if f'({af},' in s['displayName']]
+        compleet = len(zelfde) == len(delen)   # dezelfde afbeelding staat er al helemaal: niet nog eens sturen
+        if compleet:
+            oud = [s for s in oud if s not in zelfde]
+        else:
+            try:
+                for i, t in enumerate(delen, 1):
+                    x = _probeer(c, lambda t=t, i=i: c.g.post(SCRIPTS, {'@odata.type': G + 'deviceManagementScript', 'displayName': f"{VOOR_BEELD}{spec['name']} ({af}, deel {i} van {len(delen)})", 'description': UITLEG,
+                                 'runAsAccount': 'system', 'enforceSignatureCheck': False, 'runAs32Bit': False, 'fileName': f'justdata-achtergrond-{i}.ps1', 'roleScopeTagIds': ['0'],
+                                 'scriptContent': base64.b64encode(t.encode('ascii')).decode('ascii')}))
+                    nieuw.append(x['id'])
+                    _probeer(c, lambda i=x['id']: _toewijzen(c, f'{SCRIPTS}/{i}', 'deviceManagementScriptAssignments', spec['groupId']))
+            except ApiFout:   # niets half achterlaten
+                for i in nieuw:
+                    c.g.delete(f'{SCRIPTS}/{i}')
+                raise
+    _probeer(c, lambda: _script(c, {**spec, 'beeld': beeld}, spec['groupId'], str(b['id'])))
+    for s in oud:
+        _probeer(c, lambda i=s['id']: c.g.delete(f'{SCRIPTS}/{i}'))
+    n = _sync(c, [d['id'] for d in _leden_intune(c, spec)])
+    c.t.weg('kiosk.stand')
+    c.L(f"Kiosk '{spec['name']}': " + (f"achtergrond '{beeld['name']}' klaargezet voor {n} {'computer' if n == 1 else 'computers'}. Start ze opnieuw op." if beeld else 'eigen achtergrond weggehaald. Start de computers opnieuw op.'))
+    return {'parts': len(nieuw)}
 
 
 @api('kiosk.herstart')
@@ -932,6 +1069,8 @@ def kiosk_weg(c: Ctx, b: dict) -> dict:
     dev = _leden_intune(c, spec)
     prof = next((p for p in _probeer(c, lambda: c.g.all(DC + '?$select=id,displayName')) if p.get('displayName') == VOOR + spec['name']), None)
     _probeer(c, lambda: c.g.delete(f"{SCRIPTS}/{b['id']}"))   # eerst het script: dat zou de kiosk er anders weer op zetten
+    for s in _probeer(c, lambda: _beeld_scripts(c, spec['name'])):
+        _probeer(c, lambda i=s['id']: c.g.delete(f'{SCRIPTS}/{i}'))
     if prof:
         _probeer(c, lambda: c.g.delete(f"{DC}/{prof['id']}"))
     _sync(c, [d['id'] for d in dev])

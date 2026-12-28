@@ -1,12 +1,13 @@
 // Microsoft 365 > Apparaten > Kioskcomputers: Windows 11-computers met alleen de gekozen programma's (kiosk.*, v2.167).
 // De computer meldt zelf of het werkt; daarom staat hier per computer wat er goed is en wat er nog moet gebeuren.
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowLeft, ArrowUp, CheckCircle2, CircleAlert, CircleDashed, ClipboardCopy, ClipboardPaste, Download, Import, Laptop, Pencil, Plus, Presentation, RefreshCw, RotateCw, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, CheckCircle2, CircleAlert, CircleDashed, ClipboardCopy, ClipboardPaste, Download, Image as Plaatje, ImageUp, Import, KeyRound, Laptop, Pencil, Plus, Presentation, RefreshCw, RotateCw, Sparkles, Trash2, X } from 'lucide-react';
 import { act, api } from '../api.js';
 import { Msg, ask, askType, openModal, toast } from '../overlays.jsx';
 import { Btn, Check, CheckList, Field, Kies, Leeg, Loading, SearchBox, dt } from '../ui.jsx';
 import { Hero, Kpi } from '../Rijk.jsx';
 import { toonKlus } from '../Klus.jsx';
+import { opMaat } from './Huisstijl.jsx';
 
 const STAAT = { werkt: ['ok', 'Werkt'], bijna: ['deels', 'Staat klaar, meld aan'], wacht: ['mist', 'Wacht op de computer'], fout: ['anders', 'Actie nodig'] };
 const P_IC = { ok: CheckCircle2, fout: CircleAlert, wacht: CircleDashed };
@@ -20,13 +21,14 @@ const kopieer = (t, wat) => navigator.clipboard?.writeText(t).then(() => toast(`
 function Eigen({ close }) {
   const [naam, setNaam] = useState('');
   const [pad, setPad] = useState('');
-  const store = /!/.test(pad);
+  const web = /^https?:/i.test(pad.trim());
+  const store = !web && /!/.test(pad);
   return (<>
-    <h3>Eigen programma toevoegen</h3>
+    <h3>Programma of website toevoegen</h3>
     <Field label="Naam" value={naam} onChange={setNaam} placeholder="Zoals de gebruiker het kent" autoFocus />
-    <Field label="Programma op de computer" value={pad} onChange={setPad} placeholder="C:\Program Files\Naam\programma.exe" />
-    <div className="hint">Het volledige pad naar het .exe-bestand. Weet je het niet? Gebruik dan Lijst van een computer plakken. Bij een app uit de Microsoft Store vul je de AppID in (met een uitroepteken erin).</div>
-    <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn><Btn v="p" icon={Plus} disabled={!naam.trim() || !pad.trim()} onClick={() => close({ key: '', name: naam.trim(), path: store ? '' : pad.trim(), aumid: store ? pad.trim() : '', link: '', args: '' })}>Toevoegen</Btn></div>
+    <Field label="Programma op de computer, of een website" value={pad} onChange={setPad} placeholder="C:\Program Files\Naam\programma.exe of https://www.voorbeeld.nl" />
+    <div className="hint">Het volledige pad naar het .exe-bestand. Weet je het niet? Gebruik dan Lijst van een computer plakken. Bij een app uit de Microsoft Store vul je de AppID in (met een uitroepteken erin). Een website opent in een eigen venster van Edge.</div>
+    <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn><Btn v="p" icon={Plus} disabled={!naam.trim() || !pad.trim()} onClick={() => close({ key: '', name: naam.trim(), path: store || web ? '' : pad.trim(), url: web ? pad.trim() : '', aumid: store ? pad.trim() : '', link: '', args: '' })}>Toevoegen</Btn></div>
   </>);
 }
 
@@ -61,6 +63,7 @@ function Programmas({ keuzes, s, zet }) {
   const eraf = (id) => zet({ apps: s.apps.filter((a) => idVan(a) !== id), taskbar: s.taskbar.filter((x) => x !== id), start: s.start === id ? '' : s.start });
   const schuif = (i, d) => { const l = [...s.apps]; [l[i], l[i + d]] = [l[i + d], l[i]]; zet({ apps: l }); };
   const uitleg = Object.fromEntries(keuzes.apps.map((a) => [a.key, a.note]));
+  const web = (a) => a.url || keuzes.apps.some((x) => x.key === a.key && x.web);
   const groepen = [...new Set(keuzes.apps.map((a) => a.group))];
   const past = (a) => a.name.toLowerCase().includes(q.trim().toLowerCase());
   const eigen = async () => { const a = await openModal((close) => <Eigen close={close} />); if (a) erbij([a]); };
@@ -70,7 +73,7 @@ function Programmas({ keuzes, s, zet }) {
       <SearchBox value={q} onChange={setQ} placeholder="Zoek een programma..." />
       {groepen.map((g) => { const l = keuzes.apps.filter((a) => a.group === g && past(a)); return l.length > 0 && (
         <div key={g} className="kio-groep"><b>{g}</b>{l.map((a) => <Check key={a.key} checked={gekozen.has(a.key)} onChange={(v) => (v ? erbij([{ key: a.key, name: a.name, args: '' }]) : eraf(a.key))}>{a.name}</Check>)}</div>); })}
-      <div className="btns" style={{ marginTop: 12 }}><Btn s icon={Plus} onClick={eigen}>Eigen programma</Btn><Btn s icon={ClipboardPaste} onClick={plak}>Lijst van een computer plakken</Btn></div>
+      <div className="btns" style={{ marginTop: 12 }}><Btn s icon={Plus} onClick={eigen}>Eigen programma of website</Btn><Btn s icon={ClipboardPaste} onClick={plak}>Lijst van een computer plakken</Btn></div>
       <div className="hint">Taakbeheer staat er niet bij: Windows zet dat in een kiosk altijd uit.</div>
     </div>
     <div>
@@ -83,8 +86,8 @@ function Programmas({ keuzes, s, zet }) {
               <button type="button" aria-label={`${a.name} weghalen`} title="Weghalen" onClick={() => eraf(id)}><X size={15} /></button></span></div>
           <div className="kio-opties"><Check checked={s.taskbar.includes(id)} onChange={(v) => zet({ taskbar: v ? [...s.taskbar, id] : s.taskbar.filter((x) => x !== id) })}>Ook op de taakbalk</Check>
             <Check checked={s.start === id} onChange={(v) => zet({ start: v ? id : '' })}>Start vanzelf na aanmelden</Check></div>
-          {s.start === id && <input aria-label="Openen met" value={a.args || ''} onChange={(e) => zet({ apps: s.apps.map((x) => (x === a ? { ...a, args: e.target.value } : x)) })} placeholder={/edge|chrome/.test(a.key) ? 'Website die dan opent, bijvoorbeeld https://www.voorbeeld.nl (mag leeg)' : 'Toevoeging bij het starten (mag leeg)'} />}
-          {!a.key && <small>{a.path || a.paths?.[0] || a.aumid}</small>}{uitleg[a.key] && <small>{uitleg[a.key]}</small>}
+          {s.start === id && !web(a) && <input aria-label="Openen met" value={a.args || ''} onChange={(e) => zet({ apps: s.apps.map((x) => (x === a ? { ...a, args: e.target.value } : x)) })} placeholder={/edge|chrome/.test(a.key) ? 'Website die dan opent, bijvoorbeeld https://www.voorbeeld.nl (mag leeg)' : 'Toevoeging bij het starten (mag leeg)'} />}
+          {!a.key && <small>{a.url || a.path || a.paths?.[0] || a.aumid}</small>}{uitleg[a.key] && <small>{uitleg[a.key]}</small>}
         </li>); })}</ol> : <div className="hint">Kies links minimaal één programma.</div>}
     </div>
   </div>);
@@ -174,6 +177,64 @@ function Proef({ r, close }) {
   </>);
 }
 
+// ---------------------------------------------------------------- vanzelf aanmelden
+function Aanmelden({ k, close }) {
+  const [wie, setWie] = useState(Object.fromEntries(k.devices.map((d) => [d.id, d.auto || ''])));
+  const [ww, setWw] = useState({});
+  const [bezig, setBezig] = useState(false);
+  const anders = k.devices.filter((d) => wie[d.id] !== (d.auto || ''));
+  const nodig = new Set(anders.map((d) => wie[d.id]).filter(Boolean));
+  const accounts = k.spec.users.filter((u) => Object.values(wie).includes(u.id));
+  const klaar = (anders.length > 0 || Object.values(ww).some(Boolean)) && [...nodig].every((u) => ww[u]);
+  const zonder = k.devices.filter((d) => !d.key && !d.auto);
+  const zet = async () => {
+    setBezig(true);
+    const r = await act('kiosk.aanmelden', { id: k.id, computers: wie, passwords: Object.fromEntries(accounts.filter((u) => ww[u.id]).map((u) => [u.id, ww[u.id]])) }, { msg: 'Instellen...' });
+    setBezig(false);
+    if (r) close(true);
+  };
+  return (<>
+    <h3>Vanzelf aanmelden</h3>
+    <div className="hint" style={{ marginTop: 0 }}>De computer start op en meldt zelf aan met het gekozen account. Niemand hoeft een wachtwoord of pincode in te vullen.</div>
+    <div className="kio-aan">{k.devices.map((d) => (<label key={d.id}><b>{d.name}</b>
+      <select value={wie[d.id]} disabled={!d.key && !d.auto} onChange={(e) => setWie({ ...wie, [d.id]: e.target.value })}>
+        <option value="">Niet vanzelf aanmelden</option>{k.spec.users.map((u) => <option key={u.id} value={u.id}>{u.upn}</option>)}</select></label>))}</div>
+    {zonder.length > 0 && <Msg kind="info">{zonder.map((d) => d.name).join(', ')}: nog niet klaar hiervoor. Klik in het vorige scherm op Opnieuw controleren, start opnieuw op en wacht tot de computer zich heeft gemeld.</Msg>}
+    {accounts.map((u) => <Field key={u.id} label={`Wachtwoord van ${u.upn}`} type="password" autoComplete="new-password" value={ww[u.id]} onChange={(v) => setWw({ ...ww, [u.id]: v })} placeholder={nodig.has(u.id) ? '' : 'Leeg laten als het wachtwoord gelijk is gebleven'} />)}
+    {accounts.length > 0 && <Msg kind="info"><b>Goed om te weten</b><ul className="kio-let">
+      <li>Het wachtwoord gaat versleuteld naar de computer. In Intune is het niet te lezen. De app bewaart het niet.</li>
+      <li>Meld op elke computer eerst één keer zelf aan met het account.</li>
+      <li>Het account mag bij het aanmelden geen MFA hoeven te doen. Dat werkt niet met een kiosk.</li>
+      <li>Wie bij de computer kan, kan ook bij dit account. Geef het dus alleen de rechten die nodig zijn.</li>
+      <li>Verandert het wachtwoord, vul het hier dan opnieuw in.</li>
+      <li>Zelf aanmelden als beheerder: meld het account af en houd meteen Shift ingedrukt.</li></ul></Msg>}
+    <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn><Btn v="p" icon={KeyRound} disabled={!klaar || bezig} onClick={zet}>Instellen</Btn></div>
+  </>);
+}
+
+// ---------------------------------------------------------------- achtergrond
+function Achtergrond({ k, close }) {
+  const [b, setB] = useState(null);
+  const [bezig, setBezig] = useState('');
+  const kies = async (e) => {
+    const f = e.target.files?.[0]; e.target.value = '';
+    if (!f) return;
+    setBezig('Afbeelding klaarmaken...');
+    try { setB({ ...await opMaat(f, 3840, 2160, 540, 'cover'), naam: f.name.replace(/\.[^.]+$/, '') }); } catch (x) { toast(x.message, 'e'); }
+    setBezig('');
+  };
+  const stuur = async (body) => { setBezig('Uitrollen...'); const r = await act('kiosk.achtergrond', { id: k.id, ...body }, { msg: 'Uitrollen...' }); setBezig(''); if (r) close(true); };
+  const nu = k.spec.beeld?.af;
+  return (<>
+    <h3>Achtergrond</h3>
+    <div className="hint" style={{ marginTop: 0 }}>Deze afbeelding komt op het bureaublad van {n(k.devices.length, 'computer', 'computers')}. Hij geldt daar voor iedereen die zich aanmeldt. De app maakt hem zelf passend voor grote schermen (4K).</div>
+    {b ? <img className="kio-beeld" src={b.url} alt="Voorbeeld van de achtergrond" /> : <div className="kio-beeld leeg">{bezig || (nu ? `Nu ingesteld: ${k.spec.beeld.name || 'eigen afbeelding'}` : 'Nog geen eigen achtergrond')}</div>}
+    <div className="btns"><label className="btn"><ImageUp size={16} /> {b ? 'Andere afbeelding kiezen' : 'Afbeelding kiezen'}<input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={kies} /></label>
+      {nu && !b && <Btn icon={Trash2} disabled={!!bezig} onClick={() => stuur({ off: true })}>Achtergrond weghalen</Btn>}</div>
+    <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn><Btn v="p" icon={Sparkles} disabled={!b || !!bezig} onClick={() => stuur({ image: b.url, name: b.naam })}>Uitrollen</Btn></div>
+  </>);
+}
+
 // ---------------------------------------------------------------- stand per kiosk
 function Computer({ d }) {
   const [k, l] = STAAT[d.state];
@@ -196,6 +257,8 @@ function Kaart({ k, laad, aanpassen }) {
     const r = await act('kiosk.herstart', { id: k.id, computers: k.devices.map((d) => d.id) }, { msg: 'Opnieuw opstarten...' });
     if (r?.failed.length) toast(`Niet gelukt: ${r.failed.join(', ')}.`, 'e');
   };
+  const aanmelden = async () => { if (await openModal((close) => <Aanmelden k={k} close={close} />, { wide: true })) laad(true); };
+  const achtergrond = async () => { if (await openModal((close) => <Achtergrond k={k} close={close} />, { wide: true })) laad(true); };
   const weg = async () => {
     if (!await askType(`De kiosk '${k.name}' verwijderen? De computers worden na een herstart weer gewone computers. De groep met computers blijft in Entra staan.`, 'VERWIJDER')) return;
     if (await act('kiosk.weg', { id: k.id }, { msg: 'Verwijderen...' })) laad(true);
@@ -203,7 +266,9 @@ function Kaart({ k, laad, aanpassen }) {
   return (<section className="stdi-groep">
     <h3>{k.name}<small>{werkt === k.devices.length && werkt ? 'Werkt op alle computers' : `Werkt op ${werkt} van ${n(k.devices.length, 'computer', 'computers')}`}. {n(k.spec.apps.length, 'programma', "programma's")}, {k.spec.users.map((u) => u.upn).join(', ')}</small></h3>
     <div className="btns kio-knoppen"><Btn icon={RefreshCw} onClick={controle}>Opnieuw controleren</Btn><Btn icon={RotateCw} disabled={!k.devices.length} onClick={herstart}>Opnieuw opstarten</Btn>
-      <Btn icon={Pencil} onClick={() => aanpassen({ edit: true, spec: k.spec, computers: k.devices.map((d) => d.id) })}>Aanpassen</Btn><Btn icon={Trash2} onClick={weg}>Verwijderen</Btn></div>
+      <Btn icon={KeyRound} disabled={!k.devices.length} onClick={aanmelden}>Vanzelf aanmelden</Btn><Btn icon={Plaatje} disabled={!k.devices.length} onClick={achtergrond}>Achtergrond</Btn><Btn icon={Pencil} onClick={() => aanpassen({ edit: true, spec: k.spec, computers: k.devices.map((d) => d.id) })}>Aanpassen</Btn><Btn icon={Trash2} onClick={weg}>Verwijderen</Btn></div>
+    {k.outdated && !k.broken && <Msg kind="info">De app kan deze kiosk nu beter opzetten{k.spec.apps.some((a) => a.key === 'whiteboard') ? ': Whiteboard opent voortaan in Edge, omdat Microsoft met de losse app is gestopt' : ''}. Je keuzes blijven gelijk. Start de computers daarna opnieuw op.
+      <div className="btns" style={{ marginTop: 8 }}><Btn s v="p" icon={Sparkles} onClick={controle}>Bijwerken</Btn></div></Msg>}
     {k.broken && <Msg kind="warn">{k.broken}</Msg>}{k.unread && <Msg kind="warn">{k.unread}</Msg>}
     {k.devices.length ? <div className="stdi-raster">{k.devices.map((d) => <Computer key={d.id} d={d} />)}</div> : <div className="hint">Er staan geen computers in deze kiosk. Klik op Aanpassen om ze te kiezen.</div>}
   </section>);

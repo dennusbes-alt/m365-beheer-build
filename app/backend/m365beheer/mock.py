@@ -1,6 +1,7 @@
 """Testgegevens voor de interface (start met --mock). Maakt geen verbinding met Microsoft."""
 from __future__ import annotations
 
+import functools
 import time
 import uuid
 from types import SimpleNamespace
@@ -1398,6 +1399,17 @@ def _kiosk_ctx(c):
     return x
 
 
+@functools.lru_cache(None)
+def _kiosk_sleutel(i):
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    return base64.b64encode(rsa.generate_private_key(65537, 2048).public_key().public_numbers().n.to_bytes(256, 'big')).decode()
+
+
+def _kiosk_aan(spec, d, n):
+    a = spec['auto'].get(d['id'])
+    return {'k': _kiosk_sleutel(d['id'])} | ({'af': _KI.A.afdruk(a['blob']), 'ai': int(n == 0), 'ab': ['slot=15'] if n == 1 else []} if a else {})
+
+
 def _kiosk_melden(g):
     """Doet na wat de computers terugmelden: de eerste werkt, de tweede mist een programma, bij de derde is het account beheerder, de rest heeft nog niets gemeld."""
     for i, s in g.d['scr'].items():
@@ -1408,7 +1420,7 @@ def _kiosk_melden(g):
         rij = [d for d in g.dev if 'obj-' + d['azureADDeviceId'] in leden]
         s['deviceRunStates'] = [{'id': f"{i}:{d['id']}", 'runState': 'success', 'lastStateUpdateDateTime': datetime.now(timezone.utc).isoformat(), 'managedDevice': {'id': d['id'], 'deviceName': d['deviceName']},
                                  'resultMessage': _KI.UIT + json.dumps({'v': _KI.maak_xml(spec)[1], 'n': spec['ronde'], 'c': 'ok', 'z': 0, 'e': '', 'mis': [len(spec['apps']) - 1] if n == 1 else [], 'lnk': [], 'id': [],
-                                                                        'adm': [0] if n == 2 else [], 'ses': [0] if n == 0 else [], 'wie': [0]})} for n, d in enumerate(rij[:3])]
+                                                                        'adm': [0] if n == 2 else [], 'ses': [0] if n == 0 else [], 'wie': [0], **_kiosk_aan(spec, d, n), **({'bg': spec['beeld']['af']} if spec['beeld'] and n != 1 else {})})} for n, d in enumerate(rij[:3])]
 
 
 def _kiosk(fn):
@@ -1426,7 +1438,7 @@ def _kiosk(fn):
 _KI._opslaan = lambda naam, data: 'C:\\Users\\test\\Downloads\\' + naam
 _KI._uitvoeren = lambda c, *a: (time.sleep(0.4), _KI_DOE(_kiosk_ctx(c), *a))[1]
 for _k, _fn in {'stand': _KI.kiosk_stand, 'keuzes': _KI.kiosk_keuzes, 'overnemen': _KI.kiosk_overnemen, 'lijst': _KI.kiosk_lijst, 'voorbeeld': _KI.kiosk_voorbeeld, 'zet': _KI.kiosk_zet, 'controle': _KI.kiosk_controle,
-                'herstart': _KI.kiosk_herstart, 'weg': _KI.kiosk_weg, 'proef': _KI.kiosk_proef}.items():
+                'herstart': _KI.kiosk_herstart, 'weg': _KI.kiosk_weg, 'aanmelden': _KI.kiosk_aanmelden, 'achtergrond': _KI.kiosk_achtergrond, 'proef': _KI.kiosk_proef}.items():
     API['kiosk.' + _k] = _kiosk(_fn)
 API['std.sleutels'] = lambda c, b: _KS.std_sleutels(_std_ctx(c), b)
 API['std.scherm'] = lambda c, b: (time.sleep(0.4), _KS.std_scherm(_std_ctx(c), b))[1]

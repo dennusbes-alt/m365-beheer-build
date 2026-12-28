@@ -37,7 +37,7 @@ GEBRUIKER_WIJZIGT = {'user.update', 'user.block', 'user.license', 'user.create',
 ONGELDIG = {
     'in.profile.assign': ('in.profielen',), 'in.profile.delete': ('in.profielen',), 'in.profile.new': ('in.profielen',),
     'mstd.zet': ('mstd.stand', 'in.profielen', 'in.apps', 'in.inschrijving'), 'mstd.serie': ('mstd.stand',),
-    'kiosk.zet': ('kiosk.stand', 'in.profielen', 'in.apps', 'groepen'), 'kiosk.weg': ('kiosk.stand', 'in.profielen'), 'kiosk.controle': ('kiosk.stand',),
+    'kiosk.zet': ('kiosk.stand', 'in.profielen', 'in.apps', 'groepen'), 'kiosk.weg': ('kiosk.stand', 'in.profielen'), 'kiosk.controle': ('kiosk.stand',), 'kiosk.aanmelden': ('kiosk.stand',), 'kiosk.achtergrond': ('kiosk.stand',),
     'std.teams.zet': ('std.stand', 'std.teams', 'in.profielen'), 'std.zet': ('std.stand', 'in.profielen', 'in.apps', 'in.inschrijving', 'autopilot'), 'std.sleutels': ('std.stand',), 'std.scherm': ('std.stand', 'in.inschrijving'), 'std.hernoem': ('std.stand',), 'std.terug': ('std.stand', 'in.profielen', 'in.apps', 'autopilot'),
     'in.app.assign': ('in.apps',), 'in.app.delete': ('in.apps',), 'in.app.add': ('in.apps',),
     'in.whfb.set': ('in.inschrijving',), 'in.esp.set': ('in.inschrijving',), 'in.restrict.set': ('in.inschrijving',), 'in.limit.set': ('in.inschrijving',),
