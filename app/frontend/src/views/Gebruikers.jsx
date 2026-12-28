@@ -521,7 +521,14 @@ function BulkBalk({ ids, users, inBeeld, onKlaar, onLeeg, onAlleenBeeld, naKlus 
   };
   const onedrive = async () => {
     if (!await ask(`OneDrive aanmaken voor ${n} gebruiker(s)? Bij gebruikers die al een OneDrive hebben gebeurt er niets.\n\n${namen.slice(0, 10).join('\n')}${n > 10 ? `\n... en ${n - 10} meer` : ''}${let_op}`, 'OneDrive aanmaken')) return;
-    await toonKlus(await act('users.bulkonedrive', { ids }, { msg: 'Starten...' }), { kolommen: [['status', 'Status'], ['url', 'OneDrive'], ['gebruikt', 'Gebruikt']], csv: 'onedrive.csv' });
+    let k = null;
+    try { k = await api('users.bulkonedrive', { ids }, { quiet: true, msg: 'Starten...' }); } catch (e) {
+      if (e.stale) return;
+      if (!e.klantLogin) { toast(e.message, 'e'); return; }
+      if (!await openModal((close) => <OneDriveInlog close={close} tekst={e.message} />)) return;
+      k = await act('users.bulkonedrive', { ids }, { msg: 'Starten...' });
+    }
+    if (k) await toonKlus(k, { kolommen: [['status', 'Status'], ['url', 'OneDrive'], ['gebruikt', 'Gebruikt']], csv: 'onedrive.csv' });
   };
   return (
     <div className="updbalk bulkbalk">
@@ -537,6 +544,22 @@ function BulkBalk({ ids, users, inBeeld, onKlaar, onLeeg, onAlleenBeeld, naKlus 
 }
 
 // ---------------- OneDrive ----------------
+// OneDrive aanmaken kan alleen via de SharePoint-beheertool van Microsoft zelf: daar een keer per klant inloggen (tot de app sluit)
+function OneDriveKnoppen({ klaar }) {
+  const login = async (other) => {
+    if (await act('user.onedrivelogin', { other }, { msg: 'Inloggen bij Microsoft (browser)...' })) klaar();
+  };
+  return (
+    <div className="btns" style={{ marginTop: 10, marginBottom: 0 }}>
+      <Btn s v="p" icon={LogIn} onClick={() => login(false)}>Inloggen met je Justdata-account</Btn>
+      <Btn s icon={LogIn} onClick={() => login(true)}>Ander account, bijvoorbeeld van de klant</Btn>
+    </div>
+  );
+}
+function OneDriveInlog({ close, tekst }) {
+  return <><h2>Eerst inloggen bij Microsoft</h2><p>{tekst}</p><OneDriveKnoppen klaar={() => close(true)} /></>;
+}
+
 function OneDrive({ u }) {
   const [d, setD] = useState(null);
   const [bezig, setBezig] = useState(false);
@@ -556,9 +579,6 @@ function OneDrive({ u }) {
     const t = setTimeout(async () => { await haal(false, true); setWacht((n) => n + 1); }, 15000);
     return () => clearTimeout(t);
   }, [wacht, d?.exists]); // eslint-disable-line react-hooks/exhaustive-deps
-  const klantLogin = async () => {
-    if (await act('spm.klantlogin', {}, { msg: 'Inloggen met het beheeraccount van de klant (browser)...' })) haal(true);
-  };
   const pct = d && d.totalGb ? Math.min(100, (d.usedGb / d.totalGb) * 100) : 0;
   return (
     <>
@@ -566,7 +586,7 @@ function OneDrive({ u }) {
         bijvoorbeeld na het aanmaken van nieuwe gebruikers, en zie je de opslag zoals in het beheercentrum.</p>
       {!d && <Btn v="p" icon={Cloud} disabled={bezig} onClick={() => haal(true)}>{bezig ? 'Bezig...' : 'OneDrive ophalen en zo nodig aanmaken'}</Btn>}
       {bezig && <Loading text="OneDrive ophalen of aanmaken (de eerste keer kan dit even duren)..." />}
-      {fout && !bezig && <Msg kind="warn">{fout.message}{fout.klantLogin && <div style={{ marginTop: 8 }}><Btn s icon={LogIn} onClick={klantLogin}>Inloggen met beheeraccount van de klant</Btn></div>}</Msg>}
+      {fout && !bezig && <Msg kind="warn">{fout.message}{fout.klantLogin && <OneDriveKnoppen klaar={() => haal(true)} />}</Msg>}
       {d && !d.exists && (d.queued
         ? <Msg kind="ok">OneDrive wordt aangemaakt. Dat is meestal binnen enkele minuten klaar; dit scherm kijkt zelf of hij er al is.</Msg>
         : <Msg kind="warn">Deze gebruiker heeft nog geen OneDrive.</Msg>)}

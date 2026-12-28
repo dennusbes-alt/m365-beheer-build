@@ -1384,13 +1384,28 @@ def _mock_onedrive(c, b):
         return {'exists': True, 'url': 'https://voorbeeld-my.sharepoint.com/personal/medewerker', 'usedGb': 0, 'usedMb': 1, 'totalGb': 1024.0, 'deletedGb': 0, 'state': 'normal', 'modified': '', 'created': ''}
     if not b.get('provision') or at:
         return {'exists': False, **({'queued': True} if at else {})}
-    if not _SPM_KLANT['acc']:
-        raise KlantLoginNodig('Microsoft laat je Justdata-account bij deze klant geen OneDrive aanmaken. Log een keer in met een beheeraccount van de klant zelf (alleen deze sessie).', 403)
+    if not _OD_LOGIN.get(c.t.id):
+        raise KlantLoginNodig('Microsoft laat OneDrive alleen aanmaken via zijn eigen SharePoint-beheertool. Log daar een keer in voor deze klant (Gebruikers beheren > gebruiker > OneDrive); dat geldt tot je de app sluit.', 403)
+    if _OD_LOGIN[c.t.id] == 'eigen':   # je Justdata-account geweigerd: ander account kiezen
+        raise KlantLoginNodig('Microsoft weigert dit voor test@justdata.nl. Kies een ander account: een globale beheerder of SharePoint-beheerder van de klant.', 403)
     _OD_MOCK[b['id']] = time.time()
     return {'exists': False, 'queued': True}
 
 
 API['user.onedrive'] = _mock_onedrive
+_OD_LOGIN: dict = {}
+API['user.onedrivelogin'] = lambda c, b: (time.sleep(1), _OD_LOGIN.update({c.t.id: 'klant' if b.get('other') else 'eigen'}), {'account': 'test'})[2]
+_od_bulk = API['users.bulkonedrive']
+
+
+def _mock_odbulk(c, b):
+    if not _OD_LOGIN.get(c.t.id):
+        _mock_onedrive(c, {'id': 'login', 'provision': True})
+    from . import klussen
+    return klussen.start(c, 'OneDrive aanmaken', list(b['ids']), lambda sub, i: (time.sleep(0.3), {'status': 'Wordt aangemaakt'})[1], lambda i: f'Gebruiker {i}')
+
+
+API['users.bulkonedrive'] = _mock_odbulk
 _KS.D.sites = lambda tid, naam: [{'uid': '11111111-2222-4333-8444-555555555555', 'name': 'Testklant'}, {'uid': '11111111-2222-4333-8444-666666666666', 'name': 'Testklant filiaal'}]
 _KS.D.adres = lambda uid: f'https://pinotage.rmm.datto.com/download-agent/windows/{uid}'
 API['std.namen'] = lambda c, b: (time.sleep(0.4), _KS.D.std_namen(_std_ctx(c), b))[1]

@@ -71,6 +71,10 @@ SCOPES = {
 # AADSTS50020 = account bestaat niet in de klant-tenant: GDAP-toegang (AdminAgents) ontbreekt nog; eerst toegang regelen, geen browser
 KOPPELING_CODES = ('AADSTS90099', 'AADSTS650052', 'AADSTS700016', 'AADSTS65001', 'AADSTS90094', 'AADSTS500011', 'AADSTS50020')
 
+# De SharePoint-beheertool van Microsoft zelf (SharePoint Online Management Shell). OneDrive vooraf aanmaken vraagt het interne recht
+# AllProfiles.Manage; dat zit alleen in tokens van deze tool en is voor een eigen app-registratie niet te krijgen.
+SPO_BEHEERTOOL = '9bc3ab49-b65d-410a-85ad-de819febfddc'
+
 SUCCES_HTML = ('<html><head><meta charset="utf-8"><title>Ingelogd</title></head>'
                '<body style="font-family:Segoe UI,Helvetica,sans-serif;background:#f2f6f9;color:#003f6b;text-align:center;padding-top:80px">'
                '<h2>Je bent ingelogd</h2><p>Je kunt dit tabblad sluiten en terug gaan naar Microsoft 365 beheer.</p></body></html>')
@@ -129,6 +133,7 @@ class Auth:
         self.geen_browser = False               # scherm (tv_linux): nooit een losse browser openen
         self.naam: str = ''
         self._memo: dict[tuple[str, str], tuple[str, float]] = {}   # (soort, tenant) -> (token, verloopt)
+        self._spo: dict[str, dict] = {}         # tenant -> aanmelding bij Microsofts SharePoint-beheertool (OneDrive aanmaken)
         self._http_cache: dict = {}                                  # MSAL-discovery, gedeeld door alle klanten
         self._token_sloten: dict[tuple[str, str], threading.Lock] = {}
         self._app_sloten: dict[tuple[str, str], threading.Lock] = {}
@@ -170,8 +175,8 @@ class Auth:
                 self._apps[key] = app
             return app
 
-    def _interactief(self, client: str, tenant: str, scopes: list[str], prompt: str | None = None) -> dict:
-        app = self._app(client, tenant)
+    def _interactief(self, client: str, tenant: str, scopes: list[str], prompt: str | None = None, app=None) -> dict:
+        app = app or self._app(client, tenant)
         if self.geen_browser:   # scherm (tv): aanmelden kan alleen in het venster zelf
             raise AanmeldenNodig(AANMELD_TEKST)
         hint = (self.account or {}).get('username')
@@ -327,6 +332,34 @@ class Auth:
             for k in [k for k in self._memo if k[1] == tenant and k[0].startswith('klant:')]:
                 self._memo.pop(k, None)
 
+    # ---------- Microsofts eigen SharePoint-beheertool (alleen voor OneDrive aanmaken, v2.165.1) ----------
+    # Eigen MSAL-cache, los van de aanmelding van de app: een klantaccount kan zo nooit de gewone aanmelding vervangen. Alleen geheugen.
+    def spo_login(self, tenant: str, host: str, ander: bool = False) -> str:
+        app = msal.PublicClientApplication(SPO_BEHEERTOOL, authority=AUTHORITY + tenant, token_cache=msal.TokenCache(), http_client=_sessie(False))
+        scopes = [host.rstrip('/') + '/.default']
+        res = self._interactief(SPO_BEHEERTOOL, tenant, scopes, prompt='select_account' if ander else None, app=app)
+        wie = (res.get('id_token_claims') or {}).get('preferred_username', '')
+        with self.lock:
+            self._spo[tenant] = {'app': app, 'scopes': scopes, 'wie': wie, 'token': res['access_token'], 'tot': time.time() + int(res.get('expires_in') or 600)}
+        return wie
+
+    def spo_token(self, tenant: str) -> tuple[str, str]:
+        """(token, account) van de beheertool bij deze klant, of ('', '') als daar nog niet mee is ingelogd."""
+        s = self._spo.get(tenant)
+        if not s:
+            return '', ''
+        if s['tot'] - time.time() < 300:
+            acc = (s['app'].get_accounts() or [None])[0]
+            res = s['app'].acquire_token_silent_with_error(s['scopes'], account=acc) if acc else None
+            if not (res and 'access_token' in res):
+                self.spo_vergeet(tenant)
+                return '', ''
+            s.update(token=res['access_token'], tot=time.time() + int(res.get('expires_in') or 600))
+        return s['token'], s['wie']
+
+    def spo_vergeet(self, tenant: str) -> None:
+        self._spo.pop(tenant, None)
+
     def vergeet(self, tenant: str) -> None:
         """Na het koppelen: opgeslagen (mislukte) tokenpogingen voor deze klant wissen."""
         with self.lock:
@@ -348,5 +381,6 @@ class Auth:
             self._app_sloten.clear()
             self.cache = msal.TokenCache()
             self._klantacc = {}
+            self._spo = {}
             self.account = None
             self.home_tenant = ''

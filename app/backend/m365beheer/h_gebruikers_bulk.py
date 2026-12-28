@@ -211,31 +211,43 @@ def _od_profiel(c: Ctx, upn: str, token: str = '') -> None:
     _sp(c, 'POST', '/_api/SP.UserProfiles.ProfileLoader.GetProfileLoader/CreatePersonalSiteEnqueueBulk', json={'emailIDs': [upn]}, token=token)
 
 
-def _od_aanmaken(c: Ctx, uid: str, upn: str) -> str:
-    """OneDrive laten aanmaken; geeft de weg terug die Microsoft accepteerde. Volgorde: de officiele beheeropdracht, de oudere opdracht via het
-    gebruikersprofiel (weigert Microsoft vaak voor een partneraccount), Graph (maakt een ontbrekende OneDrive aan bij het opvragen). Lukt niets
-    met je Justdata-account, dan het beheeraccount van de klant (KlantLoginNodig: de interface biedt inloggen aan)."""
+def _od_sessie(c: Ctx) -> tuple[str, str]:
+    """Token van Microsofts SharePoint-beheertool. OneDrive aanmaken vraagt het interne recht AllProfiles.Manage; dat krijgt een eigen
+    app-registratie nooit, ook niet met een globale beheerder (gezien: 403 met GDAP-account en met klantbeheerder)."""
     from .h_spmappen import KlantLoginNodig
-    klant = c.staat.auth.klant_account(c.t.id)
-    token = (c.staat.auth.token_klant(c.t.id, c.t.sp_admin()) or '') if klant else ''
-    wegen = [('klantaccount', lambda: _od_aanvraag(c, upn, token)), ('klantaccount, via het profiel', lambda: _od_profiel(c, upn, token))] if token else []
-    wegen += [('beheeropdracht', lambda: _od_aanvraag(c, upn)), ('profiel', lambda: _od_profiel(c, upn)),
-              ('Graph', lambda: c.g.get(f'/users/{uid}/drive?$select=id,webUrl'))]
-    laatste = ''
-    for naam, fn in wegen:
+    token, wie = c.staat.auth.spo_token(c.t.id)
+    if not token:
+        raise KlantLoginNodig('Microsoft laat OneDrive alleen aanmaken via zijn eigen SharePoint-beheertool. Log daar een keer in voor deze klant '
+                              '(Gebruikers beheren > gebruiker > OneDrive); dat geldt tot je de app sluit.', 403)
+    return token, wie
+
+
+def _od_aanmaken(c: Ctx, upn: str) -> str:
+    """OneDrive laten aanmaken met de aanmelding bij Microsofts beheertool: de officiele opdracht, anders die via het gebruikersprofiel."""
+    from .h_spmappen import KlantLoginNodig
+    token, wie = _od_sessie(c)
+    fouten = []
+    for naam, fn in (('beheeropdracht', _od_aanvraag), ('profiel', _od_profiel)):
         try:
-            fn()
+            fn(c, upn, token)
             log.info('OneDrive aanmaken bij %s: geaccepteerd (%s)', c.t.naam, naam)
             return naam
         except ApiFout as e:
             log.info('OneDrive aanmaken bij %s: %s niet gelukt (%s): %s', c.t.naam, naam, e.status, str(e)[:200])
-            if naam != 'Graph':
-                laatste = laatste or str(e)
-    zelf = 'Zonder beheerder kan het ook: laat de medewerker een keer OneDrive openen op office.com, dan maakt Microsoft hem direct aan.'
-    if token:
-        raise ApiFout(f'Ook met het account {klant} laat Microsoft dit niet toe. Dat account moet globale beheerder of SharePoint-beheerder zijn. {zelf} (Microsoft: {laatste[:200]})', 403)
-    raise KlantLoginNodig('Microsoft laat je Justdata-account bij deze klant geen OneDrive aanmaken, ook niet met de rol SharePoint-beheerder. '
-                          f'Log een keer in met een beheeraccount van de klant zelf (alleen deze sessie), dan maakt de app hem daarmee aan. {zelf}', 403)
+            fouten.append(e)
+    if any(e.status in (401, 403) for e in fouten):
+        raise KlantLoginNodig(f'Microsoft weigert dit voor {wie or "dit account"}. Kies een ander account: een globale beheerder of SharePoint-beheerder van de klant, '
+                              f'bij voorkeur met een licentie waar SharePoint in zit. Zonder beheerder kan het ook: laat de medewerker een keer OneDrive openen op '
+                              f'office.com, dan maakt Microsoft hem direct aan. (Microsoft: {str(fouten[0])[:200]})', 403)
+    raise fouten[0]
+
+
+@api('user.onedrivelogin')
+def user_onedrivelogin(c: Ctx, b: dict) -> dict:
+    """Een keer inloggen bij Microsofts SharePoint-beheertool voor deze klant. other = zelf een account kiezen, anders je Justdata-account."""
+    wie = c.staat.auth.spo_login(c.t.id, c.t.sp_admin(), bool(b.get('other')))
+    c.L(f'Voor OneDrive ingelogd bij de SharePoint-beheertool van Microsoft met {wie} (alleen deze sessie).')
+    return {'account': wie}
 
 
 def _od_kan(d: dict) -> None:
@@ -249,13 +261,13 @@ def _od_kan(d: dict) -> None:
 @api('user.onedrive')
 def user_onedrive(c: Ctx, b: dict) -> dict:
     """OneDrive-gegevens (adres en opslag, zoals in het beheercentrum). Met provision=True wordt OneDrive aangemaakt als die
-    er nog niet is (_od_aanmaken). Vereist de rol SharePoint Administrator."""
+    er nog niet is (_od_aanmaken, met een eigen aanmelding). Vereist de rol SharePoint Administrator."""
     u = c.g.get(f"/users/{b['id']}?$select=id,userPrincipalName,accountEnabled,assignedPlans") if b.get('provision') or not b.get('upn') else {}
     upn = u.get('userPrincipalName') or b['upn']
     s = _od_site(c, upn)
     if not s and b.get('provision'):
         _od_kan(u)
-        _od_aanmaken(c, b['id'], upn)
+        _od_aanmaken(c, upn)
         c.L(f'OneDrive voor {upn} wordt aangemaakt (meestal binnen enkele minuten klaar).')
         return {'exists': False, 'queued': True}
     if not s:
@@ -272,6 +284,7 @@ def user_onedrive(c: Ctx, b: dict) -> dict:
 def bulk_onedrive(c: Ctx, b: dict) -> dict:
     """OneDrive aanmaken voor meerdere gebruikers (bijv. na het in bulk aanmaken van accounts)."""
     ids = list(b.get('ids') or [])
+    _od_sessie(c)   # nog niet ingelogd: nu vragen, niet per gebruiker een fout
     alle = {u['id']: u for u in C.gebruikers(c)}
 
     def een(sub: Ctx, uid: str) -> dict:
