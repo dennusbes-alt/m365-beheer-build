@@ -8,10 +8,11 @@ import { act, api } from './api.js';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Check, Chip, Loading, SearchBox, SubNav, Vernieuw, Leeg } from './ui.jsx';
 import { Hero } from './Rijk.jsx';
-import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
+import { doorgeven, naast, openBedrijf, openTicket, startTab } from './store.jsx';
 import { naarDatto, naarEdr } from './koppelingen.js';
 import { ExclusieMaken, LicChips, Policies, licentiesWijzigen } from './EdrBeleid.jsx';
 import Analyse from './Analyse.jsx';
+import EdrOpruimen from './EdrOpruimen.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
 
 const KLEUR = { critical: 'r', high: 'o', medium: 'b', low: 'mu', info: 'mu', suppressed: 'mu' };
@@ -111,7 +112,7 @@ function volgTaak(id, wat, n = 0) {
 }
 
 export default function Edr() {
-  const [weergave, setWeergave] = useState(() => (doorgeven.edrApparaat ? 'apparaten' : 'meldingen'));
+  const [weergave, setWeergave] = useState(() => (doorgeven.edrApparaat ? 'apparaten' : startTab('edr', 'meldingen')));
   const [apparaat, setApparaat] = useState(() => { const x = doorgeven.edrApparaat; delete doorgeven.edrApparaat; return x || null; });
   useEffect(() => {   // vanuit Datto RMM: direct het apparaat in EDR
     const z = (e) => { if (e.detail?.hostname) { setApparaat(e.detail.hostname); setWeergave('apparaten'); } };
@@ -120,7 +121,8 @@ export default function Edr() {
   }, []);
   const kop = (
     <SubNav value={weergave} onChange={setWeergave} items={[['meldingen', 'Meldingen', ShieldAlert], ['acties', 'Acties en isolatie', History], ['analyse', 'Analyse', BarChart3],
-      ['apparaten', 'Per klant en apparaat', Laptop], ['policies', 'Policies en exclusions', ShieldCheck], ['uitleg', 'Hoe werkt het?', Info]]} />);
+      ['apparaten', 'Per klant en apparaat', Laptop], ['opruimen', 'Opruimen', Trash2], ['policies', 'Policies en exclusions', ShieldCheck], ['uitleg', 'Hoe werkt het?', Info]]} />);
+  if (weergave === 'opruimen') return <EdrOpruimen kop={kop} openApparaat={(h) => { setApparaat(h); setWeergave('apparaten'); }} />;
   if (weergave === 'policies') return <Policies kop={kop} />;
   if (weergave === 'uitleg') return <EdrUitleg kop={kop} />;
   if (weergave === 'acties') return <Acties kop={kop} openApparaat={(h) => { setApparaat(h); setWeergave('apparaten'); }} naarMelding={(id) => { doorgeven.edrMelding = id; setWeergave('meldingen'); }} />;
@@ -800,7 +802,7 @@ function Apparaten({ kop, gekozen, setGekozen, naarMelding }) {
                       <LicChips l={x.licenses} />
                       {x.isolated && <Chip k="r"><Lock size={11} /> geïsoleerd</Chip>}
                       {x.open > 0 && <Chip k={KLEUR[x.worst] || 'o'}>{x.open}</Chip>}
-                      {x.rmm ? <Chip k="g" title="Ook in Datto RMM">RMM</Chip> : null}
+                      {x.rmm ? <Chip k="g" title="Ook in Datto RMM">RMM</Chip> : x.inRmm === false ? <Chip k="o" title="Deze computer staat niet (meer) in Datto RMM: zie het tabblad Opruimen">niet in RMM</Chip> : null}
                       {!x.active && <Chip k="mu">offline</Chip>}
                     </div>))}</div>}
                 </div>);

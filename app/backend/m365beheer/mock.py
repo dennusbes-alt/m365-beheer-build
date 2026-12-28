@@ -3250,7 +3250,49 @@ def _nep_edr3(methode, pad, sl=None, params=None, body=None, **_kw):
     return _nep_edr2(methode, pad, sl, params, body)
 
 
-_HEDR._req = _nep_edr3
+# v2.166.0: opruimen. Agents die niet meer in RMM staan of lang stil zijn (OUD-LT-xxx staan wel in de nep-RMM)
+def _nep_dagen(n):
+    return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - n * 86400 - 60))
+
+
+for _g in _EDR_AGENTS:
+    _g['heartbeat'] = _nep_dagen(0 if _g['active'] else 2)
+for _i in range(60):
+    _los = _i % 4 == 0          # niet meer in RMM
+    _srv = _i % 20 == 5
+    _EDR_AGENTS.append({'id': f'go{_i}', 'hostname': (f'WEG-{"SRV" if _srv else "LT"}-{_i:03d}' if _los or _srv else f'OUD-LT-{_i:03d}'), 'ipstring': f'10.9.0.{_i + 10}',
+                        'active': _i == 0, 'heartbeat': _nep_dagen((0, 5, 12)[_i // 4 % 3] if _los and _i < 24 else 20 + _i * 6), 'isolated': False,
+                        'locationId': ('l1', 'l3', 'l2')[_i % 3], 'os': 'Windows Server 2016' if _srv else 'Windows 10 Pro', 'licenses': ['EDR', 'AV'],
+                        'data': {'rmmUid': f'verdwenen-{_i}' if _los or _srv else f'oud-{_i}'}})
+_EDR_AGENTS.append({'id': 'gdub', 'hostname': 'KOR-LT-001', 'ipstring': '10.0.0.99', 'active': False, 'heartbeat': _nep_dagen(140), 'isolated': False, 'locationId': 'l1',
+                    'os': 'Windows 10 Pro', 'licenses': ['EDR'], 'data': {'rmmUid': 'oude-registratie'}})
+_EDR_AGENTS.append({'id': 'gels', 'hostname': 'BOS-LT-007', 'ipstring': '10.1.0.77', 'active': False, 'heartbeat': _nep_dagen(45), 'isolated': False, 'locationId': 'l2',
+                    'os': 'Windows 11 Pro', 'licenses': ['EDR'], 'data': {'rmmUid': 'bestaat-niet-meer'}})
+_EDR_AGENTS.append({'id': 'gstuk', 'hostname': 'KOR-PC-RECEPTIE', 'ipstring': '10.0.0.98', 'active': False, 'heartbeat': _nep_dagen(120), 'isolated': False, 'locationId': 'l1',
+                    'os': 'Windows 11 Pro', 'licenses': ['EDR'], 'data': {}})
+_EDR_AGENTS.append({'id': 'gfout', 'hostname': 'FOUT-LT-01', 'ipstring': '10.0.0.97', 'active': False, 'heartbeat': _nep_dagen(200), 'isolated': False, 'locationId': 'l1',
+                    'os': 'Windows 11 Pro', 'licenses': ['EDR'], 'data': {'rmmUid': 'weg-weg'}})
+_EDR_AGENTS[0]['data'] = {'rmmUid': next(d['uid'] for d in _NEP_DEV if d['hostname'] == 'KOR-LT-001')}
+
+
+def _nep_edr4(methode, pad, sl=None, params=None, body=None, **_kw):
+    deel = pad.split('/')   # ['', 'api', 'Agents', id, 'uninstall'?]
+    if len(deel) >= 4 and deel[2] == 'Agents' and (methode == 'DELETE' or deel[-1] == 'uninstall'):
+        time.sleep(0.05)
+        g = next((x for x in _EDR_AGENTS if x['id'] == deel[3]), None)
+        if not g:
+            raise ApiFout('(testmodus) niet gevonden', 404)
+        if g['id'] == 'gfout':
+            raise ApiFout('Datto EDR 500: (testmodus) nagebootste fout', 500)
+        if methode == 'DELETE':
+            _EDR_AGENTS.remove(g)
+            return {'count': 1}
+        g['markedForUninstall'] = True
+        return {}
+    return _nep_edr3(methode, pad, sl, params, body, **_kw)
+
+
+_HEDR._req = _nep_edr4
 
 
 

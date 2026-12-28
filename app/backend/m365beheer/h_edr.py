@@ -345,10 +345,13 @@ def lic_van(g: dict) -> dict:
 
 
 def _vorm_agent(g: dict) -> dict:
+    from .h_edropruim import dagen_stil
     return {'id': str(_v(g, 'id', standaard='')), 'hostname': str(_v(g, 'hostname', 'hostName', 'name', standaard='') or ''),
             'licenses': lic_van(g),
             'ip': str(_v(g, 'ipstring', 'ip', 'ipAddress', standaard='') or ''), 'os': str(_v(g, 'osVersion', 'os', 'operatingSystem', standaard='') or ''),
             'active': bool(_v(g, 'active', standaard=True)), 'lastSeen': _tijd(_v(g, 'heartbeat', 'lastSeen', 'lastCheckIn', standaard='')),
+            'seenDays': dagen_stil(_v(g, 'heartbeat', 'lastSeen', 'lastCheckIn', standaard=None)), 'marked': g.get('markedForUninstall') is True,
+            'rmmUid': str((g.get('data') or {}).get('rmmUid') or '') if isinstance(g.get('data'), dict) else '',
             'isolated': bool(_v(g, 'isolated', 'isIsolated', 'networkIsolated', 'hostIsolated', standaard=False)),
             'version': str(_v(g, 'version', 'agentVersion', standaard='') or ''),
             'targetGroupId': str(_v(g, 'targetGroupId', 'targetId', standaard='') or ''),
@@ -1588,19 +1591,24 @@ def edr_taak(c: Ctx, b: dict) -> dict:
 
 @api('edr.apparaten')
 def edr_apparaten(c: Ctx, b: dict) -> dict:
-    """Alle apparaten met een EDR-agent, per klant (EDR-locatie), met open meldingen, isolatie en het Datto RMM-apparaat."""
+    """{fresh?, freshRmm?}: alle apparaten met een EDR-agent, per klant (EDR-locatie), met open meldingen, isolatie en het Datto
+    RMM-apparaat. Voor het opruimen: seenDays (dagen stil), inRmm (None = Datto RMM gaf geen lijst) en elders (h_edropruim.keur)."""
     _zet_auth(c)
     if not _sleutels():
         return {'configured': False, 'devices': []}
     if 'api' not in _GELOGD:   # de API-beschrijving van deze omgeving één keer op de achtergrond lezen en loggen (licentie-/policypaden)
         from . import h_edrbeleid
         threading.Thread(target=lambda: h_edrbeleid._doc(), daemon=True).start()
+    from . import h_edropruim as O
     with ThreadPoolExecutor(max_workers=4) as ex:
         f_g = ex.submit(_agents, bool(b.get('fresh')))
         f_a = ex.submit(_alerts)
-        f_r = ex.submit(_rmm_kaart)
+        f_r = ex.submit(O.rmm_lijst, bool(b.get('freshRmm')))
         f_l = ex.submit(_locaties)
-        agents, alerts, rmm, loc = f_g.result(), f_a.result(), f_r.result(), f_l.result()
+        agents, alerts, rmm_ruw, loc = f_g.result(), f_a.result(), f_r.result(), f_l.result()
+    from .h_rmm import _dagen_weg
+    rmm = {_host(d['name']): d for d in rmm_ruw or []}
+    stand = O.keur(agents, rmm_ruw, lambda g: _klant(g, None, loc) if g.get('location') or loc.get(g.get('locationId') or '') else '')
     per: dict = {}
     for a in alerts:
         per.setdefault(_host(a['hostname']), []).append(a)
@@ -1608,10 +1616,11 @@ def edr_apparaten(c: Ctx, b: dict) -> dict:
     for g in agents:
         h = _host(g['hostname'])
         open_ = per.get(h, [])
-        r = rmm.get(h)
-        uit.append({**g, 'klant': _klant(g, r, loc), 'open': len(open_), 'worst': next((s for s in ERNST if any(a['severity'] == s for a in open_)), None), 'rmm': r})
+        s = stand[g['id']]
+        r = s['rmm'] and {'uid': s['rmm']['uid'], 'name': s['rmm']['name'], 'site': s['rmm']['site'], 'siteUid': s['rmm']['siteUid'], 'online': s['rmm']['online'], 'seenDays': _dagen_weg(s['rmm'])}
+        uit.append({**g, 'inRmm': s['inRmm'], 'elders': s['elders'], 'klant': _klant(g, r or rmm.get(h), loc), 'open': len(open_), 'worst': next((s for s in ERNST if any(a['severity'] == s for a in open_)), None), 'rmm': r})
     uit.sort(key=lambda x: (x['klant'].lower(), -x['open'], x['hostname'].lower()))
-    return {'configured': True, 'devices': uit, 'at': datetime.now().strftime('%H:%M'),
+    return {'configured': True, 'devices': uit, 'rmmOk': rmm_ruw is not None, 'at': datetime.now().strftime('%H:%M'),
             'counts': {'devices': len(uit), 'klanten': len({x['klant'] for x in uit}), 'withAlerts': sum(1 for x in uit if x['open']),
                        'isolated': sum(1 for x in uit if x['isolated']), 'offline': sum(1 for x in uit if not x['active'])}}
 
