@@ -243,24 +243,39 @@ def _leden(c: Ctx, gid: str) -> dict:
 
 
 def _laptops(c: Ctx) -> list[dict]:
-    """Windows-computers met hun processor. Geeft de lijst die niet, dan per computer vragen (en onthouden: een processor verandert niet)."""
-    dev = c.g.all(BETA + "/deviceManagement/managedDevices?$filter=operatingSystem eq 'Windows'&$select=id,deviceName,userId,lastSyncDateTime,processorArchitecture")
-    leeg = [d['id'] for d in dev if d.get('userId') and str(d.get('processorArchitecture') or 'unknown').lower() == 'unknown'][:400]
+    """Windows-computers met hun processor en wie erop werkt. Wat de lijst niet geeft, per computer vragen (kwartier onthouden)."""
+    lijst = BETA + "/deviceManagement/managedDevices?$filter=operatingSystem eq 'Windows'&$select=id,deviceName,userId,lastSyncDateTime,processorArchitecture"
+    try:
+        dev = c.g.all(lijst + ',usersLoggedOn')
+    except ApiFout as e:
+        if e.status != 400:
+            raise
+        dev = c.g.all(lijst)
+    onbekend = lambda d: str(d.get('processorArchitecture') or 'unknown').lower() == 'unknown'   # noqa: E731
+    leeg = [d['id'] for d in dev if onbekend(d) or not d.get('usersLoggedOn')][:400]
 
     def ophalen() -> dict:
-        r = parallel({i: (lambda i=i: c.g.get(f'{BETA}/deviceManagement/managedDevices/{i}?$select=id,processorArchitecture')) for i in leeg})
-        return {i: str(x.get('processorArchitecture') or '') for i, x in r.items() if not isinstance(x, Exception)}
-    los = c.t.cache('bwp.cpu', ophalen, 6 * 3600) if leeg else {}
+        r = parallel({i: (lambda i=i: c.g.get(f'{BETA}/deviceManagement/managedDevices/{i}?$select=id,processorArchitecture,usersLoggedOn')) for i in leeg})
+        return {i: x for i, x in r.items() if not isinstance(x, Exception)}
+    los = c.t.cache('bwp.los', ophalen, 900) if leeg else {}
     for d in dev:
-        a = str(d.get('processorArchitecture') or '').lower()
-        d['cpu'] = {'arm64': 'arm', 'x64': 'intel', 'x86': 'intel', 'arm': 'intel'}.get(a if a and a != 'unknown' else str(los.get(d['id']) or '').lower(), '')
+        x = los.get(d['id']) or {}
+        d['cpu'] = {'arm64': 'arm', 'x64': 'intel', 'x86': 'intel', 'arm': 'intel'}.get(str((x if onbekend(d) else d).get('processorArchitecture') or '').lower(), '')
+        d['wie'] = wie_werkt(d.get('userId') or '', d.get('usersLoggedOn') or x.get('usersLoggedOn') or [])
     return dev
+
+
+def wie_werkt(ingeschreven: str, aanmeldingen: list) -> list[str]:
+    """Pure functie: gebruikers van een laptop, wie er het laatst inlogde voorop. Het account waarmee de laptop is ingeschreven (Intune: 'primaire gebruiker')
+    is vaak een inschrijfaccount van de beheerder, en zegt dus niets over wie erop werkt. Intune zet de printer neer voor wie inlogt."""
+    op = sorted((x for x in aanmeldingen if x.get('userId')), key=lambda x: str(x.get('lastLogOnDateTime') or ''), reverse=True)
+    return list(dict.fromkeys([x['userId'] for x in op] + ([ingeschreven] if ingeschreven else [])))
 
 
 def lees_rapport(r: dict) -> dict:
     """{device-ID: {state, code}} uit een Intune-rapport (kolomnamen in Schema, rijen in Values)."""
     kol = [str(x.get('Column') or x.get('column') or '') if isinstance(x, dict) else str(x) for x in r.get('Schema') or r.get('schema') or []]
-    uit = {}
+    uit, van = {}, {}
     for rij in r.get('Values') or r.get('values') or []:
         x = dict(zip(kol, rij))
         did = str(x.get('DeviceId') or '').lower()
@@ -273,8 +288,9 @@ def lees_rapport(r: dict) -> dict:
             code = int(x.get('ErrorCode') or 0)
         except (TypeError, ValueError):
             code = 0
-        if did:
-            uit[did] = {'state': s, 'code': code}
+        op = str(x.get('LastModifiedDateTime') or '')
+        if did and op >= van.get(did, ''):   # een laptop kan per gebruiker een regel hebben: de nieuwste telt
+            uit[did], van[did] = {'state': s, 'code': code}, op
     return uit
 
 
@@ -352,15 +368,23 @@ def _stand(c: Ctx) -> dict:
             rap = s['rap']
     per: dict = {}
     for d in r['dev']:
-        if d.get('userId'):
-            per.setdefault(d['userId'], []).append(d)
+        for i in d['wie']:
+            per.setdefault(i, []).append(d)
     lijst = {u['id']: {'id': u['id'], 'name': u.get('displayName') or '', 'upn': u.get('userPrincipalName') or ''} for u in r['users']
              if str(u.get('userType') or 'Member') != 'Guest' and (u.get('assignedLicenses') or u['id'] in per or u['id'] in ja)}
     for i, x in ja.items():   # aangevinkt, maar inmiddels geblokkeerd: wel laten zien
         lijst.setdefault(i, {'id': i, 'name': x['name'], 'upn': x['upn']})
+    namen = {u['id']: u.get('displayName') or '' for u in r['users']}
+
+    def laptop(d: dict, i: str) -> dict:
+        x = laptop_stand(d, i in ja, i in nee, rap.get(str(d['id']).lower()))
+        if d['wie'][0] == i:
+            return {**x, 'current': True, 'by': ''}
+        # een ander logde hier het laatst in: hierop wachten we niet
+        return {**x, **({'state': '', 'text': ''} if x['state'] == 'wacht' else {}), 'current': False, 'by': namen.get(d['wie'][0]) or 'iemand anders'}
     for i, u in lijst.items():
         u['on'] = i in ja
-        u['laptops'] = [laptop_stand(d, i in ja, i in nee, rap.get(str(d['id']).lower())) for d in sorted(per.get(i) or [], key=lambda d: str(d.get('deviceName')).lower())]
+        u['laptops'] = sorted((laptop(d, i) for d in per.get(i) or []), key=lambda x: (not x['current'], x['name'].lower()))
     return {'intune': True, 'printer': PRINTER, 'model': MODEL, 'unread': ongelezen, 'users': sorted(lijst.values(), key=lambda u: u['name'].lower()),
             'app': {'id': app['id'], 'ready': klaar, 'width': spec['w'], 'height': spec['h'], 'driver': spec['drv'], 'outdated': spec['r'] != REV} if app else None}
 
@@ -464,7 +488,7 @@ def _moet(c: Ctx) -> tuple[dict, dict]:
 
 def _wek(c: Ctx, wie: set) -> int:
     """De ARM-laptops van deze gebruikers vragen om nu bij Intune te kijken."""
-    ids = [d['id'] for d in _laptops(c) if d.get('userId') in wie and d['cpu'] != 'intel']
+    ids = [d['id'] for d in _laptops(c) if wie & set(d['wie']) and d['cpu'] != 'intel']
     r = parallel({i: (lambda i=i: c.g.post(f'/deviceManagement/managedDevices/{i}/syncDevice')) for i in ids}) if ids else {}
     return sum(not isinstance(x, Exception) for x in r.values())
 

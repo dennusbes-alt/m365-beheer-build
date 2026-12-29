@@ -260,7 +260,7 @@ class NepIntune:
         if (r := self._win32('GET', p)) is not None:
             return r
         if '/managedDevices/' in p and 'processorArchitecture' in p:
-            return next({'id': d['id'], 'processorArchitecture': d.get('cpu', 'unknown')} for d in self.dev if f"/{d['id']}?" in p)
+            return next({'id': d['id'], 'processorArchitecture': d.get('cpu', 'unknown'), 'usersLoggedOn': d.get('usersLoggedOn') or []} for d in self.dev if f"/{d['id']}?" in p)
         if 'mobileDeviceManagementPolicies' in p:
             return {'value': [{'id': '0000000a-0000-0000-c000-000000000000', 'appliesTo': self.mdm, 'includedGroups': []}]}
         if 'deviceRegistrationPolicy' in p:

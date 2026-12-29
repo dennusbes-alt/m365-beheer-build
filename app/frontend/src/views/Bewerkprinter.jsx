@@ -51,12 +51,12 @@ function Formaat({ app, close }) {
 }
 
 function Laptops({ l }) {
-  if (!l.length) return <span className="bwp-geen">geen Windows-laptop in Intune</span>;
+  if (!l.length) return <span className="bwp-geen">nog geen laptop bekend bij Intune</span>;
   return l.map((d) => {
     const [I, k] = STAAT[d.state] || [Laptop, ''];
     const cpu = d.cpu === 'arm' ? 'ARM' : d.cpu === 'intel' ? 'Intel/AMD' : 'processor onbekend';
     return (<span key={d.id} className={`bwp-lt ${k}`} title={d.seen ? `Laatst gezien door Intune: ${dt(d.seen)}` : undefined}>
-      <I size={15} /><span><b>{d.name}</b> <small>{cpu}</small>{d.text && <em>{d.text}{d.state === 'wacht' && d.seen ? ` (laatst gezien ${dt(d.seen)})` : ''}</em>}</span></span>);
+      <I size={15} /><span><b>{d.name}</b> <small>{cpu}{d.current ? '' : `, nu in gebruik bij ${d.by}`}</small>{d.text && <em>{d.text}{d.state === 'wacht' && d.seen ? ` (laatst gezien ${dt(d.seen)})` : ''}</em>}</span></span>);
   });
 }
 
@@ -69,7 +69,7 @@ export default function Bewerkprinter() {
   const [bezig, setBezig] = useState(false);
   const laad = (fresh = true) => api('prt.bw.stand', { fresh }, { quiet: true }).then((r) => { setD(r); setFout(''); }).catch((e) => setFout(e.message));
   useEffect(() => { laad(false); }, []);
-  const arm = (u) => u.laptops.some((l) => l.cpu !== 'intel');
+  const arm = (u) => u.laptops.some((l) => l.current && l.cpu !== 'intel');
   const users = useMemo(() => d?.users || [], [d]);
   const filter = toon || (users.some(arm) ? 'arm' : 'alle');
   const lijst = useMemo(() => {

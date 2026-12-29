@@ -1455,6 +1455,7 @@ def _bw_ctx(c):
             x.g.mensen.append({'id': uid, 'displayName': u['name'], 'userPrincipalName': u['upn'], 'userType': 'Member', 'assignedLicenses': [{}]})
             if i < len(x.g.dev):
                 x.g.dev[i].update(userId=uid, cpu=['arM64', 'arM64', 'x64', 'arM64', 'x64', 'arM64'][i])
+        x.g.dev[5]['usersLoggedOn'] = [{'userId': x.g.mensen[i]['id'], 'lastLogOnDateTime': d} for i, d in ((5, '2026-12-01T09:00:00Z'), (7, '2026-12-28T09:00:00Z'))]
     return x
 
 
@@ -1464,7 +1465,7 @@ def _bw(fn):
         x = _bw_ctx(c)
         if fn is _BW.bw_stand:   # eerste laptop klaar, tweede mislukt op het formaat, de rest wacht nog
             leden = [m['id'] for g in x.g.d['groepen'].values() if g['displayName'] == _BW.JA for m in g.get('lid') or []]
-            rij = [d for d in x.g.dev if d.get('userId') in leden and d.get('cpu') == 'arM64']
+            rij = [d for d in x.g.dev if d.get('userId') in leden and not d.get('usersLoggedOn') and d.get('cpu') == 'arM64']
             x.g.rapport = [(d['id'], [1, 2][n], [0, 75][n]) for n, d in enumerate(rij[:2])]
         return fn(x, b)
     return doe
