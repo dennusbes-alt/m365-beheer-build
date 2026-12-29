@@ -1373,7 +1373,7 @@ for _k, _fn in {'mstd.stand': _MS.mstd_stand, 'mstd.zet': _MS.mstd_zet, 'mstd.se
                 'mstd.ade.start': _MA.ade_start, 'mstd.ade.token': _MA.ade_token, 'mstd.ade.sync': _MA.ade_sync}.items():
     API[_k] = (lambda fn: lambda c, b: (time.sleep(0.4), fn(_mac_ctx(c), b))[1])(_fn)
 from . import h_printbeheer as _HPB0  # noqa: E402
-_HPB_ECHT = {k: getattr(_HPB0, k) for k in ('_groep_leden', '_lid', '_bestaande_ids')}
+_HPB_ECHT = {k: getattr(_HPB0, k) for k in ('_groep_leden', '_lid', '_bestaande_ids', '_groep_op_naam', '_groep_weg')}
 # Kioskcomputers (v2.167): zelfde nagebootste Intune, met het Windows 10-sjabloon dat op Windows 11 niet werkt. Computers melden zich na elkaar.
 from . import h_kiosk as _KI  # noqa: E402
 _KI_DOE = _KI._uitvoeren
@@ -1440,6 +1440,39 @@ _KI._uitvoeren = lambda c, *a: (time.sleep(0.4), _KI_DOE(_kiosk_ctx(c), *a))[1]
 for _k, _fn in {'stand': _KI.kiosk_stand, 'keuzes': _KI.kiosk_keuzes, 'overnemen': _KI.kiosk_overnemen, 'lijst': _KI.kiosk_lijst, 'voorbeeld': _KI.kiosk_voorbeeld, 'zet': _KI.kiosk_zet, 'controle': _KI.kiosk_controle,
                 'herstart': _KI.kiosk_herstart, 'weg': _KI.kiosk_weg, 'aanmelden': _KI.kiosk_aanmelden, 'achtergrond': _KI.kiosk_achtergrond, 'proef': _KI.kiosk_proef}.items():
     API['kiosk.' + _k] = _kiosk(_fn)
+# Bewerkprinter (v2.169): zelfde nagebootste Intune, met een paar ARM-laptops. Na het aanvinken melden de laptops zich na elkaar.
+from . import h_bewerkprinter as _BW  # noqa: E402
+_BW_DOE = _BW._klaarzetten
+_BW._put = lambda s, url, data, kop, slaap=None: (time.sleep(0.15), 201)[1]
+_BW.keur_zip = lambda data: '11.1.1.28366'
+
+
+def _bw_ctx(c):
+    x = _std_ctx(c)
+    if not x.g.mensen:
+        for i, u in enumerate(_users(_dom())[:14]):
+            uid = str(uuid.uuid5(uuid.NAMESPACE_DNS, u['upn']))
+            x.g.mensen.append({'id': uid, 'displayName': u['name'], 'userPrincipalName': u['upn'], 'userType': 'Member', 'assignedLicenses': [{}]})
+            if i < len(x.g.dev):
+                x.g.dev[i].update(userId=uid, cpu=['arM64', 'arM64', 'x64', 'arM64', 'x64', 'arM64'][i])
+    return x
+
+
+def _bw(fn):
+    def doe(c, b):
+        time.sleep(0.4)
+        x = _bw_ctx(c)
+        if fn is _BW.bw_stand:   # eerste laptop klaar, tweede mislukt op het formaat, de rest wacht nog
+            leden = [m['id'] for g in x.g.d['groepen'].values() if g['displayName'] == _BW.JA for m in g.get('lid') or []]
+            rij = [d for d in x.g.dev if d.get('userId') in leden and d.get('cpu') == 'arM64']
+            x.g.rapport = [(d['id'], [1, 2][n], [0, 75][n]) for n, d in enumerate(rij[:2])]
+        return fn(x, b)
+    return doe
+
+
+_BW._klaarzetten = lambda c, *a: _BW_DOE(SimpleNamespace(**vars(_bw_ctx(c)), _stap=getattr(c, '_stap', None)), *a)
+for _k, _fn in {'stand': _BW.bw_stand, 'gebruikers': _BW.bw_gebruikers, 'formaat': _BW.bw_formaat, 'weg': _BW.bw_weg}.items():
+    API['prt.bw.' + _k] = _bw(_fn)
 API['std.sleutels'] = lambda c, b: _KS.std_sleutels(_std_ctx(c), b)
 API['std.scherm'] = lambda c, b: (time.sleep(0.4), _KS.std_scherm(_std_ctx(c), b))[1]
 _OD_MOCK: dict = {}   # OneDrive aanmaken (v2.164.3): eerst inloggen met het klantaccount, daarna in de wachtrij, na 8 seconden klaar

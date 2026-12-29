@@ -1,12 +1,13 @@
 // Microsoft 365 > Apparaten > Printers: status en uitrol (prt.*, v2.146). Universal Print + printserver (Datto) in één overzicht,
 // problemen met uitleg en een knop 'Oplossen', printers per gebruikers- of apparaatgroep uitrollen via Intune, en op één computer zetten.
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Cloud, Info, Laptop, MapPin, Monitor, Pencil, Plus, Printer, RefreshCw, Send, Server, Trash2, Users, Wrench, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Cloud, Info, Laptop, MapPin, Monitor, Pencil, Plus, Printer, RefreshCw, Send, Server, Tag, Trash2, Users, Wrench, XCircle } from 'lucide-react';
 import { act, api } from '../api.js';
 import { Msg, ask, openModal, toast } from '../overlays.jsx';
 import { Btn, CheckList, Chip, Loading, Tabs, dt } from '../ui.jsx';
-import { useApp } from '../store.jsx';
+import { startTab, useApp } from '../store.jsx';
 import { KlantLogin } from './Printen.jsx';
+import Bewerkprinter from './Bewerkprinter.jsx';
 
 const SOORT = { 'up-direct': ['Universal Print (direct)', Cloud], 'up-connector': ['Universal Print via printserver', Cloud], server: ['Printserver', Server], lokaal: ['Uitgelezen bij de computers (Datto)', Monitor] };
 const NIV = { err: [XCircle, 'r', 'Fout'], warn: [AlertTriangle, 'o', 'Aandacht'], info: [Info, 'b', 'Info'], ok: [CheckCircle2, 'g', 'In orde'] };
@@ -17,7 +18,7 @@ const ViaBadge = ({ via, title }) => (via ? <span className={`prb-via ${via}`} t
 export default function Printers() {
   const app = useApp();
   const [d, setD] = useState(null);
-  const [tab, setTab] = useState('status');
+  const [tab, setTab] = useState(() => startTab('printers', 'status'));
   const [bezig, setBezig] = useState('');
   const tm = useRef(null);
   const laad = (fresh) => api('prt.status', { fresh: !!fresh }, { quiet: true }).then((r) => { setD(r); if (!r.printers.length && !r.server) setTab((t) => (t === 'status' ? 'computers' : t)); }).catch((e) => setD({ error: e.message }));
@@ -26,8 +27,10 @@ export default function Printers() {
     clearTimeout(tm.current);
     if (d?.serverState?.running) tm.current = setTimeout(() => laad(false), 4000);
   }, [d]);
+  // de bewerkprinter staat los van de andere printers: ook te gebruiken als hun status niet te lezen is
+  if (tab === 'bewerk' && d?.error) return <div className="prb"><Kop laad={laad} /><Bewerkprinter /></div>;
   if (!d) return <Loading text="Printers ophalen..." />;
-  if (d.error) return <><Kop laad={laad} /><Msg kind="err">{d.error}</Msg></>;
+  if (d.error) return <><Kop laad={laad} /><Msg kind="err">{d.error}</Msg><Btn s icon={Tag} onClick={() => setTab('bewerk')}>Naar de bewerkprinter voor labels</Btn></>;
 
   const controle = async () => { if (await act('prt.server.controle', {}, { msg: 'Printserver controleren via Datto...' })) laad(false); };
   const oplossen = async (f) => {
@@ -70,13 +73,14 @@ export default function Printers() {
       {d.rolloutError && <Msg kind="warn">Uitrol via Intune is niet te lezen: {d.rolloutError}</Msg>}
       {d.upError?.startsWith('KLANTLOGIN: ') && <KlantLogin tekst={'Universal Print: ' + d.upError.slice(12) + ' Printers bij de computers werkt los daarvan via Datto RMM.'} klaar={() => laad(true)} />}
       {d.upError && !d.upError.startsWith('KLANTLOGIN: ') && <div className="hint" style={{ margin: 0 }}>Universal Print is bij deze klant niet beschikbaar ({d.upError.replace(/^TOESTEMMING: /, '')}). Printers bij de computers werkt via Datto RMM.</div>}
-      <Tabs value={tab} onChange={(t) => { setTab(t); if (t === 'groepen') laad(false); }} tabs={[['computers', 'Bij de computers', Monitor], ['status', 'Status', Printer], ['problemen', `Problemen (${d.problems.length})`, Wrench], ['groepen', 'Groepen en uitrol', Users], ['server', 'Printserver', Server]]} />
+      <Tabs value={tab} onChange={(t) => { setTab(t); if (t === 'groepen') laad(false); }} tabs={[['computers', 'Bij de computers', Monitor], ['status', 'Status', Printer], ['problemen', `Problemen (${d.problems.length})`, Wrench], ['groepen', 'Groepen en uitrol', Users], ['server', 'Printserver', Server], ['bewerk', 'Bewerkprinter', Tag]]} />
       {tab === 'status' && <div className="prb-kaarten">{d.printers.map((p) => <Kaart key={p.key} p={p} d={d} oplossen={oplossen} laad={laad} />)}
         {!d.printers.length && <div className="hint">Geen printers gevonden in Universal Print{d.server ? ' en nog geen controle van de printserver' : ''}.</div>}</div>}
       {tab === 'problemen' && <Problemen lijst={d.problems} oplossen={oplossen} />}
       {tab === 'groepen' && <Groepen d={d} laad={laad} />}
       {tab === 'server' && <PrintServer d={d} laad={laad} controle={controle} />}
       {tab === 'computers' && <BijComputers />}
+      {tab === 'bewerk' && <Bewerkprinter />}
     </div>);
 }
 

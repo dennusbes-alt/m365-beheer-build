@@ -5903,3 +5903,17 @@ button.prb-tegel:not(:disabled) { cursor: pointer; }
 .kio-voet { position: sticky; bottom: -50px; z-index: 3; display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; background: #fff; border: 1px solid var(--bd); border-radius: 6px; padding: 11px 16px; max-width: 1100px; box-sizing: border-box; box-shadow: 0 -4px 14px rgba(6, 38, 61, .08) } .kio-voet > span { color: var(--mu); font-size: 13.5px }
 .kio-stappen { margin: 10px 0; padding-left: 20px; display: grid; gap: 10px; line-height: 1.5; font-size: 14px } .kio-stappen b { overflow-wrap: anywhere } .kio-let { margin: 6px 0 0; padding-left: 18px } .kio-knoppen { margin-bottom: 12px } .kio-tijd { color: var(--mu); font-size: 12.5px; margin-left: auto; text-align: right; padding-top: 4px }
 @media (max-width: 860px) { .kio-twee { grid-template-columns: minmax(0, 1fr) } }
+
+/* v2.169: bewerkprinter voor labels (Printers > Bewerkprinter) */
+.bwp-start { max-width: 640px } .bwp-start p { margin: 4px 0 14px; line-height: 1.55 }
+.bwp-pad { display: flex; gap: 8px } .bwp-pad input { flex: 1; min-width: 0 }
+.bwp-maat { display: grid; grid-template-columns: repeat(2, minmax(0, 160px)); gap: 14px; margin-top: 12px }
+.bwp-kop { display: flex; align-items: center; gap: 10px 12px; flex-wrap: wrap; margin-bottom: 14px } .bwp-kop > svg { color: #1b7ea9; flex: none }
+.bwp-kop > div:first-of-type { flex: 1; min-width: 220px } .bwp-kop b { display: block; color: var(--navy) } .bwp-kop div > span { font-size: 13px; color: #56606e }
+.bwp-filter { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px } .bwp-filter > :first-child { flex: 1; min-width: 220px } .bwp-filter [role=radiogroup] { display: flex; gap: 6px; flex-wrap: wrap }
+.bwp-lijst { max-height: none } .bwp-lijst .li { align-items: center; cursor: pointer } .bwp-lijst .li.empty { cursor: default } .bwp-lijst .li.gewijzigd { background: #eef7fb }
+.bwp-lijst .m { flex: 1 1 40% } .bwp-lts { flex: 1 1 60%; display: grid; gap: 6px; font-size: 13px; min-width: 0 } .bwp-geen { color: #6b7280 }
+.bwp-lt { display: flex; gap: 8px; align-items: flex-start; color: #56606e; min-width: 0 } .bwp-lt > svg { flex: none; margin-top: 2px } .bwp-lt > span { min-width: 0; overflow-wrap: anywhere } .bwp-lt b { color: #323841 } .bwp-lt em { display: block; font-style: normal }
+.bwp-lt.ok > svg, .bwp-lt.ok em { color: #1f7a45 } .bwp-lt.fout > svg, .bwp-lt.fout em { color: #b3261e } .bwp-lt.wacht > svg, .bwp-lt.wacht em { color: #8a5a00 }
+.bwp-voet { position: sticky; bottom: 0; z-index: 3; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: #fff; border: 1px solid var(--bd); border-radius: 6px; padding: 12px 14px; margin-top: 12px; box-shadow: 0 -4px 14px rgb(0 63 107 / .08) } .bwp-voet > span { flex: 1; min-width: 200px; font-weight: 700; color: var(--navy) }
+@media (max-width: 720px) { .bwp-lijst .li { flex-wrap: wrap } .bwp-lts { flex-basis: 100%; padding-left: 28px } }

@@ -40,6 +40,7 @@ class NepIntune:
             'esp': {'@odata.type': G + 'windows10EnrollmentCompletionPageConfiguration', 'id': 'esp', 'priority': 0, 'showInstallationProgress': False},
             'bep': {'@odata.type': G + 'deviceEnrollmentPlatformRestrictionsConfiguration', 'id': 'bep', 'priority': 0, 'windowsRestriction': {'platformBlocked': False, 'personalDeviceEnrollmentBlocked': True}}}
         self.dev, self.keys, self.rollen, self.wachtrij = [], [], {}, []
+        self.rapport, self.mensen = [], []
         self._mac_begin()
         if not bestaand:
             return
@@ -97,6 +98,38 @@ class NepIntune:
                 raise ApiFout(tekst, st)
         if m != 'GET':
             self.gedaan.append((m, p, body))
+
+    # ---- Win32-app met inhoud (v2.169): inhoud, bestand, uploadadres, vastleggen; pas daarna is de app te publiceren en toe te wijzen
+    opslag = 'https://opslag.voorbeeld.test/pakket?sig=geheim'
+
+    def _win32(self, m: str, p: str, body=None):
+        if m == 'POST' and 'AppInstallationStatusReport' in p:
+            rijen = self.rapport[body['skip']:body['skip'] + body['top']]
+            return {'TotalRowCount': len(self.rapport), 'Schema': [{'Column': k} for k in ('DeviceId', 'InstallState', 'ErrorCode')], 'Values': [list(x) for x in rijen]}
+        x = re.search(r'/mobileApps/([^/]+)/microsoft\.graph\.win32LobApp/contentVersions(?:/(\d+)/files(?:/([^/]+)(/commit|/renewUpload)?)?)?$', p)
+        if not x:
+            return None
+        app, (cv, f, daad) = self._een('apps', x[1]), x.groups()[1:]
+        inhoud = app.setdefault('_inhoud', {})
+        if not cv:
+            nr = str(len(inhoud) + 1)
+            inhoud[nr] = {}
+            return {'id': nr}
+        if not f:
+            inhoud[cv]['f1'] = {**body, 'id': 'f1', 'uploadState': 'azureStorageUriRequestPending'}
+            return copy.deepcopy(inhoud[cv]['f1'])
+        b = inhoud[cv][f]
+        if daad == '/commit':
+            b.update(uploadState='commitFilePending', sleutels=body['fileEncryptionInfo'])
+            return {}
+        if daad == '/renewUpload':
+            b['uploadState'] = 'azureStorageUriRenewalPending'
+            return {}
+        uit = copy.deepcopy(b)
+        if b['uploadState'].endswith('Pending'):   # de volgende keer klaar
+            b['uploadState'] = b['uploadState'].replace('Pending', 'Success')
+            b['azureStorageUri'] = self.opslag
+        return uit
 
     def _een(self, soort: str, oid: str) -> dict:
         if oid not in self.d[soort]:
@@ -191,6 +224,8 @@ class NepIntune:
             return self.sku
         if soort == '/deviceManagement/managedDevices':
             return copy.deepcopy(self.dev)
+        if soort == '/users':
+            return copy.deepcopy(self.mensen)
         if soort == '/informationProtection/bitlocker/recoveryKeys':
             return self.keys
         if sub == 'settings':
@@ -222,6 +257,10 @@ class NepIntune:
         self._check('GET', p)
         if (r := self._apple('GET', p)) is not None:
             return r
+        if (r := self._win32('GET', p)) is not None:
+            return r
+        if '/managedDevices/' in p and 'processorArchitecture' in p:
+            return next({'id': d['id'], 'processorArchitecture': d.get('cpu', 'unknown')} for d in self.dev if f"/{d['id']}?" in p)
         if 'mobileDeviceManagementPolicies' in p:
             return {'value': [{'id': '0000000a-0000-0000-c000-000000000000', 'appliesTo': self.mdm, 'includedGroups': []}]}
         if 'deviceRegistrationPolicy' in p:
@@ -236,6 +275,8 @@ class NepIntune:
             return {'value': [g for i, g in self.d['groepen'].items() if i in body['ids']]}
         self._check('POST', p, body)
         if (r := self._apple('POST', p, body)) is not None:
+            return r
+        if (r := self._win32('POST', p, body)) is not None:
             return r
         if p.endswith('/deviceCompliancePolicies') and not body.get('scheduledActionsForRule'):   # net als Microsoft
             raise ApiFout('Compliance policy must have at least one block action', 400)
@@ -261,6 +302,8 @@ class NepIntune:
                 self.d[soort][oid] = {**copy.deepcopy(body), 'id': oid, 'assignments': []}
                 return copy.deepcopy(self.d[soort][oid])
             x = self._een(soort, oid)
+            if sub == 'assign' and '_inhoud' in x and not x.get('committedContentVersion'):   # net als Microsoft
+                raise ApiFout('The app is not published.', 400)
             if sub == 'assign':
                 x['assignments'] = copy.deepcopy(body.get('assignments') or body.get('mobileAppAssignments') or body.get('deviceManagementScriptAssignments') or [])
             elif sub == 'assignments':
