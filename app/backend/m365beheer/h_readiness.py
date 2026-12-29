@@ -9,7 +9,6 @@ Verwijzingen bij NEN 7510 gaan naar de beheersmaatregelen van NEN 7510-2:2024 (z
 from __future__ import annotations
 
 import re
-from html import escape
 
 from . import common as C
 from . import h_compliance as HC
@@ -29,12 +28,8 @@ GOED = {'ok': 1.0, 'warn': 0.5, 'err': 0.0}
 # =====================================================================================================
 
 def _sp_tenant(c: Ctx) -> dict:
-    from .h_sharepoint import _sp
-    velden = 'SharingCapability,DefaultSharingLinkType,DefaultLinkPermission,OneDriveSharingCapability,RequireAnonymousLinksExpireInDays'
-    try:
-        return _sp(c, 'GET', f'/_api/SPO.Tenant?$select={velden}').json()
-    except ApiFout:
-        return _sp(c, 'GET', '/_api/SPO.Tenant').json()
+    from .h_sharepoint import tenant_lees
+    return tenant_lees(c)
 
 
 def _exo(c: Ctx) -> dict:
@@ -97,20 +92,8 @@ def _feiten(c: Ctx) -> dict:
 
 def _sp_zet(c: Ctx, **waarden: int) -> None:
     """Tenantinstellingen van SharePoint wijzigen (zoals Set-SPOTenant), via de CSOM-beheer-API."""
-    from .h_sharepoint import TENANT_TYPE, _sp
-    acties = ''.join(f'<SetProperty Id="{10 + i}" ObjectPathId="1" Name="{k}"><Parameter Type="Enum">{int(v)}</Parameter></SetProperty>'
-                     for i, (k, v) in enumerate(waarden.items()))
-    xml = (f'<Request AddExpandoFieldTypeSuffix="true" SchemaVersion="15.0.0.0" LibraryVersion="16.0.0.0" ApplicationName="M365Beheer" '
-           f'xmlns="http://schemas.microsoft.com/sharepoint/clientquery/2009"><Actions><ObjectPath Id="2" ObjectPathId="1" />{acties}'
-           f'<Method Name="Update" Id="9" ObjectPathId="1" /></Actions><ObjectPaths><Constructor Id="1" TypeId="{TENANT_TYPE}" /></ObjectPaths></Request>')
-    r = _sp(c, 'POST', '/_vti_bin/client.svc/ProcessQuery', data=xml.encode('utf-8'), ctype='text/xml')
-    try:
-        j = r.json()
-        fout = (j[0] or {}).get('ErrorInfo') if isinstance(j, list) and j else None
-    except ValueError:
-        fout = None
-    if fout:
-        raise ApiFout('SharePoint: ' + escape(str(fout.get('ErrorMessage') or fout))[:300])
+    from .h_sharepoint import tenant_zet
+    tenant_zet(c, [(k, 'Enum', int(v)) for k, v in waarden.items()])
 
 
 def _dkim_aan(c: Ctx) -> None:

@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 
 from . import h_baselineregels as B
 from .clients import ApiFout, parallel
@@ -58,12 +59,24 @@ def _ipps(c):
 
 
 def _pret(c) -> dict:
+    """Bewaarbeleid van Purview uit alle drie de lijsten. Teams-beleid staat niet in de gewone lijst (die vraagt -TeamsPolicyOnly), nieuw
+    Teams-beleid maakt Microsoft alleen nog als 'App'-beleid, en zonder -DistributionDetail blijven de locaties leeg."""
     ip = _ipps(c)
-    r = parallel({'pol': lambda: ip.run('Get-RetentionCompliancePolicy'), 'rule': lambda: ip.run('Get-RetentionComplianceRule')})
-    for v in r.values():
-        if isinstance(v, Exception):
+    r = parallel({'pol': lambda: ip.run('Get-RetentionCompliancePolicy', DistributionDetail=True),
+                  'teams': lambda: ip.run('Get-RetentionCompliancePolicy', DistributionDetail=True, TeamsPolicyOnly=True),
+                  'app': lambda: ip.run('Get-AppRetentionCompliancePolicy', DistributionDetail=True),
+                  'rule': lambda: ip.run('Get-RetentionComplianceRule'), 'apprule': lambda: ip.run('Get-AppRetentionComplianceRule')})
+    for k, v in r.items():
+        if isinstance(v, Exception) and k != 'teams':
             raise v
-    return {'pol': [x for x in r['pol'] or [] if isinstance(x, dict)], 'rule': [x for x in r['rule'] or [] if isinstance(x, dict)]}
+    d = {k: [x for x in v or [] if isinstance(x, dict)] if not isinstance(v, Exception) else [] for k, v in r.items()}
+    pol, gezien = [], set()
+    for x, app in [(x, False) for x in d['pol'] + d['teams']] + [(x, True) for x in d['app']]:
+        sleutel = str(x.get('Guid') or x.get('Name'))
+        if sleutel not in gezien:
+            gezien.add(sleutel)
+            pol.append({**x, '_app': app})
+    return {'pol': pol, 'rule': [{**x, '_app': False} for x in d['rule']] + [{**x, '_app': True} for x in d['apprule']]}
 
 
 def _labels(c) -> dict:
@@ -369,31 +382,81 @@ def _alle_loc(v) -> bool:
     return any(str((x.get('Name') or x.get('DisplayName') or x.get('Identity')) if isinstance(x, dict) else x).lower() == 'all' for x in lijst)
 
 
+# deel: (keuze, naam, naam van ons beleid, waarde voor -Applications, andere waarden die hetzelfde dekken, oude locatie, nieuwe locatie)
+TEAMS_DEEL = (('teams_chats', 'chats', TEAMS_BELEID + ' (chats)', 'User:TeamsChatUserInteractions', ('User:MicrosoftTeams',), 'TeamsChatLocation', 'ExchangeLocation'),
+              ('teams_kanalen', 'kanaalberichten', TEAMS_BELEID + ' (kanalen)', 'Group:MicrosoftTeams', (), 'TeamsChannelLocation', 'ModernGroupLocation'))
+
+
+def _apps(p: dict) -> set[str]:
+    """['User:A,B', 'Group:C'] -> {'user:a', 'user:b', 'group:c'}"""
+    uit = set()
+    v = p.get('Applications')
+    for x in v if isinstance(v, list) else str(v or '').split(';'):
+        soort, _, namen = str(x).partition(':')
+        uit |= {f"{soort}:{n.split(':')[-1].strip()}".lower() for n in namen.split(',') if n.strip()}
+    return uit
+
+
+def _teams_delen(d: dict, v: dict) -> list[dict]:
+    """Per gekozen deel (chats, kanaalberichten): ons beleid met zijn regel en wat eraan mankeert, of ander beleid dat het deel al dekt."""
+    dagen, actie = int(v.get('teams_jaar') or 10) * 365, v.get('teams_actie', 'KeepAndDelete')
+    uit = []
+    for keuze, naam, beleid, app, ook, oud, nieuw in TEAMS_DEEL:
+        if not v.get(keuze, True):
+            continue
+        waarden = {x.lower() for x in (app, *ook)}
+        dekt = [p for p in d['pol'] if (waarden & _apps(p) if p['_app'] else p.get(oud))]
+        eigen = next((p for p in d['pol'] if p['_app'] and p.get('Name') == beleid), None) or next((p for p in dekt if p.get('Name') == TEAMS_BELEID), None)
+        mis, regel = [], None
+        if eigen:
+            loc = nieuw if eigen['_app'] else oud
+            regel = next((r for r in d['rule'] if r['_app'] == eigen['_app'] and str(r.get('Policy') or '-') in (eigen.get('Name'), str(eigen.get('Guid') or ''))), None)
+            if not _alle_loc(eigen.get(loc)):
+                mis.append('geldt niet voor iedereen')
+            if not regel or str(regel.get('RetentionDuration')) != str(dagen) or str(regel.get('RetentionComplianceAction') or '') != actie:
+                mis.append('andere bewaartermijn')
+            if eigen.get('Enabled') is False:
+                mis.append('staat uit')
+        uit.append({'naam': naam, 'beleid': beleid, 'app': app, 'loc': nieuw, 'eigen': eigen, 'regel': regel, 'mis': mis,
+                    'ander': [str(p.get('Name')) for p in dekt if p is not eigen and p.get('Enabled') is not False] if not eigen else []})
+    return uit
+
+
 def _teams_ret(f):
     v = f.get('_v') or {}
     d = f.get('pret')
     if d is None:
         return 'onbekend', 'Purview (Security & Compliance) kon niet worden gelezen.' + (f" ({f['_fout']['pret']})" if (f.get('_fout') or {}).get('pret') else '')
-    dagen = int(v.get('teams_jaar') or 10) * 365
-    eigen = next((p for p in d['pol'] if p.get('Name') == TEAMS_BELEID), None)
-    ander = [p for p in d['pol'] if p is not eigen and (p.get('TeamsChatLocation') or p.get('TeamsChannelLocation')) and p.get('Enabled') is not False]
-    if eigen:
-        regel = next((r for r in d['rule'] if str(r.get('Policy') or '') in (TEAMS_BELEID, str(eigen.get('Guid') or ''))), None)
-        mis = []
-        if v.get('teams_chats', True) and not _alle_loc(eigen.get('TeamsChatLocation')):
-            mis.append('chats')
-        if v.get('teams_kanalen', True) and not _alle_loc(eigen.get('TeamsChannelLocation')):
-            mis.append('kanaalberichten')
-        if not regel or str(regel.get('RetentionDuration')) != str(dagen) or str(regel.get('RetentionComplianceAction') or '') != v.get('teams_actie', 'KeepAndDelete'):
-            mis.append('de bewaartermijn')
-        if eigen.get('Enabled') is False:
-            mis.append('het beleid staat uit')
-        if mis:
-            return 'afwijking', f"'{TEAMS_BELEID}' bestaat, maar wijkt af: " + ', '.join(mis) + '.'
-        return 'ok', f"Teams-berichten: {ACTIE_NL.get(v.get('teams_actie', 'KeepAndDelete'))}, termijn {dagen // 365} jaar."
+    delen = _teams_delen(d, v)
+    if not delen:
+        return 'onbekend', 'Er is geen keuze gemaakt: kies chats en/of kanaalberichten.'
+    leeg = [x['naam'] for x in delen if not x['eigen'] and not x['ander']]
+    fout = [f"{x['naam']} ({', '.join(x['mis'])})" for x in delen if x['mis']]
+    if leeg or fout:
+        return 'afwijking', ' '.join(t for t in (
+            f"Er is geen retentiebeleid voor Teams-{' en '.join(leeg)}: die worden niet bewaard (en niet opgeruimd)." if leeg else '',
+            f"Het beleid wijkt af voor {' en '.join(fout)}." if fout else '') if t)
+    ander = sorted({n for x in delen for n in x['ander']})
     if ander:
-        return 'ok', f"Er is al Purview-retentie voor Teams: {', '.join(str(p.get('Name')) for p in ander[:3])}. Controleer of de termijn klopt met de afspraak."
-    return 'afwijking', 'Er is geen retentiebeleid voor Teams-chats en -kanalen: berichten worden niet bewaard (en niet opgeruimd).'
+        return 'ok', f"Er is al Purview-retentie voor Teams: {', '.join(ander[:3])}. Controleer of de termijn klopt met de afspraak."
+    return 'ok', f"Teams-berichten: {ACTIE_NL.get(v.get('teams_actie', 'KeepAndDelete'))}, termijn {int(v.get('teams_jaar') or 10)} jaar."
+
+
+def _teams_regel(ip, x: dict, pre: str, dagen: int, actie: str) -> None:
+    """De bewaartermijn bij het beleid. Vlak na het aanmaken kent Microsoft het beleid soms nog niet: dan even wachten."""
+    if x['regel']:
+        ip.run(f'Set-{pre}RetentionComplianceRule', Identity=str(x['regel'].get('Guid') or x['regel'].get('Name')), RetentionDuration=dagen, RetentionComplianceAction=actie)
+        return
+    naam = str((x['eigen'] or {}).get('Name') or x['beleid'])
+    for i in range(4):
+        try:
+            ip.run(f'New-{pre}RetentionComplianceRule', Name=naam + ' - regel', Policy=naam, RetentionDuration=dagen, RetentionComplianceAction=actie,
+                   ExpirationDateOption='CreationAgeInDays')
+            return
+        except ApiFout as e:
+            if i == 3 or not re.search(r"not found|couldn't find|can't find|doesn't exist|does not exist|no policy", str(e), re.I):
+                raise
+            time.sleep(5 + 5 * i)
 
 
 def _teams_ret_zet(c, k):
@@ -401,28 +464,28 @@ def _teams_ret_zet(c, k):
     ip = _ipps(c)
     dagen = int(v.get('teams_jaar') or 10) * 365
     actie = v.get('teams_actie', 'KeepAndDelete')
-    locs = {}
-    if v.get('teams_chats', True):
-        locs['TeamsChatLocation'] = 'All'
-    if v.get('teams_kanalen', True):
-        locs['TeamsChannelLocation'] = 'All'
-    if not locs:
+    delen = _teams_delen(_pret(c), v)
+    if not delen:
         raise ApiFout('Kies chats en/of kanaalberichten.')
-    pol = [p for p in ip.run('Get-RetentionCompliancePolicy') or [] if isinstance(p, dict)]
-    eigen = next((p for p in pol if p.get('Name') == TEAMS_BELEID), None)
-    if not eigen:
-        ip.run('New-RetentionCompliancePolicy', Name=TEAMS_BELEID, Enabled=True, Comment=UITLEG, **locs)
-        c.L(f"Purview: retentiebeleid '{TEAMS_BELEID}' aangemaakt.")
-    else:
-        extra = {('Add' + n): 'All' for n in locs if not _alle_loc(eigen.get(n))}
-        if extra or eigen.get('Enabled') is False:
-            ip.run('Set-RetentionCompliancePolicy', Identity=TEAMS_BELEID, Enabled=True, **extra)
-    regels = [r for r in ip.run('Get-RetentionComplianceRule') or [] if isinstance(r, dict) and str(r.get('Policy') or '') in (TEAMS_BELEID, str((eigen or {}).get('Guid') or '-'))]
-    if regels:
-        ip.run('Set-RetentionComplianceRule', Identity=str(regels[0].get('Name') or regels[0].get('Guid')), RetentionDuration=dagen, RetentionComplianceAction=actie)
-    else:
-        ip.run('New-RetentionComplianceRule', Name=TEAMS_BELEID + ' - regel', Policy=TEAMS_BELEID, RetentionDuration=dagen,
-               RetentionComplianceAction=actie, ExpirationDateOption='CreationAgeInDays')
+    klaar, fouten = [], []
+    for x in delen:
+        if x['ander'] or (x['eigen'] and not x['mis']):   # al geregeld, of beleid van de klant zelf: niet aankomen
+            continue
+        eigen = x['eigen']
+        pre = 'App' if not eigen or eigen['_app'] else ''
+        try:
+            if not eigen:
+                ip.run('New-AppRetentionCompliancePolicy', Name=x['beleid'], Applications=[x['app']], Enabled=True, Comment=UITLEG, **{x['loc']: 'All'})
+                c.L(f"Purview: retentiebeleid '{x['beleid']}' aangemaakt.")
+            elif 'geldt niet voor iedereen' in x['mis'] or 'staat uit' in x['mis']:
+                loc = {'Add' + (x['loc'] if pre else 'TeamsChatLocation' if x['naam'] == 'chats' else 'TeamsChannelLocation'): 'All'} if 'geldt niet voor iedereen' in x['mis'] else {}
+                ip.run(f'Set-{pre}RetentionCompliancePolicy', Identity=eigen['Name'], Enabled=True, **loc)
+            _teams_regel(ip, x, pre, dagen, actie)
+            klaar.append(x['naam'])
+        except ApiFout as e:   # lukt het ene deel niet, dan het andere wel
+            fouten.append(f"{x['naam']}: {str(e)[:200]}")
+    if fouten:
+        raise ApiFout('Niet gelukt voor ' + '; '.join(fouten) + (f". Wel gelukt: {', '.join(klaar)}." if klaar else ''))
     c.L(f"Purview: Teams-berichten {ACTIE_NL.get(actie)} na {dagen // 365} jaar.")
     return f"Teams-retentie ingesteld: {ACTIE_NL.get(actie)}, {dagen // 365} jaar. Microsoft past dit binnen 1 tot 7 dagen toe."
 
@@ -1088,7 +1151,7 @@ def tech(regel: dict, v: dict, klant: str = '') -> list[tuple[str, str]]:
                    ('Retentiebeleid', f"'{MRM_BELEID}' met beide tags, IsDefault (nieuwe postvakken)"),
                    ('Toegewezen aan', 'Gebruikers- en gedeelde postvakken' if v.get('ret_gedeeld', True) else 'Gebruikerspostvakken'),
                    ('Verwerking', 'Managed Folder Assistant (Exchange), circa eens per 7 dagen per postvak')],
-        'th_teams_ret': [('Purview-retentiebeleid', f"'{TEAMS_BELEID}'"),
+        'th_teams_ret': [('Purview-retentiebeleid', ' en '.join(f"'{x[2]}'" for x in TEAMS_DEEL if v.get(x[0], True)) + ' (New-AppRetentionCompliancePolicy)'),
                          ('Locaties', ', '.join(n for n, a in (('Teams-chats', v.get('teams_chats', True)), ('Teams-kanaalberichten', v.get('teams_kanalen', True))) if a) + ' (alle)'),
                          ('Regel', f"{int(v.get('teams_jaar') or 10) * 365} dagen na aanmaak, {ACTIE_NL.get(v.get('teams_actie', 'KeepAndDelete'))}")],
         'th_teams_eigenaar': [('Controle', f"Elk Team minimaal {v.get('teams_min_eigenaren', 2)} eigenaren (Graph /groups/{{id}}/owners)")],

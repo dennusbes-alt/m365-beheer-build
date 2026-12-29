@@ -94,7 +94,7 @@ def authz_zet(c: Ctx, body: dict) -> None:
             raise
         raise RolOntbreekt('Het beheeraccount van de klant heeft hier niet genoeg rechten voor. Log in met een Global Administrator van de klant.' if eigen else
                            "Microsoft weigert dit: het Justdata-account heeft bij deze klant de rol 'Privileged Role Administrator' niet (die zit niet in de GDAP-relatie). "
-                           'Log in met een Global Administrator van de klant (Beveiliging > Baselines, klant openen), dan lukt het wel.', 403) from e
+                           'Log in met een Global Administrator van de klant (knop op het scherm Baselines of Tenanthardening), dan lukt het wel.', 403) from e
 
 
 def verloop_domeinen(doms: list) -> list:

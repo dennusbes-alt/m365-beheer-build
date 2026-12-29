@@ -54,6 +54,21 @@ def _x_run(s, cmd, **kw):
     return _X_RUN(s, cmd, **kw)
 
 
+# ------------------------------------------------------------------ Purview: zoals echt (gezien 29-12-2026)
+_IP_RUN = MB._IP.run
+
+
+def _ip_run(s, cmd, **kw):
+    if cmd in ('New-RetentionCompliancePolicy', 'Set-RetentionCompliancePolicy') and any('Teams' in k for k in kw):
+        raise ApiFout('Teams Chat and Channel policies are not supported using this cmdlet, Use NewAppRetention cmdlet', 500)
+    if cmd == 'Get-RetentionCompliancePolicy':
+        alle = _IP_RUN(s, cmd)
+        teams = [p for p in alle if p.get('TeamsChatLocation') or p.get('TeamsChannelLocation')]
+        return teams if kw.get('TeamsPolicyOnly') else [p for p in alle if p not in teams]
+    return _IP_RUN(s, cmd, **kw)
+
+
+MB._IP.run = _ip_run
 MB._X.__init__ = _x_init
 MB._X.run = _x_run
 

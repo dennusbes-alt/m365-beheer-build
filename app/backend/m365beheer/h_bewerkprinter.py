@@ -239,7 +239,14 @@ def _groepen(c: Ctx, spec: dict) -> dict:
 
 
 def _leden(c: Ctx, gid: str) -> dict:
-    return {x['id']: x for x in P._groep_leden(c, gid) if x['type'] == 'user'} if gid else {}
+    if not gid:
+        return {}
+    try:
+        return {x['id']: x for x in P._groep_leden(c, gid) if x['type'] == 'user'}
+    except ApiFout as e:
+        if e.status != 404:
+            raise
+        return {}   # net gemaakt: Entra kent de groep nog niet overal
 
 
 def _laptops(c: Ctx) -> list[dict]:

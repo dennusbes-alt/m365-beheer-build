@@ -18,7 +18,6 @@ from __future__ import annotations
 import logging
 import re
 import time
-from html import escape
 
 from . import h_compliance as HC
 from . import h_m365standaard as M
@@ -97,8 +96,8 @@ def _exo(c, mdo: bool = True) -> dict:
 
 
 def _sp_tenant(c) -> dict:
-    from .h_sharepoint import _sp
-    return _sp(c, 'GET', '/_api/SPO.Tenant').json()
+    from .h_sharepoint import tenant_lees
+    return tenant_lees(c)
 
 
 def _ga(c) -> list[dict]:
@@ -628,23 +627,8 @@ def _atp_spo(f):
 # =====================================================================================================
 def sp_zet(c, waarden: list[tuple[str, str, object]]) -> None:
     """Tenantinstellingen van SharePoint met het juiste type (Enum / Boolean / Int32), via de CSOM-beheer-API (zoals Set-SPOTenant)."""
-    from .h_sharepoint import TENANT_TYPE, _sp
-
-    def waarde(t, v):
-        return ('true' if v else 'false') if t == 'Boolean' else str(int(v))
-    acties = ''.join(f'<SetProperty Id="{10 + i}" ObjectPathId="1" Name="{n}"><Parameter Type="{t}">{waarde(t, v)}</Parameter></SetProperty>'
-                     for i, (n, t, v) in enumerate(waarden))
-    xml = (f'<Request AddExpandoFieldTypeSuffix="true" SchemaVersion="15.0.0.0" LibraryVersion="16.0.0.0" ApplicationName="M365Beheer" '
-           f'xmlns="http://schemas.microsoft.com/sharepoint/clientquery/2009"><Actions><ObjectPath Id="2" ObjectPathId="1" />{acties}'
-           f'<Method Name="Update" Id="9" ObjectPathId="1" /></Actions><ObjectPaths><Constructor Id="1" TypeId="{TENANT_TYPE}" /></ObjectPaths></Request>')
-    r = _sp(c, 'POST', '/_vti_bin/client.svc/ProcessQuery', data=xml.encode('utf-8'), ctype='text/xml')
-    try:
-        j = r.json()
-        fout = (j[0] or {}).get('ErrorInfo') if isinstance(j, list) and j else None
-    except ValueError:
-        fout = None
-    if fout:
-        raise ApiFout('SharePoint: ' + escape(str(fout.get('ErrorMessage') or fout))[:300])
+    from .h_sharepoint import tenant_zet
+    tenant_zet(c, waarden)
 
 
 def _sp_geen(f):

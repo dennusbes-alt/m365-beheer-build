@@ -6,7 +6,9 @@ Vereist bij de klant de rol SharePoint Administrator.
 """
 from __future__ import annotations
 
+import json as jsonlib
 import logging
+import re
 import time
 
 from xml.sax.saxutils import escape
@@ -92,6 +94,92 @@ def _sp(c: Ctx, methode: str, pad: str, json=None, data=None, ctype=None, _opnie
             tekst = r.text
         raise ApiFout(f'SharePoint: {str(tekst)[:300]}', r.status_code)
     return r
+
+
+# ------------------------------------------------------------------ tenantinstellingen (Get-/Set-SPOTenant)
+# Microsoft noemt de OneDrive-instelling in de API ODBSharingCapability (in PowerShell heet hij OneDriveSharingCapability).
+_CSOM_NAAM = {'OneDriveSharingCapability': 'ODBSharingCapability'}
+_GEEN_TOEGANG = re.compile(r'access ?denied|unauthorized|not have permission|toegang geweigerd', re.I)
+
+
+def _met_od(d: dict) -> dict:
+    if d.get('OneDriveSharingCapability') is None and d.get('ODBSharingCapability') is not None:
+        d['OneDriveSharingCapability'] = d['ODBSharingCapability']
+    return d
+
+
+def tenant_lees(c: Ctx) -> dict:
+    """Alle tenantinstellingen van SharePoint en OneDrive."""
+    return _met_od(_sp(c, 'GET', '/_api/SPO.Tenant').json())
+
+
+def _csom(c: Ctx, acties: str, paden: str, token: str = '') -> list:
+    """Eén CSOM-verzoek. Een fout van SharePoint komt met code 200 terug, in ErrorInfo; die staat altijd in het logboek."""
+    xml = (f'<Request AddExpandoFieldTypeSuffix="true" SchemaVersion="15.0.0.0" LibraryVersion="16.0.0.0" ApplicationName="M365Beheer" '
+           f'xmlns="http://schemas.microsoft.com/sharepoint/clientquery/2009"><Actions>{acties}</Actions><ObjectPaths>{paden}</ObjectPaths></Request>')
+    r = _sp(c, 'POST', '/_vti_bin/client.svc/ProcessQuery', data=xml.encode('utf-8'), ctype='text/xml', token=token)
+    try:
+        j = jsonlib.loads(r.content.decode('utf-8-sig'))
+    except ValueError as e:
+        raise ApiFout('SharePoint gaf een onleesbaar antwoord; de instelling is mogelijk niet gewijzigd.') from e
+    fout = (j[0] or {}).get('ErrorInfo') if isinstance(j, list) and j and isinstance(j[0], dict) else None
+    if fout:
+        tekst = str(fout.get('ErrorMessage') or fout)[:300]
+        log.info('SharePoint-beheer: %s (%s)', tekst, fout.get('ErrorTypeName') or fout.get('ErrorCode') or '')
+        raise ApiFout('SharePoint: ' + tekst, 403 if _GEEN_TOEGANG.search(f"{tekst} {fout.get('ErrorTypeName') or ''}") else 0)
+    return j if isinstance(j, list) else []
+
+
+def _tenant_object(c: Ctx, token: str = '') -> dict:
+    """Het Tenant-object met alle instellingen en zijn identiteit (nodig om het te wijzigen)."""
+    j = _csom(c, '<ObjectPath Id="4" ObjectPathId="3" /><Query Id="5" ObjectPathId="3"><Query SelectAllProperties="true"><Properties /></Query></Query>',
+              f'<Constructor Id="3" TypeId="{TENANT_TYPE}" />', token)
+    d = next((x for x in reversed(j) if isinstance(x, dict) and x.get('_ObjectIdentity_')), None)
+    if not d:
+        raise ApiFout('SharePoint gaf de instellingen van de organisatie niet terug.')
+    return {k.split('$')[0].strip(): v for k, v in d.items()}
+
+
+def _gelijk(nu, moet) -> bool:
+    if isinstance(moet, bool):
+        return bool(nu) is moet
+    try:
+        return int(nu) == int(moet)
+    except (TypeError, ValueError):
+        return False
+
+
+def tenant_zet(c: Ctx, waarden: list[tuple[str, str, object]]) -> None:
+    """Tenantinstellingen wijzigen: [(naam, 'Enum'|'Boolean'|'Int32', waarde)]. Eerst het object ophalen, dan wijzigen op zijn identiteit
+    (zoals Set-SPOTenant en CLI for Microsoft 365), daarna nalezen of de waarde er echt staat. Is er ingelogd met een beheerder van de
+    klant, dan met dat account."""
+    from .h_compliance import RolOntbreekt
+    a = getattr(c.staat, 'auth', None)
+    eigen = ''
+    if hasattr(a, 'token_klant') and c.t.id != getattr(a, 'home_tenant', None):
+        eigen = a.token_klant(c.t.id, c.t.sp_admin()) or ''
+    lijst = [(_CSOM_NAAM.get(n, n), t, v) for n, t, v in waarden]
+
+    def tekst(t, v):
+        return ('true' if v else 'false') if t == 'Boolean' else str(int(v))
+    try:
+        obj = _tenant_object(c, eigen)
+        acties = ''.join(f'<SetProperty Id="{10 + i}" ObjectPathId="7" Name="{n}"><Parameter Type="{t}">{tekst(t, v)}</Parameter></SetProperty>'
+                         for i, (n, t, v) in enumerate(lijst))
+        ident = escape(str(obj['_ObjectIdentity_'])).replace('\n', '&#xA;')
+        _csom(c, acties + f'<Method Name="Update" Id="{10 + len(lijst)}" ObjectPathId="7" />', f'<Identity Id="7" Name="{ident}" />', eigen)
+    except ApiFout as e:
+        if e.status not in (401, 403):
+            raise
+        raise RolOntbreekt('Het beheeraccount van de klant mag de SharePoint-instellingen niet wijzigen. Log in met een Global Administrator van de klant.' if eigen else
+                           f'SharePoint staat het Justdata-account niet toe deze instelling te wijzigen ({e}). Log in met een Global Administrator van de klant.', 403) from e
+    for i in range(3):
+        nu = _tenant_object(c, eigen)
+        mis = [n for n, _t, v in lijst if not _gelijk(nu.get(n), v)]
+        if not mis:
+            return
+        time.sleep(2 + 2 * i)
+    raise ApiFout(f"SharePoint nam de wijziging aan, maar houdt de oude waarde vast ({', '.join(f'{n} = {nu.get(n)}' for n in mis)}).")
 
 
 def _naam_delen(v) -> str:

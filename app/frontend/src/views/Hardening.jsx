@@ -1,9 +1,9 @@
 // Compliance > Tenanthardening (th.*, v2.164): onderwerpen kiezen, keuzes per onderwerp, nulmeting, functioneel en technisch ontwerp (PDF),
 // inrichten per onderwerp met handmatige stappen om af te vinken, en oplevering met opleverdocument en eindrapport (PDF).
 import { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, CircleAlert, CircleDashed, ClipboardCheck, FileCheck2, FileText, Flag, Hammer, ListChecks, Plus, RefreshCw, ShieldCheck, Sparkles, Trash2, Wrench } from 'lucide-react';
+import { CheckCircle2, CircleAlert, CircleDashed, ClipboardCheck, FileCheck2, FileText, Flag, Hammer, KeyRound, ListChecks, Plus, RefreshCw, ShieldCheck, Sparkles, Trash2, Wrench } from 'lucide-react';
 import { act, api } from '../api.js';
-import { Msg, ask, toast } from '../overlays.jsx';
+import { Msg, ask, openModal, toast } from '../overlays.jsx';
 import { Btn, Check, Kies, Loading, Tabs } from '../ui.jsx';
 import { Hero, Kpi } from '../Rijk.jsx';
 import { toonKlus } from '../Klus.jsx';
@@ -34,17 +34,30 @@ function Waarde({ v, w, zet }) {
   return null;
 }
 
-function Onderwerp({ o, m, inrichten, hand, bezig }) {
+// Een paar instellingen in Entra ID mag het Justdata-account niet wijzigen: daarvoor is een beheerder van de klant nodig
+const LoginVraag = ({ titels, close }) => (<>
+  <h3>Inloggen als beheerder van de klant</h3>
+  <p>Microsoft staat het Justdata-account niet toe deze instellingen te wijzigen:</p>
+  <ul className="th-regels">{titels.map((t) => <li key={t}>{t}</li>)}</ul>
+  <p>Log in met een Global Administrator van de klant zelf. De aanmelding geldt alleen zolang de app open is.</p>
+  <div className="foot"><Btn onClick={() => close(false)}>Annuleren</Btn><Btn onClick={() => close('zonder')}>Zonder deze verder</Btn>
+    <Btn v="p" icon={KeyRound} onClick={() => close('login')}>Inloggen en inrichten</Btn></div>
+</>);
+
+function Onderwerp({ o, m, inrichten, hand, bezig, applied, login }) {
   const [k, l] = STAND[m?.s] || ['anders', m ? 'Niet te meten' : 'Nog niet gemeten'];
   const open = (m?.r || []).filter((x) => x.s === 'afwijking' && x.canFix).length;
+  const inlog = (m?.r || []).some((x) => x.s === 'afwijking' && x.canFix && ((x.login && login) || applied[x.k]?.login));
   return (<div className={`stdi-deel ${k}`}>
     <header><span className="stdi-ic"><ShieldCheck size={19} /></span><b>{o.t}</b><em>{m ? `${l} · ${m.score}%` : l}</em></header>
     <p>{o.short}</p>
-    {m && <ul>{m.r.map((x) => { const P = IC[x.s] || CircleDashed; return <li key={x.k} className={KL[x.s]}><P size={15} /><span>{x.t}<small>{x.x}{x.manual && x.s === 'afwijking' ? ` Handmatig: ${x.manual}` : ''}</small></span></li>; })}</ul>}
+    {m && <ul>{m.r.map((x) => { const P = IC[x.s] || CircleDashed; return <li key={x.k} className={KL[x.s]}><P size={15} /><span>{x.t}<small>{x.x}{x.manual && x.s === 'afwijking' ? ` Handmatig: ${x.manual}` : ''}</small>
+      {x.s === 'afwijking' && applied[x.k]?.ok === false && <small className="th-mis">Niet gelukt op {datum(applied[x.k].at)}: {applied[x.k].text}</small>}</span></li>; })}</ul>}
     {m && m.hand.length > 0 && <div className="th-hand"><b>Handmatige stappen</b>{m.hand.map((h) => <Check key={h.k} checked={!!h.done} onChange={(v) => hand(o.k, h, v)}>
       {h.t}<small>{h.done ? `Afgevinkt door ${h.by || '-'} op ${datum(h.at)}${h.note ? `: ${h.note}` : ''}` : `${h.what} · ${h.where}`}</small></Check>)}</div>}
     <footer><small>{o.notice}</small>
-      <span className="cstd-knoppen">{m && <Btn s icon={Sparkles} disabled={bezig} onClick={() => inrichten([o.k])}>{open ? `Inrichten (${open})` : 'Opnieuw toepassen'}</Btn>}</span></footer>
+      <span className="cstd-knoppen">{inlog && <Btn s icon={KeyRound} disabled={bezig} onClick={() => inrichten([o.k], true)}>Inloggen als beheerder van de klant</Btn>}
+        {m && <Btn s icon={Sparkles} disabled={bezig} onClick={() => inrichten([o.k])}>{open ? `Inrichten (${open})` : 'Opnieuw toepassen'}</Btn>}</span></footer>
   </div>);
 }
 
@@ -84,13 +97,26 @@ export default function Hardening() {
       if (r) { setSt(r.state); toast(`${r.file} opgeslagen in Downloads en geopend.`, 'g'); if (naam !== 'th.ontwerp') meten(true); }
     } finally { setBezig(''); }
   };
-  const inrichten = async (topics) => {
+  const inrichten = async (topics, inloggen = false) => {
     if (vuil && !(await opslaan())) return;
     const namen = topics.map((t) => per[t]?.t).join(', ');
-    if (!await ask(`Inrichten: ${namen}.\n\nDe app zet wat nog niet in orde is goed volgens de gekozen keuzes. Voorwaardelijke toegang komt op 'alleen rapporteren'. Daarna wordt opnieuw gemeten.`, 'Inrichten')) return;
+    const dicht = [...new Set(topics.flatMap((t) => mPer[t]?.r || [])
+      .filter((x) => x.s === 'afwijking' && x.canFix && ((x.login && m.loginNeeded) || (inloggen && st.applied?.[x.k]?.login))).map((x) => x.t))];
+    let klaar = false;
+    if (dicht.length) {
+      const keus = await openModal((close) => <LoginVraag titels={dicht} close={close} />);
+      if (!keus) return;
+      if (keus === 'login') {
+        const r = await act('th.klantlogin', {}, { msg: 'Inloggen met een Global Administrator van de klant (browser)...' });
+        if (!r) return;
+        toast(`Ingelogd met ${r.account}. Alleen in deze sessie.`, 'g');
+        klaar = true;
+      }
+    }
+    if (!klaar && !await ask(`Inrichten: ${namen}.\n\nDe app zet wat nog niet in orde is goed volgens de gekozen keuzes. Voorwaardelijke toegang komt op 'alleen rapporteren'. Daarna wordt opnieuw gemeten.`, 'Inrichten')) return;
     const k = await act('th.inrichten', { topics }, { msg: 'Inrichten starten...' });
     if (!k) return;
-    await toonKlus(k, { kolommen: [['state', 'Stand'], ['score', 'Score']] });
+    await toonKlus(k, { kolommen: [['doneText', 'Ingesteld'], ['stateText', 'Stand'], ['scoreText', 'Score'], ['manualText', 'Handmatig']] });
     laadStand(true);
     meten(true);
   };
@@ -176,7 +202,7 @@ export default function Hardening() {
         <Btn icon={RefreshCw} disabled={meet} onClick={() => { if (!vuil) laadStand(true); meten(false); }}>{meet ? 'Meten...' : 'Opnieuw meten'}</Btn></div>
       {!m && meet && <Loading text="Meten bij de klant..." />}
       {m?.error && <Msg kind="warn">{m.error}</Msg>}
-      <div className="stdi-raster cstd-raster">{st.topics.map((t) => per[t] && <Onderwerp key={t} o={per[t]} m={mPer[t]} inrichten={inrichten} hand={hand} bezig={meet} />)}</div>
+      <div className="stdi-raster cstd-raster">{st.topics.map((t) => per[t] && <Onderwerp key={t} o={per[t]} m={mPer[t]} inrichten={inrichten} hand={hand} bezig={meet} applied={st.applied || {}} login={!!m?.loginNeeded} />)}</div>
       {(st.runs || []).length > 0 && <details><summary>Laatste keren ingericht</summary><ul className="th-regels">{[...st.runs].reverse().map((r, i) => <li key={i}>
         <b>{per[r.topic]?.t || r.topic}</b> {datum(r.at)} door {r.by || '-'}<small>{r.ok} gelukt, {r.fail} niet gelukt, stand: {STAND[r.state]?.[1] || r.state}</small></li>)}</ul></details>}
     </>}

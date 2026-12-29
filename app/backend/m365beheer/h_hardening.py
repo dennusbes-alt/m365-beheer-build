@@ -260,6 +260,9 @@ def _noodaccounts(k: Ctx) -> list[str]:
         return []
 
 
+STAND_NL = {'ok': 'in orde', 'rapport': 'alleen rapporteren', 'afwijking': 'nog niet alles in orde', 'onbekend': 'niet te meten', 'lic': 'niet in de licentie'}
+
+
 def inrichten_onderwerp(c: Ctx, topic: str, v: dict, alleen: list[str] | None = None) -> dict:
     """Eén onderwerp inrichten: wat niet in orde is (en de app kan zetten) goed zetten, daarna opnieuw meten."""
     k = _klant(c)
@@ -288,11 +291,12 @@ def inrichten_onderwerp(c: Ctx, topic: str, v: dict, alleen: list[str] | None = 
             regels_out.append({'k': r['key'], 't': r['title'], 'ok': True, 'text': tekst})
             k.L(f"Tenanthardening {o['title']}: {r['title']}: {tekst}")
         except Exception as e:  # noqa: BLE001 - de rest gaat door
-            regels_out.append({'k': r['key'], 't': r['title'], 'ok': False, 'text': str(e)[:400]})
+            regels_out.append({'k': r['key'], 't': r['title'], 'ok': False, 'text': str(e)[:400], 'login': isinstance(e, B.HC.RolOntbreekt)})
+            log.info('Tenanthardening %s, %s: niet gelukt: %s', topic, r['key'], str(e)[:400])
             k.L(f"FOUT tenanthardening {o['title']}: {r['title']}: {e}")
     for r in login_nodig:
         regels_out.append({'k': r['key'], 't': r['title'], 'ok': False, 'login': True,
-                           'text': 'Vraagt een aanmelding met een beheerder van de klant (Global Administrator). Gebruik "Inloggen als beheerder van de klant".'})
+                           'text': 'hiervoor moet je inloggen met een beheerder van de klant (Global Administrator).'})
     for r in regels:
         if r['zet'] is None and stand.get(r['key'], {}).get('s') == 'afwijking':
             regels_out.append({'k': r['key'], 't': r['title'], 'ok': None, 'manual': True, 'text': r.get('manual') or 'Handmatig oplossen.'})
@@ -301,7 +305,19 @@ def inrichten_onderwerp(c: Ctx, topic: str, v: dict, alleen: list[str] | None = 
     klussen.stap(k, 'Opnieuw meten', 0.9)
     na = meten(c, [topic], v)
     nt = na['topics'][0] if na['topics'] else {'s': 'onbekend', 'score': 0, 'r': []}
-    return {'topic': topic, 'title': o['title'], 'rules': regels_out, 'state': nt['s'], 'score': nt['score'],
+    nog = {x['k']: x['x'] for x in nt['r'] if x['s'] == 'afwijking'}
+    problemen = []
+    for x in regels_out:
+        if x['ok'] is False:
+            problemen.append(f"{x['t']}: {x['text']}")
+        elif x['ok'] and x['k'] in nog:
+            x['still'] = True
+            problemen.append(f"{x['t']}: toegepast, maar Microsoft geeft nog de oude stand door ({nog[x['k']]}) Meet over een paar minuten opnieuw.")
+    hand = [x['t'] for x in regels_out if x.get('manual')]
+    return {'topic': topic, 'title': o['title'], 'rules': regels_out, 'state': nt['s'], 'score': nt['score'], 'problems': problemen,
+            'login': any(x.get('login') for x in regels_out), 'scoreText': f"{nt['score']}%", 'stateText': STAND_NL.get(nt['s'], nt['s']),
+            'doneText': f"{sum(x['ok'] is True for x in regels_out)} van {len(regels_doen) + len(login_nodig)}" if regels_doen or login_nodig else 'niets te doen',
+            'manualText': ', '.join(hand),
             'after': [{'k': x['k'], 's': x['s'], 'x': x['x']} for x in nt['r']]}
 
 
@@ -362,7 +378,9 @@ def th_meten(c: Ctx, b: dict) -> dict:
         topics = [t for t in b['topics'] if t in HR.PER_ONDERWERP]
     if not topics:
         raise ApiFout('Kies eerst de onderwerpen.')
-    return meten(c, topics, v, bool(b.get('fresh', True)))
+    from . import h_baselines as BL
+    m = meten(c, topics, v, bool(b.get('fresh', True)))
+    return {**m, 'loginNeeded': any(x['login'] for t in m['topics'] for x in t['r']) and BL._login_nodig(c, c.tid)}
 
 
 @api('th.hand')
@@ -399,7 +417,7 @@ def th_inrichten(c: Ctx, b: dict) -> dict:
             def fn(s):
                 ap = s.setdefault('applied', {})
                 for x in r['rules']:
-                    ap[x['k']] = {'at': _nu(), 'by': door, 'ok': x['ok'], 'text': x['text'][:300]}
+                    ap[x['k']] = {'at': _nu(), 'by': door, 'ok': x['ok'], 'text': x['text'][:300], **({'login': True} if x.get('login') else {})}
                 runs = s.setdefault('runs', [])
                 runs.append({'at': _nu(), 'by': door, 'topic': t, 'ok': sum(x['ok'] is True for x in r['rules']),
                              'fail': sum(x['ok'] is False for x in r['rules']), 'state': r['state']})
