@@ -8,6 +8,8 @@ beveiligingsgroep zit.
 """
 from __future__ import annotations
 
+import base64
+import json
 import logging
 import time
 import uuid
@@ -45,6 +47,44 @@ def rechten_compleet(graph) -> bool:
     return all({s.lower() for s in v} <= heeft.get(k, set()) for k, v in nodig.items())
 UITLEG = ('Controleer in de GDAP-relatie met deze klant dat de rol Application Administrator of Cloud Application '
           'Administrator is toegewezen, en dat jouw account in de beveiligingsgroep van die toewijzing zit.')
+
+
+def _scopes(tok: str) -> set:
+    """Rechten in een Graph-token (alleen lezen, het token zelf wordt nergens getoond)."""
+    try:
+        deel = tok.split('.')[1]
+        return set((json.loads(base64.urlsafe_b64decode(deel + '=' * (-len(deel) % 4))).get('scp') or '').lower().split())
+    except (IndexError, ValueError, AttributeError):
+        return set()
+
+
+def recht_erbij(t, auth, recht: str, max_sec: int = 90) -> bool:
+    """Een extra gedelegeerd Graph-recht voor de app bij een klant (v2.169.4). Het komt bij de bestaande toestemming; de koppeling blijft staan.
+    True = het token heeft het recht nu (of had het al). False = niet gelukt (dan geldt de melding van de aanroeper). Nooit in de eigen tenant."""
+    if str(t.id).lower() in (str(auth.home_tenant or '').lower(), str(PARTNER_TENANT).lower()):
+        return False
+    try:
+        if recht.lower() in _scopes(auth.token(t.id, 'graph', interactief=False)):
+            return True
+        g = t.graph
+        sp = g.get(f"/servicePrincipals?$filter=appId eq '{CLIENT_ID}'&$select=id")['value'][0]['id']
+        res = g.get(f"/servicePrincipals?$filter=appId eq '{GRAPH_ID}'&$select=id")['value'][0]['id']
+        gr = next(x for x in g.all(f"/oauth2PermissionGrants?$filter=clientId eq '{sp}'") if x.get('resourceId') == res and x.get('consentType') == 'AllPrincipals')
+        nu = (gr.get('scope') or '').split()
+        if recht.lower() not in {s.lower() for s in nu}:
+            g.patch(f"/oauth2PermissionGrants/{gr['id']}", {'scope': ' '.join([*nu, recht])})
+            log.info('Recht %s toegevoegd aan de koppeling van %s', recht, t.id)
+        begin = time.monotonic()
+        while time.monotonic() - begin < max_sec:
+            time.sleep(4)
+            auth.vergeet(t.id)
+            if recht.lower() in _scopes(auth.token(t.id, 'graph', interactief=False)):
+                log.info('Recht %s actief na %.0f s', recht, time.monotonic() - begin)
+                return True
+        log.info('Recht %s: na %d s nog niet in het token', recht, max_sec)
+    except (ApiFout, LoginFout, KoppelingNodig, KeyError, IndexError, StopIteration) as e:
+        log.info('Recht %s aanvullen bij %s niet gelukt: %s', recht, t.id, str(e)[:300] or type(e).__name__)
+    return False
 
 
 def _pc(auth, methode: str, tid: str, body: dict | None = None, pad: str = ''):

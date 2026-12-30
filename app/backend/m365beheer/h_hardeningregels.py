@@ -16,9 +16,11 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 import time
 
 from . import h_baselineregels as B
+from . import klussen
 from .clients import ApiFout, parallel
 
 log = logging.getLogger('m365beheer')
@@ -107,8 +109,21 @@ def _teams(c) -> list[dict]:
     return sorted(uit, key=lambda x: x['name'].lower())
 
 
+MOBAPPS = BETA + '/deviceAppManagement/mobileApps'
+_PORTAAL_ID: dict[str, str] = {}   # tid -> net toegevoegde Bedrijfsportal (de lijst van Intune loopt soms achter)
+
+
 def _wingets(c) -> list[dict]:
-    return c.g.all(BETA + "/deviceAppManagement/mobileApps?$filter=isof('microsoft.graph.winGetApp')&$expand=assignments")
+    lijst = c.g.all(MOBAPPS + "?$filter=isof('microsoft.graph.winGetApp')&$expand=assignments")
+    los = {a['id'] for a in lijst if not a.get('packageIdentifier')}   # de lijst geeft dit kenmerk niet altijd mee: dan per app
+    nieuw = _PORTAAL_ID.get(str(c.tid))
+    if nieuw and not any(a['id'] == nieuw and a.get('packageIdentifier') and a.get('assignments') for a in lijst):
+        los.add(nieuw)
+    if los:
+        r = parallel({i: (lambda i=i: c.g.get(f'{MOBAPPS}/{i}?$expand=assignments')) for i in los})
+        vol = {i: x for i, x in r.items() if isinstance(x, dict) and x.get('id')}
+        lijst = [a for a in lijst if a['id'] not in vol] + list(vol.values())
+    return lijst
 
 
 def _fav(c) -> dict | None:
@@ -557,20 +572,55 @@ def _geen_admin(f):
     return 'afwijking', 'Wie een computer aan Entra koppelt, wordt automatisch lokale beheerder (en kan dus alles installeren).'
 
 
-_DEVREG_HAND = ("Microsoft staat dit alleen toe met het recht 'Policy.ReadWrite.DeviceConfiguration'. Zet het handmatig: Entra-beheercentrum > "
-                'Apparaten > Apparaatinstellingen > ')
+_DEVREG_HAND = 'Lukt dat niet, zet het dan handmatig: Entra-beheercentrum > Apparaten > Apparaatinstellingen > '
+_DEVREG_SLOT = threading.Lock()
+_DEVREG_KORT: dict[str, list] = {}   # tid -> [(tijd, wijziging)]: Microsoft wil steeds het hele beleid terug en leest soms nog de oude stand
+
+
+def _geweigerd(e: ApiFout) -> bool:
+    return getattr(e, 'status', 0) in (401, 403) or any(x in str(e).lower() for x in ('authoriz', 'forbidden', 'insufficient privileges'))
 
 
 def _devreg_zet(c, wijzig, waar: str) -> None:
-    d = c.g.get(DEVREG)
-    d.pop('@odata.context', None)
-    wijzig(d)
-    try:
-        c.g.req('PUT', DEVREG, d)
-    except ApiFout as e:
-        if getattr(e, 'status', 0) in (401, 403) or 'authoriz' in str(e).lower() or 'forbidden' in str(e).lower():
-            raise ApiFout(_DEVREG_HAND + waar + '.') from e
-        raise
+    """Beleid voor apparaatregistratie wijzigen. v2.169.4: ontbreekt het recht in de koppeling van deze klant, dan vult de app dat aan; weigert
+    Microsoft daarna nog (rol), dan met het beheeraccount van de klant, of met de vraag om daarmee in te loggen. Tijdelijke fouten: opnieuw."""
+    from .auth import RECHT_DEVREG
+    from .koppeling import recht_erbij
+    HC = B.HC
+    tid = str(c.tid)
+    with _DEVREG_SLOT:
+        kort = [(t, w) for t, w in _DEVREG_KORT.get(tid) or [] if time.time() - t < 300]
+        aangevuld, geweigerd = None, 0
+        for poging in range(8):
+            g = HC.klant_graph(c) or c.g
+            try:
+                d = g.get(DEVREG)
+                d.pop('@odata.context', None)
+                for _, w in kort:
+                    w(d)
+                wijzig(d)
+                g.req('PUT', DEVREG, d)
+                break
+            except ApiFout as e:
+                if _geweigerd(e):
+                    if aangevuld is None:
+                        klussen.stap(c, 'Ontbrekend recht aanvullen bij deze klant')
+                        aangevuld = recht_erbij(c.t, c.staat.auth, RECHT_DEVREG)
+                        if aangevuld:
+                            continue
+                    geweigerd += 1
+                    if aangevuld and geweigerd < 3:   # het nieuwe recht werkt soms pas na enkele seconden
+                        time.sleep(8)
+                        continue
+                    if HC.klant_graph(c) is None:
+                        raise HC.RolOntbreekt('Microsoft weigert dit voor het Justdata-account. Log in met een Global Administrator van de klant en richt '
+                                              'daarna opnieuw in. ' + _DEVREG_HAND + waar + '.', 403) from e
+                    raise ApiFout('Microsoft weigert dit, ook met het beheeraccount van de klant' + ('' if aangevuld else
+                                  f" (het recht '{RECHT_DEVREG}' kon niet aan de koppeling worden toegevoegd)") + '. ' + _DEVREG_HAND + waar + '.', 403) from e
+                if not HC.authz_druk(e) or poging == 7:
+                    raise
+                time.sleep(min(3 * 2 ** poging, 20))
+        _DEVREG_KORT[tid] = kort + [(time.time(), wijzig)]
 
 
 def _geen_admin_zet(c, k):
@@ -678,12 +728,11 @@ def _catalogus_zet(c, naam: str, body: dict) -> str:
 def _laps_zet(c, k):
     v = k.get('v') or {}
     hoe = _catalogus_zet(c, LAPS_NAAM, _laps_body(v))
-    extra = ''
     try:
         _devreg_zet(c, lambda d: d.setdefault('localAdminPassword', {}).update(isEnabled=True), "'Microsoft Entra Local Administrator Password Solution (LAPS) inschakelen' op 'Ja'")
-    except ApiFout as e:
-        extra = f' Let op: {e}'
-    return f"LAPS-beleid {hoe}: wachtwoord van {v.get('laps_lengte', 20)} tekens, elke {v.get('laps_dagen', 30)} dagen nieuw, na gebruik vernieuwd." + extra
+    except ApiFout as e:   # half is niet gelukt: zonder de instelling in Entra bewaart geen enkele computer zijn wachtwoord
+        raise type(e)(f'Het LAPS-beleid staat in Intune, maar LAPS inschakelen in Entra lukte niet. {e}', e.status) from e
+    return f"LAPS-beleid {hoe}: wachtwoord van {v.get('laps_lengte', 20)} tekens, elke {v.get('laps_dagen', 30)} dagen nieuw, na gebruik vernieuwd."
 
 
 def _portaal(f):
@@ -699,14 +748,16 @@ def _portaal(f):
 
 
 def _portaal_zet(c, k):
-    from .h_intune import in_app_add, in_app_assign
+    from .h_intune import app_toewijzen, in_app_add
     app = next((a for a in _wingets(c) if str(a.get('packageIdentifier') or '').upper() == BEDRIJFSPORTAAL), None)
     doel = [{'kind': 'all_devices', 'intent': 'required'}]
     if app:
-        in_app_assign(c, {'id': app['id'], 'name': app.get('displayName') or 'Bedrijfsportal', 'assignments': doel})
+        app_toewijzen(c, app['id'], app.get('displayName') or 'Bedrijfsportal', doel)
         return 'Bedrijfsportal toegewezen aan alle computers.'
-    in_app_add(c, {'kind': 'store', 'packageId': BEDRIJFSPORTAAL, 'name': 'Bedrijfsportal', 'publisher': 'Microsoft Corporation',
-                   'description': 'Zelf goedgekeurde programma\'s installeren (Intune).', 'assign': doel})
+    aid = in_app_add(c, {'kind': 'store', 'packageId': BEDRIJFSPORTAAL, 'name': 'Bedrijfsportal', 'publisher': 'Microsoft Corporation',
+                         'description': 'Zelf goedgekeurde programma\'s installeren (Intune).'})['id']
+    _PORTAAL_ID[str(c.tid)] = aid   # eerst onthouden: bij een fout hierna komt er geen tweede bij
+    app_toewijzen(c, aid, 'Bedrijfsportal', doel)
     return 'Bedrijfsportal toegevoegd en op alle computers gezet.'
 
 

@@ -284,10 +284,13 @@ def inrichten_onderwerp(c: Ctx, topic: str, v: dict, alleen: list[str] | None = 
     else:
         login_nodig = []
     regels_out = []
+    if any('authz' in r['bron'] for r in regels_doen):
+        klussen.stap(k, 'Instellingen voor apps, tenants en gasten', 0.15)
+    samen = B.zet_authz_samen(regels_doen, k, keus)
     for i, r in enumerate(regels_doen):
         klussen.stap(k, f"{r['title']} ({i + 1} van {len(regels_doen)})", 0.15 + 0.7 * i / max(1, len(regels_doen)))
         try:
-            tekst = B.zet(r, k, keus) or 'Ingesteld.'
+            tekst = B.zet_of(samen, r, k, keus) or 'Ingesteld.'
             regels_out.append({'k': r['key'], 't': r['title'], 'ok': True, 'text': tekst})
             k.L(f"Tenanthardening {o['title']}: {r['title']}: {tekst}")
         except Exception as e:  # noqa: BLE001 - de rest gaat door
@@ -303,9 +306,15 @@ def inrichten_onderwerp(c: Ctx, topic: str, v: dict, alleen: list[str] | None = 
     if regels_doen:
         time.sleep(3)
     klussen.stap(k, 'Opnieuw meten', 0.9)
-    na = meten(c, [topic], v)
-    nt = na['topics'][0] if na['topics'] else {'s': 'onbekend', 'score': 0, 'r': []}
-    nog = {x['k']: x['x'] for x in nt['r'] if x['s'] == 'afwijking'}
+    gelukt = {x['k'] for x in regels_out if x['ok']}
+    for sec in (8, 15, 25, 0):   # v2.169.4: Microsoft geeft soms nog even de oude stand door; dan vanzelf opnieuw meten
+        na = meten(c, [topic], v)
+        nt = na['topics'][0] if na['topics'] else {'s': 'onbekend', 'score': 0, 'r': []}
+        nog = {x['k']: x['x'] for x in nt['r'] if x['s'] == 'afwijking'}
+        if not gelukt & set(nog) or not sec:
+            break
+        klussen.stap(k, 'Microsoft verwerkt de wijziging nog; zo opnieuw meten', 0.93)
+        time.sleep(sec)
     problemen = []
     for x in regels_out:
         if x['ok'] is False:

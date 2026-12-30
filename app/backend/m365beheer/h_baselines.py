@@ -879,10 +879,11 @@ def _uitrollen_klant(c: Ctx, tid: str, sleutels: list[str], keus: dict) -> dict:
     for r in te_doen:   # een nieuwe poging telt op zichzelf, niet op een eerdere bevestiging
         _BEVESTIGD.pop((tid, r['key']), None)
     toegepast: dict = {}
+    samen = B.zet_authz_samen(te_doen, k, regelkeus)
     for i, r in enumerate(te_doen):
         klussen.stap(k, r['title'][:80], 0.1 + 0.75 * i / max(1, len(te_doen)))
         try:
-            tekst = B.zet(r, k, regelkeus) or 'toegepast'
+            tekst = B.zet_of(samen, r, k, regelkeus) or 'toegepast'
             toegepast[r['key']] = tekst
             gedaan.append(f"{r['title']}: {tekst}")
             log.info('Baseline toepassen: %s: %s', r['key'], tekst[:200])

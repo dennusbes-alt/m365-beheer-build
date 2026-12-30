@@ -1220,5 +1220,59 @@ def zet(regel: dict, c, keus: dict) -> str:
     raise ApiFout('Exchange wordt bij deze klant voor het eerst klaargezet voor eigen instellingen. Dat kan bij Microsoft een paar uur duren; klik daarna opnieuw op Herstellen.')
 
 
+def _samenvoegen(a: dict, b: dict) -> dict:
+    for k, v in b.items():
+        a[k] = _samenvoegen(a.get(k) or {}, v) if isinstance(v, dict) else v
+    return a
+
+
+def zet_authz_samen(regels: list[dict], c, keus: dict) -> dict:
+    """v2.169.4: alle regels op het autorisatiebeleid (apps, tenants, gasten) in een wijziging; los na elkaar weigert Microsoft de helft.
+    Geeft {regelsleutel: tekst of fout}. Wordt een van de waarden geweigerd, dan alsnog per regel, zodat de rest wel doorgaat."""
+    uit, per = {}, {}
+    for r in regels:
+        if r['zet'] is None or 'authz' not in (r.get('bron') or []):
+            continue
+        try:
+            with HC.authz_verzamel() as lijst:
+                tekst = zet(r, c, keus)
+            per[r['key']] = (tekst, lijst)
+        except Exception as e:  # noqa: BLE001 - de rest gaat door
+            uit[r['key']] = e
+
+    def samen(sleutels) -> dict:
+        body: dict = {}
+        for k in sleutels:
+            for b in per[k][1]:
+                _samenvoegen(body, b)
+        return body
+    alles = samen(per)
+    try:
+        if alles:
+            HC.authz_zet(c, alles, 45)
+        uit.update({k: t for k, (t, _) in per.items()})
+    except ApiFout as e:
+        if isinstance(e, HC.RolOntbreekt) or HC.authz_druk(e) or len(per) < 2:
+            uit.update({k: e for k in per})
+            return uit
+        log.info('Autorisatiebeleid in een keer geweigerd (%s); per onderdeel', str(e)[:200])
+        for k, (t, _) in per.items():
+            try:
+                HC.authz_zet(c, samen([k]), 20)
+                uit[k] = t
+            except ApiFout as e2:
+                uit[k] = e2
+    return uit
+
+
+def zet_of(samen: dict, regel: dict, c, keus: dict) -> str:
+    """Uitkomst uit zet_authz_samen als de regel daarbij zat, anders gewoon zetten."""
+    if regel['key'] not in samen:
+        return zet(regel, c, keus)
+    if isinstance(samen[regel['key']], Exception):
+        raise samen[regel['key']]
+    return samen[regel['key']]
+
+
 def licentie_mist(regel: dict, k: dict) -> list[str]:
     return [x for x in regel['lic'] if not k.get(x)]

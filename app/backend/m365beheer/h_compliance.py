@@ -6,8 +6,11 @@ DeviceManagementManagedDevices, BitlockerKey, UserAuthenticationMethod, AuditLog
 from __future__ import annotations
 
 import html
+import logging
 import re
+import threading
 import time
+from contextlib import contextmanager
 from .clients import Draden as ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Callable
@@ -15,6 +18,7 @@ from typing import Any, Callable
 from .clients import NULL, ApiFout, parallel
 from .context import Ctx, api, VERS
 
+log = logging.getLogger('m365beheer')
 NU = lambda: datetime.now(timezone.utc)   # noqa: E731
 
 
@@ -85,13 +89,92 @@ def klant_graph(c: Ctx):
     return Graph(lambda: a.token_klant(c.tid, GRAPH_HOST) or a.token(c.tid, 'graph'))
 
 
-def authz_zet(c: Ctx, body: dict) -> None:
-    eigen = klant_graph(c)
+# v2.169.4: Microsoft verwerkt wijzigingen op dit beleid niet vlak na elkaar: 'Error due to concurrent requests being made to the tenant' of
+# een kale 'internal server error' (gezien bij een klant: vijf wijzigingen in 1,2 s, drie mislukt). Daarom: een wijziging tegelijk per klant,
+# bij zo'n fout wachten en opnieuw, en pas klaar als Microsoft de nieuwe stand teruggeeft. Meerdere regels gaan samen (authz_verzamel).
+_AUTHZ_DRUK = re.compile(r'concurrent|internal server error|try again|retry|temporar|timed? ?out|unavailable', re.I)
+_AUTHZ_POGINGEN = 7
+_AUTHZ_SLOT: dict[str, threading.Lock] = {}
+_authz_slot_lock = threading.Lock()
+_VERZAMEL = threading.local()
+
+
+@contextmanager
+def authz_verzamel():
+    """Binnen dit blok wijzigt authz_zet niets, maar komt de wijziging in de lijst (h_baselineregels.zet_authz_samen voert ze in een keer uit)."""
+    _VERZAMEL.lijst = lijst = []
     try:
-        (eigen or c.g).patch(AUTHZ, body)
-    except ApiFout as e:
-        if e.status != 403 and not _GEEN_ROL.search(str(e)):
-            raise
+        yield lijst
+    finally:
+        _VERZAMEL.lijst = None
+
+
+def authz_druk(e: Exception) -> bool:
+    """Tijdelijke fout van Microsoft (druk of storing): dezelfde wijziging later nog eens doen kan geen kwaad."""
+    st = getattr(e, 'status', None) or 0
+    return st in (409, 429) or st >= 500 or bool(_AUTHZ_DRUK.search(str(e)))
+
+
+def _authz_gelijk(wil: Any, is_: Any) -> bool:
+    if isinstance(wil, dict):
+        return isinstance(is_, dict) and all(_authz_gelijk(v, is_.get(k)) for k, v in wil.items())
+    if isinstance(wil, list):
+        return {str(x).lower() for x in wil} == {str(x).lower() for x in is_ or []}
+    return wil == is_ if isinstance(wil, bool) or wil is None else str(wil).lower() == str(is_).lower()
+
+
+def _authz_staat(g, body: dict) -> bool:
+    try:
+        return _authz_gelijk(body, g.get(AUTHZ))
+    except ApiFout:
+        return False
+
+
+def authz_zet(c: Ctx, body: dict, wacht: int = 15) -> None:
+    """Autorisatiebeleid wijzigen en wachten tot Microsoft de nieuwe stand twee keer achter elkaar teruggeeft (hooguit `wacht` seconden; daarna
+    beslist het opnieuw meten). Geeft bewust niets terug: aanroepers schrijven `authz_zet(...) or 'uitleg'`."""
+    lijst = getattr(_VERZAMEL, 'lijst', None)
+    if lijst is not None:
+        lijst.append(body)
+        return
+    from . import klussen
+    eigen = klant_graph(c)
+    g = eigen or c.g
+    with _authz_slot_lock:
+        slot = _AUTHZ_SLOT.setdefault(str(c.tid), threading.Lock())
+    with slot:
+        for poging in range(_AUTHZ_POGINGEN):
+            try:
+                g.patch(AUTHZ, body)
+                break
+            except ApiFout as e:
+                _authz_geweigerd(e, bool(eigen))
+                if not authz_druk(e):
+                    raise
+                log.info('Autorisatiebeleid: poging %d van %d: %s', poging + 1, _AUTHZ_POGINGEN, str(e)[:200])
+                if poging == _AUTHZ_POGINGEN - 1:
+                    raise ApiFout(f'Microsoft kon dit nu niet verwerken, ook niet na {_AUTHZ_POGINGEN} pogingen ({str(e)[:160]}). Probeer het over een kwartier opnieuw.',
+                                  e.status) from e
+                sec = min(3 * 2 ** poging, 30)
+                klussen.stap(c, f'Microsoft is nog bezig met deze klant; over {sec} seconden opnieuw')
+                time.sleep(sec)
+                if _authz_staat(g, body):   # toch al doorgevoerd
+                    break
+        goed, eind = 0, time.monotonic() + wacht
+        for _ in range(max(2, wacht // 2)):
+            goed = goed + 1 if _authz_staat(g, body) else 0
+            if goed == 2:
+                return
+            if time.monotonic() > eind:
+                break
+            klussen.stap(c, 'Wachten tot Microsoft de nieuwe stand teruggeeft')
+            time.sleep(1 if goed else 3)
+        log.info('Autorisatiebeleid: aangenomen, na %d s nog niet zichtbaar', wacht)
+
+
+def _authz_geweigerd(e: ApiFout, eigen: bool) -> None:
+    """Geen rechten: RolOntbreekt (dan biedt het scherm de aanmelding van de klant aan)."""
+    if e.status == 403 or _GEEN_ROL.search(str(e)):
         raise RolOntbreekt('Het beheeraccount van de klant heeft hier niet genoeg rechten voor. Log in met een Global Administrator van de klant.' if eigen else
                            "Microsoft weigert dit: het Justdata-account heeft bij deze klant de rol 'Privileged Role Administrator' niet (die zit niet in de GDAP-relatie). "
                            'Log in met een Global Administrator van de klant (knop op het scherm Baselines of Tenanthardening), dan lukt het wel.', 403) from e

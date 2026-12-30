@@ -302,6 +302,26 @@ def _office_product(c: Ctx) -> str:
     return p[0].lower() + p[1:]
 
 
+def app_toewijzen(c: Ctx, aid: str, naam: str, doelen: list) -> None:
+    """Een (net toegevoegde) app toewijzen. Intune staat dat pas toe als de app is gepubliceerd; dat duurt soms een minuut (v2.169.4)."""
+    for _ in range(45):
+        try:
+            if (c.g.get(f'{BETA}/deviceAppManagement/mobileApps/{aid}') or {}).get('publishingState') in ('published', None):
+                break
+        except ApiFout as e:
+            if e.status != 404:   # net gemaakt: nog niet overal bekend
+                raise _fout(e) from e
+        time.sleep(2)
+    for i in range(6):
+        try:
+            in_app_assign(c, {'id': aid, 'name': naam, 'assignments': doelen})
+            return
+        except ApiFout as e:
+            if i == 5 or e.status not in (400, 404, 409, 500):
+                raise ApiFout(f"'{naam}' staat in Intune, maar toewijzen lukte niet: {e}", e.status) from e
+            time.sleep(2 + 2 * i)
+
+
 @api('in.app.add')
 def in_app_add(c: Ctx, b: dict) -> dict:
     """App toevoegen: Microsoft Store-app (winget), Microsoft 365 Apps of Microsoft Edge; optioneel direct verplicht toewijzen."""
@@ -336,10 +356,7 @@ def in_app_add(c: Ctx, b: dict) -> dict:
         raise _fout(e)
     c.L(f"App '{body['displayName']}' toegevoegd aan Intune.")
     if b.get('assign'):
-        try:
-            in_app_assign(c, {'id': app['id'], 'name': body['displayName'], 'assignments': b['assign']})
-        except ApiFout as e:
-            c.L(f'FOUT toewijzen: {e}')
+        app_toewijzen(c, app['id'], body['displayName'], b['assign'])   # een fout hier wordt gemeld, niet weggeslikt
     return {'id': app.get('id')}
 
 
