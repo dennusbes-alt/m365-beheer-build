@@ -518,7 +518,8 @@ def oplevering(klant: str, m: dict, v: dict, topics: list[str], st: dict, door: 
               f"Objecten met de naam '{HR.VOOR}...' horen bij deze inrichting; pas ze niet handmatig aan, maar via Justdata.",
               'Nieuwe medewerkers vallen automatisch onder het beleid (voorwaardelijke toegang, archief en retentie, Intune).',
               'Exchange past retentie ongeveer eens per 7 dagen per postvak toe; Purview-retentie voor Teams binnen 1 tot 7 dagen.',
-              'Kwetsbaarheden en patchstatus worden doorlopend gevolgd via Microsoft Defender en Datto RMM.']:
+              'Kwetsbaarheden en updates worden doorlopend gevolgd via Microsoft Defender en ' +
+              ('Datto RMM.' if any(x['k'] == 'th_vuln_patch' for t in m['topics'] for x in t['r']) else 'Intune.')]:
         d.regel('ok', t, kl=K['navy'], rechts=' ')
     d.kop('Aftekenen', 12, voor=4)
     d.tekst('Met ondertekening bevestigt de klant dat de tenanthardening is opgeleverd zoals in dit document beschreven.', 9.5)

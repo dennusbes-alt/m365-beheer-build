@@ -27,6 +27,7 @@ OPSLAG = 'hardening-'
 GEWICHT = {'ok': 1.0, 'rapport': 0.5, 'afwijking': 0.0}
 STAND_NL = {'ok': 'In orde', 'rapport': 'Alleen rapporteren', 'afwijking': 'Nog inrichten', 'onbekend': 'Niet te meten', 'lic': 'Niet in licentie'}
 _MEET_CACHE: dict = {}   # (tid, sleutel van keuzes) -> (tijd, meting)
+_CIJFERS: dict = {}   # tid -> aantallen uit de laatste meting (vastgelegd bij het afvinken van 'nagelopen')
 
 
 # ------------------------------------------------------------------------------------------------ hulpjes
@@ -91,6 +92,13 @@ def _keuzes(st: dict) -> tuple[list[str], dict]:
     return topics, HR.schoon(st.get('vars') or {})
 
 
+def _klantkeuzes(k: Ctx, topics: list[str], v: dict) -> dict:
+    """Keuzes aangevuld met wat van de klant zelf afhangt: zonder Datto RMM telt het updatebeleid uit Intune."""
+    if '_geen_datto' in v or not {'kwetsbaar', 'updates'} & set(topics):
+        return v
+    return {**v, '_geen_datto': HR.geen_datto(k)}
+
+
 # ------------------------------------------------------------------------------------------------ meten
 def meten(c: Ctx, topics: list[str], v: dict, vers: bool = True) -> dict:
     """Verse meting van de gekozen onderwerpen: per onderwerp de regels (status + uitleg), handmatige stappen, score en overzichten."""
@@ -99,6 +107,7 @@ def meten(c: Ctx, topics: list[str], v: dict, vers: bool = True) -> dict:
     if oud and not vers and time.time() - oud[0] < 60:
         return oud[1]
     k = _klant(c)
+    v = _klantkeuzes(k, topics, v)
     onderwerpen = [HR.PER_ONDERWERP[t] for t in topics]
     regels = {r['key']: r for o in onderwerpen for r in HR.regels_van(o, v)}
     nodig = set().union(*(r['bron'] for r in regels.values())) if regels else set()
@@ -126,14 +135,27 @@ def meten(c: Ctx, topics: list[str], v: dict, vers: bool = True) -> dict:
     except ApiFout as e:
         log.info('Tenanthardening: stand niet te lezen: %s', e)
     hand_st = st.get('hand') or {}
+    nu = _CIJFERS[c.tid] = HR.cijfers(f) or _CIJFERS.get(c.tid) or {}
     uit_t = []
     for o in onderwerpen:
         rr = []
+        # v2.169.5: 'nagelopen' telt mee: de regels die een stap dekt zijn in orde, tot er iets bijkomt
+        stappen = {h['k']: hand_st.get(f"{o['key']}:{h['k']}") or {} for h in o['hand']}
+        geldt = {h['k']: HR.nagelopen(h, stappen[h['k']], nu) for h in o['hand'] if h['dekt']}
+        door = {r: h['k'] for h in o['hand'] for r in h['dekt']}
         for r in HR.regels_van(o, v):
             s, x = uitkomst[r['key']]
+            stap = door.get(r['key'])
+            if s in ('afwijking', 'onbekend') and stap and stappen[stap].get('done'):
+                wanneer = '-'.join(reversed(str(stappen[stap].get('at') or '')[:10].split('-')))
+                if geldt[stap]:
+                    s, x = 'ok', f'{x} Nagelopen op {wanneer}.'
+                else:
+                    x = f'{x} Na het nalopen op {wanneer} is er iets bijgekomen (of het is te lang geleden); loop de lijst opnieuw na.'
             rr.append({'k': r['key'], 't': r['title'], 's': s, 'x': x, 'what': r['what'], 'notice': r['notice'], 'product': r['product'],
                        'canFix': r['zet'] is not None and s not in ('lic',), 'manual': r.get('manual') or '', 'login': _vraagt_login(r)})
-        hand = [{'k': h['k'], 't': h['t'], 'what': HR.hand_tekst(h, v), 'where': h['where'], **(hand_st.get(f"{o['key']}:{h['k']}") or {})} for h in o['hand']]
+        hand = [{'k': h['k'], 't': h['t'], 'what': HR.hand_tekst(h, v), 'where': h['where'], 'measured': bool(h['dekt']),
+                 **(stappen[h['k']] if geldt.get(h['k'], True) else {})} for h in o['hand']]
         uit_t.append({'k': o['key'], 't': o['title'], 'group': o['group'], 'r': rr, 'hand': hand, 's': _stand_onderwerp(rr), 'score': _score(rr)})
     alle = [x for t in uit_t for x in t['r']]
     m = {'at': _nu(), 'score': _score(alle), 'topics': uit_t, 'product': kan.get('product') or '', 'errors': f.get('_fout') or {},
@@ -175,7 +197,7 @@ def _overzicht(f: dict) -> dict:
                         'list': [{'n': x['name'], 'o': x['owners'], 'g': x['guests'], 'v': x['visibility'], 'm': x['members']} for x in t[:150]]}
     if isinstance(f.get('vuln'), dict):
         uit['vuln'] = f['vuln']
-    if isinstance(f.get('patch'), dict):
+    if isinstance(f.get('patch'), dict) and not f['patch'].get('absent'):
         uit['patch'] = f['patch']
     m = f.get('mbx')
     if isinstance(m, dict):
@@ -266,6 +288,7 @@ STAND_NL = {'ok': 'in orde', 'rapport': 'alleen rapporteren', 'afwijking': 'nog 
 def inrichten_onderwerp(c: Ctx, topic: str, v: dict, alleen: list[str] | None = None) -> dict:
     """Eén onderwerp inrichten: wat niet in orde is (en de app kan zetten) goed zetten, daarna opnieuw meten."""
     k = _klant(c)
+    v = _klantkeuzes(k, [topic], v)
     o = HR.PER_ONDERWERP[topic]
     regels = HR.regels_van(o, v)
     if alleen:
@@ -350,7 +373,7 @@ def th_catalogus(c: Ctx, b: dict) -> dict:
             r = HR.PER_SLEUTEL.get(k)
             if r:
                 alle_regels.append({'k': k, 't': r['title'], 'what': r['what'], 'lic': [B.LIC_NL.get(y, y) for y in r['lic']], 'canFix': r['zet'] is not None,
-                                    'cond': not isinstance(x, str)})
+                                    'cond': '' if isinstance(x, str) else HR.VOORWAARDE_NL.get(x[1], 'afhankelijk van een keuze')})
         uit.append({'k': o['key'], 'group': o['group'], 't': o['title'], 'short': o['short'], 'func': o['func'], 'notice': o['notice'], 'deps': o['deps'],
                     'vars': o['vars'], 'rules': alle_regels, 'hand': [{'k': h['k'], 't': h['t'], 'where': h['where']} for h in o['hand']]})
     return {'topics': uit, 'groups': HR.GROEPEN}
@@ -396,11 +419,13 @@ def th_meten(c: Ctx, b: dict) -> dict:
 def th_hand(c: Ctx, b: dict) -> dict:
     """{topic, key, done, note}: handmatige stap afvinken (met wie en wanneer)."""
     sleutel = f"{b.get('topic')}:{b.get('key')}"
+    stap = next((h for h in (HR.PER_ONDERWERP.get(b.get('topic')) or {'hand': []})['hand'] if h['k'] == b.get('key')), None)
+    cijfers = {k: n for k, n in (_CIJFERS.get(c.tid) or {}).items() if stap and k in stap['dekt']}
 
     def fn(st):
         h = st.setdefault('hand', {})
         if b.get('done'):
-            h[sleutel] = {'done': True, 'by': _ik(c), 'at': _nu(), 'note': str(b.get('note') or '')[:300]}
+            h[sleutel] = {'done': True, 'by': _ik(c), 'at': _nu(), 'note': str(b.get('note') or '')[:300], **({'cijfers': cijfers} if cijfers else {})}
         else:
             h.pop(sleutel, None)
     st = wijzig(c, fn)
@@ -502,7 +527,7 @@ def _klaar_voor(c: Ctx) -> tuple[dict, list[str], dict]:
     topics, v = _keuzes(st)
     if not topics:
         raise ApiFout('Kies eerst de onderwerpen.')
-    return st, topics, v
+    return st, topics, _klantkeuzes(_klant(c), topics, v)
 
 
 @api('th.nulmeting')

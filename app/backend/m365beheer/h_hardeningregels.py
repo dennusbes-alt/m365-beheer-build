@@ -18,6 +18,7 @@ import logging
 import re
 import threading
 import time
+from datetime import datetime, timezone
 
 from . import h_baselineregels as B
 from . import klussen
@@ -152,7 +153,8 @@ def _vuln(c) -> dict:
                 for a in (_mde(c, 'GET', '/recommendations?$top=200').get('value') or []) if str(a.get('status') or 'Active') == 'Active'][:15]
     except ApiFout:
         aanb = []
-    return {'available': True, 'score': score.get('score'), 'count': tel, 'total': len(lijst), 'recommendations': aanb,
+    sc = score.get('score')
+    return {'available': True, 'score': round(sc) if isinstance(sc, (int, float)) else sc, 'count': tel, 'total': len(lijst), 'recommendations': aanb,
             'top': [{'id': str(x.get('id') or ''), 'name': str(x.get('name') or x.get('id') or ''), 'sev': str(x.get('severity') or ''),
                      'n': int(x.get('exposedMachines') or 0), 'exploit': bool(x.get('publicExploit') or x.get('exploitVerified'))} for x in top]}
 
@@ -178,10 +180,26 @@ def _patch(c) -> dict:
         return {'available': False, 'reason': str(e)}
     eigen = [d for d in alle if d['org'] == org]
     if not eigen:
-        return {'available': False, 'reason': 'Geen Datto RMM-apparaten gevonden bij deze klant (is de Datto-site aan het Autotask-bedrijf gekoppeld?).'}
+        return {'available': False, 'absent': True, 'reason': 'Deze klant heeft geen apparaten in Datto RMM.'}
     tel = {k: sum(d['patchState'] == k for d in eigen) for k in ('ok', 'achter', 'geen', 'onbekend')}
     return {'available': True, 'total': len(eigen), 'count': tel,
             'behind': [{'name': d['name'], 'status': d['patchStatus'], 'user': d['user'], 'last': d['last']} for d in eigen if d['patchState'] != 'ok'][:60]}
+
+
+def geen_datto(c) -> bool:
+    """True als deze klant zeker geen apparaten in Datto RMM heeft (v2.169.5): dan telt het updatebeleid uit Intune. Datto niet te lezen: False."""
+    return bool(_patch(c).get('absent'))
+
+
+def MET_DATTO(v: dict) -> bool:   # voorwaarden voor `rules` bij een onderwerp
+    return not v.get('_geen_datto')
+
+
+def ZONDER_DATTO(v: dict) -> bool:
+    return bool(v.get('_geen_datto'))
+
+
+VOORWAARDE_NL = {MET_DATTO: 'bij klanten met Datto RMM', ZONDER_DATTO: 'bij klanten zonder Datto RMM'}
 
 
 EXTRA_BRONNEN = {
@@ -907,6 +925,33 @@ def _patch_meet(f):
     return 'ok', f"Alle {d['total']} apparaten in Datto RMM zijn bijgewerkt."
 
 
+def cijfers(f: dict) -> dict:
+    """Aantallen die meetellen bij 'nagelopen': regel -> [kritiek, hoog] of [achter, zonder beleid]."""
+    uit, v, p = {}, f.get('vuln') or {}, f.get('patch') or {}
+    if v.get('available'):
+        uit['th_vuln_defender'] = [v['count']['Critical'], v['count']['High']]
+    if p.get('available'):
+        uit['th_vuln_patch'] = [p['count']['achter'], p['count']['geen']]
+    return uit
+
+
+def _dagen_geleden(iso: str) -> float:
+    try:
+        return (datetime.now(timezone.utc) - datetime.fromisoformat(iso)).total_seconds() / 86400
+    except (TypeError, ValueError):
+        return 9999
+
+
+def nagelopen(h: dict, hand: dict, nu: dict) -> bool:
+    """Geldt het vinkje van een nalopen-stap nog? Ja zolang er niets is bijgekomen sinds het afvinken. Zonder vastgelegde aantallen: 30 dagen."""
+    if not hand.get('done'):
+        return False
+    toen = hand.get('cijfers')
+    if not toen:
+        return _dagen_geleden(hand.get('at')) <= 30
+    return all(a <= b for k in h['dekt'] if k in nu and k in toen for a, b in zip(nu[k], toen[k]))
+
+
 def _copilot_lic(f):
     sk = [s for s in f.get('skus') or [] if 'COPILOT' in str(s.get('skuPartNumber') or '').upper()]
     n = sum(int((s.get('prepaidUnits') or {}).get('enabled') or 0) for s in sk)
@@ -957,7 +1002,7 @@ NIEUW: list[dict] = [
        'Maak het labelplan met de klant (Projecten > Labels) en zet het neer via Compliance > Gevoeligheidslabels.'),
     R_('th_vuln_defender', I, 'Kwetsbaarheden (Microsoft Defender)', 'Bekende kwetsbaarheden in Windows en programma\'s op de apparaten, volgens Microsoft Defender.',
        'Niets; de servicedesk werkt programma\'s bij of haalt ze weg.', [], ['vuln'], _vuln_meet, None,
-       'Loop de lijst met kwetsbaarheden na (zie het rapport) en werk de programma\'s bij via Datto RMM of Intune.'),
+       'Loop de lijst met kwetsbaarheden na (zie het rapport) en werk de programma\'s bij. Vink daarna de stap \'Kwetsbaarheden nagelopen\' af.'),
     R_('th_vuln_patch', I, 'Patchstatus (Datto RMM)', 'Windows- en programma-updates volgens het patchbeleid in Datto RMM.',
        'Af en toe een melding dat de computer opnieuw moet starten.', [], ['patch'], _patch_meet, None,
        'Werk de apparaten die achterlopen bij via Datto RMM (patchbeleid of handmatig).'),
@@ -971,9 +1016,10 @@ PER_SLEUTEL = {**B.PER_SLEUTEL, **{x['key']: x for x in NIEUW}}
 # =====================================================================================================
 # Onderwerpen
 # =====================================================================================================
-def H(k, t, wat, waar, var: str = '') -> dict:
-    """Handmatige stap: sleutel, titel, wat (kan {variabele} bevatten), waar in welk beheercentrum, eventueel de keuze waar hij bij hoort."""
-    return {'k': k, 't': t, 'what': wat, 'where': waar, 'var': var}
+def H(k, t, wat, waar, var: str = '', dekt: tuple = ()) -> dict:
+    """Handmatige stap: sleutel, titel, wat (kan {variabele} bevatten), waar in welk beheercentrum, eventueel de keuze waar hij bij hoort.
+    dekt = regels die in orde zijn zodra deze stap is afgevinkt (en er sindsdien niets is bijgekomen, zie `nagelopen`)."""
+    return {'k': k, 't': t, 'what': wat, 'where': waar, 'var': var, 'dekt': dekt}
 
 
 def O(key, groep, titel, kort, func, merkt, rules, vars=(), hand=(), tech=None, afh='') -> dict:
@@ -1077,12 +1123,12 @@ ONDERWERPEN: list[dict] = [
        V('laps_dagen', 'Nieuw beheerderswachtwoord na', 'int', 30, '', unit='dagen', min=7, max=365),
        V('laps_account', 'Naam lokaal beheerdersaccount', 'text', '', 'Leeg = het ingebouwde Administrator-account.')],
       [H('admin_bestaand', 'Bestaande computers: beheerdersrechten weghalen', 'Op computers die al in gebruik zijn, zijn medewerkers nog lokale beheerder. '
-         'Haal ze uit de groep Administrators (Datto-component of Intune > Accountbeveiliging > Lokale gebruikersgroep).', 'Datto RMM of Intune-beheercentrum')]),
+         'Haal ze uit de groep Administrators (Intune > Accountbeveiliging > Lokale gebruikersgroep, of via het beheerprogramma van de servicedesk).', 'Intune-beheercentrum')]),
     O('updates', GROEPEN[3], 'Windows-updates', 'Updates automatisch, buiten werktijd, volgens het patchbeleid',
       'Windows-updates worden automatisch geïnstalleerd via update-ringen in Intune (Standaardinrichting van Justdata): eerst een kleine groep, '
-      'daarna iedereen, met een vaste termijn voor herstarten. Datto RMM bewaakt of alle apparaten bijgewerkt zijn.',
+      'daarna iedereen, met een vaste termijn voor herstarten. De servicedesk ziet welke apparaten achterlopen.',
       'Af en toe een melding dat de computer opnieuw moet starten; na de termijn gebeurt dat buiten werktijd vanzelf.',
-      ['th_updates', 'th_vuln_patch']),
+      ['th_updates', ('th_vuln_patch', MET_DATTO)]),
     O('bitlocker', GROEPEN[3], 'BitLocker', 'Schijfversleuteling met herstelsleutel in Entra',
       'De schijf van elke computer wordt versleuteld met BitLocker; de herstelsleutel staat in Entra ID en is alleen voor de servicedesk op te '
       'vragen. Bij verlies of diefstal zijn de gegevens niet leesbaar.',
@@ -1110,7 +1156,7 @@ ONDERWERPEN: list[dict] = [
       ['antivirus', ('asr', lambda v: v.get('asr_niveau', 'standaard') == 'standaard'), ('asr_streng', lambda v: v.get('asr_niveau') == 'streng'), 'naleving'],
       [V('asr_niveau', 'Niveau ASR-regels', 'choice', 'standaard', '',
          opts=[('standaard', 'Standaard (aanbevolen basis)'), ('streng', 'Streng (alle gangbare regels blokkeren)')])],
-      afh='Alleen als Microsoft Defender de virusscanner is (niet naast Datto AV).'),
+      afh='Alleen als Microsoft Defender de virusscanner is (niet naast een ander antivirusprogramma).'),
     O('audit', GROEPEN[4], 'Auditlogs', 'Wie deed wat: auditlogboek en postvak-auditing',
       'Het auditlogboek van Microsoft 365 legt vast wie wat doet (aanmelden, bestanden, mail, beheer). Postvak-auditing legt toegang tot postvakken '
       'vast. Bij een incident is zo te achterhalen wat er gebeurd is. Standaard bewaart Microsoft dit 180 dagen; langer kan met Audit (Premium).',
@@ -1121,12 +1167,12 @@ ONDERWERPEN: list[dict] = [
       [H('audit_bewaar', 'Bewaartermijn auditlogboek', 'Bewaartermijn: {audit_bewaren}. Langer dan 180 dagen alleen met Audit (Premium); stel dan een bewaarbeleid in.',
          'Microsoft Purview > Audit > Bewaarbeleid voor audit', 'audit_bewaren')]),
     O('kwetsbaar', GROEPEN[4], 'Kwetsbaarheden', 'Kwetsbaarheden en achterstallige updates nalopen',
-      'Microsoft Defender meldt bekende kwetsbaarheden in Windows en programma\'s; Datto RMM laat zien welke apparaten achterlopen met updates. '
-      'Beide lijsten worden nagelopen en opgelost (bijwerken, verwijderen of een uitzondering vastleggen).',
+      'Microsoft Defender meldt bekende kwetsbaarheden in Windows en programma\'s. Updates worden automatisch geïnstalleerd; apparaten die achterlopen komen aan het licht. '
+      'De lijst wordt nagelopen en opgelost (bijwerken, verwijderen of een uitzondering vastleggen).',
       'Af en toe een update of herstart; verouderde programma\'s kunnen worden bijgewerkt of verwijderd.',
-      ['th_vuln_defender', 'th_vuln_patch'],
+      ['th_vuln_defender', ('th_vuln_patch', MET_DATTO), ('th_updates', ZONDER_DATTO)],
       hand=[H('vuln_nalopen', 'Kwetsbaarheden nagelopen', 'De lijst met kwetsbaarheden en achterlopende apparaten doorgenomen en opgelost of met reden geaccepteerd.',
-              'Microsoft Defender-portal > Kwetsbaarheidsbeheer en Datto RMM')]),
+              'Microsoft Defender-portal > Kwetsbaarheidsbeheer', dekt=('th_vuln_defender', 'th_vuln_patch'))]),
     O('compliance', GROEPEN[4], 'Compliance: classificatie', 'Gevoeligheidslabels voor documenten en mail',
       'Met gevoeligheidslabels krijgen documenten en mail een classificatie (bijv. Openbaar, Intern, Vertrouwelijk). Vertrouwelijke stukken kunnen '
       'versleuteld worden of een markering krijgen. Dit is ook de basis om Copilot veilig te gebruiken.',

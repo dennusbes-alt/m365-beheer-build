@@ -44,9 +44,10 @@ const LoginVraag = ({ titels, close }) => (<>
     <Btn v="p" icon={KeyRound} onClick={() => close('login')}>Inloggen en inrichten</Btn></div>
 </>);
 
-function Onderwerp({ o, m, inrichten, hand, bezig, applied, login }) {
+function Onderwerp({ o, m, inrichten, meet, hand, bezig, applied, login }) {
   const [k, l] = STAND[m?.s] || ['anders', m ? 'Niet te meten' : 'Nog niet gemeten'];
   const open = (m?.r || []).filter((x) => x.s === 'afwijking' && x.canFix).length;
+  const doen = (m?.r || []).some((x) => x.canFix && !['ok', 'rapport', 'lic'].includes(x.s));   // anders verandert 'toepassen' niets
   const inlog = (m?.r || []).some((x) => x.s === 'afwijking' && x.canFix && ((x.login && login) || applied[x.k]?.login));
   return (<div className={`stdi-deel ${k}`}>
     <header><span className="stdi-ic"><ShieldCheck size={19} /></span><b>{o.t}</b><em>{m ? `${l} · ${m.score}%` : l}</em></header>
@@ -57,7 +58,8 @@ function Onderwerp({ o, m, inrichten, hand, bezig, applied, login }) {
       {h.t}<small>{h.done ? `Afgevinkt door ${h.by || '-'} op ${datum(h.at)}${h.note ? `: ${h.note}` : ''}` : `${h.what} · ${h.where}`}</small></Check>)}</div>}
     <footer><small>{o.notice}</small>
       <span className="cstd-knoppen">{inlog && <Btn s icon={KeyRound} disabled={bezig} onClick={() => inrichten([o.k], true)}>Inloggen als beheerder van de klant</Btn>}
-        {m && <Btn s icon={Sparkles} disabled={bezig} onClick={() => inrichten([o.k])}>{open ? `Inrichten (${open})` : 'Opnieuw toepassen'}</Btn>}</span></footer>
+        {m && (doen ? <Btn s icon={Sparkles} disabled={bezig} onClick={() => inrichten([o.k])}>{open ? `Inrichten (${open})` : 'Toepassen'}</Btn>
+          : <Btn s icon={RefreshCw} disabled={bezig} onClick={meet}>Opnieuw meten</Btn>)}</span></footer>
   </div>);
 }
 
@@ -124,7 +126,7 @@ export default function Hardening() {
     let note = '';
     if (done) { note = window.prompt(`'${h.t}' afvinken. Opmerking (optioneel):`, '') ?? null; if (note === null) return; }
     const r = await act('th.hand', { topic, key: h.k, done, note });
-    if (r) { setSt(r); setM((x) => x && { ...x, topics: x.topics.map((t) => (t.k !== topic ? t : { ...t, hand: t.hand.map((y) => (y.k !== h.k ? y : { ...y, ...(r.hand[`${topic}:${h.k}`] || { done: false }) })) })) }); }
+    if (r) { setSt(r); setM((x) => x && { ...x, topics: x.topics.map((t) => (t.k !== topic ? t : { ...t, hand: t.hand.map((y) => (y.k !== h.k ? y : { ...y, ...(r.hand[`${topic}:${h.k}`] || { done: false }) })) })) }); if (h.measured) meten(true); }
   };
   const caAan = async () => {
     if (!await ask('Voorwaardelijke toegang van \'Alleen rapporteren\' naar \'Aan\' zetten?\n\nControleer eerst in de aanmeldlogboeken of niemand onterecht geblokkeerd zou worden. Het noodaccount blijft uitgesloten.', 'Aanzetten')) return;
@@ -170,7 +172,7 @@ export default function Hardening() {
         {o.vars.length === 0 && <small>Geen keuzes nodig: dit onderwerp volgt de vaste Justdata-baseline.</small>}
         {o.vars.filter((v) => !v.als || vars[v.als]).map((v) => <div key={v.k} className="th-var">
           <Waarde v={v} w={vars[v.k]} zet={(x) => { setVars({ ...vars, [v.k]: x }); setVuil(true); }} />{v.help && <small className="hint">{v.help}</small>}</div>)}
-        <details><summary>Wat wordt er ingericht ({o.rules.length})</summary><ul className="th-regels">{o.rules.map((r) => <li key={r.k}><b>{r.t}</b>{r.cond ? ' (afhankelijk van een keuze)' : ''}{r.canFix ? '' : ' (handmatig/meten)'}<small>{r.what}{r.lic.length ? ` Licentie: ${r.lic.join(', ')}.` : ''}</small></li>)}
+        <details><summary>Wat wordt er ingericht ({o.rules.length})</summary><ul className="th-regels">{o.rules.map((r) => <li key={r.k}><b>{r.t}</b>{r.cond ? ` (${r.cond})` : ''}{r.canFix ? '' : ' (handmatig/meten)'}<small>{r.what}{r.lic.length ? ` Licentie: ${r.lic.join(', ')}.` : ''}</small></li>)}
           {o.hand.map((h) => <li key={h.k}><b>{h.t}</b> (handmatig)<small>{h.where}</small></li>)}</ul></details>
       </div>)}
       {gekozen.length > 0 && <div className="btns"><Btn v="p" onClick={async () => { if (await opslaan()) naar('ontwerp'); }}>Opslaan en verder</Btn></div>}
@@ -202,7 +204,7 @@ export default function Hardening() {
         <Btn icon={RefreshCw} disabled={meet} onClick={() => { if (!vuil) laadStand(true); meten(false); }}>{meet ? 'Meten...' : 'Opnieuw meten'}</Btn></div>
       {!m && meet && <Loading text="Meten bij de klant..." />}
       {m?.error && <Msg kind="warn">{m.error}</Msg>}
-      <div className="stdi-raster cstd-raster">{st.topics.map((t) => per[t] && <Onderwerp key={t} o={per[t]} m={mPer[t]} inrichten={inrichten} hand={hand} bezig={meet} applied={st.applied || {}} login={!!m?.loginNeeded} />)}</div>
+      <div className="stdi-raster cstd-raster">{st.topics.map((t) => per[t] && <Onderwerp key={t} o={per[t]} m={mPer[t]} inrichten={inrichten} meet={() => meten(false)} hand={hand} bezig={meet} applied={st.applied || {}} login={!!m?.loginNeeded} />)}</div>
       {(st.runs || []).length > 0 && <details><summary>Laatste keren ingericht</summary><ul className="th-regels">{[...st.runs].reverse().map((r, i) => <li key={i}>
         <b>{per[r.topic]?.t || r.topic}</b> {datum(r.at)} door {r.by || '-'}<small>{r.ok} gelukt, {r.fail} niet gelukt, stand: {STAND[r.state]?.[1] || r.state}</small></li>)}</ul></details>}
     </>}
