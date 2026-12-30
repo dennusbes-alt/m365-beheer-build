@@ -31,7 +31,7 @@ from urllib.parse import quote, urlencode
 
 from .clients import ApiFout
 from .context import Ctx, api
-from .h_backup import GEDEELD, _root_site, _zet_auth
+from .h_backup import _AUTH, GEDEELD, _root_site, _zet_auth
 from .rechten import is_directie, is_justdata
 
 log = logging.getLogger('m365beheer')
@@ -71,10 +71,17 @@ def mijn_naam(staat) -> str:
 def is_administratie(staat) -> bool:
     if not is_justdata(staat):
         return False
+    _AUTH.setdefault('auth', staat.auth)   # v2.169.3: direct na het inloggen kende de gedeelde lijst de login nog niet ('Niet aangemeld')
     try:
         return mijn_adres(staat) in {a.lower() for a in instellingen()['administratie']}
     except Exception:  # noqa: BLE001
         return False
+
+
+def administratie_bekend() -> bool:
+    """v2.169.3: is de gedeelde instelling deze sessie echt gelezen? Zo niet, dan zegt 'geen administratie' niets (storing) en moet de
+    app het opnieuw vragen in plaats van Facturatie te verbergen."""
+    return bool(GEDEELD.geladen)
 
 
 def _mag_afhandelen(c: Ctx) -> None:

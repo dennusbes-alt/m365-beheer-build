@@ -92,6 +92,7 @@ def is_scherm(staat) -> bool:
 # Facturatie (uren buiten full-service-contracten goedkeuren, factuurspecificatie, verwerkt in Exact): app-beheerder + één directielid.
 FACTURATIE = DIRECTIE   # v2.45: de vier van DIRECTIE hebben Sales, Management, Facturatie en Autotask; de rest alle andere onderdelen
 FACTURATIE_MELDING = 'Facturatie is alleen beschikbaar voor de mensen die de facturen goedkeuren.'
+ROL_ONZEKER_MELDING = 'Je rechten konden nog niet worden opgehaald (de verbinding met SharePoint hapert). Probeer het over een halve minuut opnieuw.'
 
 
 def is_administratie(staat) -> bool:
@@ -101,6 +102,18 @@ def is_administratie(staat) -> bool:
         return _adm(staat)
     except Exception:  # noqa: BLE001
         return False
+
+
+def rol_onzeker(staat) -> bool:
+    """v2.169.3: Justdata-login buiten de directie, en de gedeelde instelling (wie is de administratie) is nog niet gelezen: de rol is dan
+    onbekend, niet 'geen toegang'. De interface vraagt app.rol opnieuw tot dit False is."""
+    if not is_justdata(staat) or is_directie(staat) or is_scherm(staat) or is_administratie(staat):
+        return False
+    try:
+        from .h_declaratie import administratie_bekend
+        return not administratie_bekend()
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def alleen_administratie(staat) -> bool:
@@ -171,6 +184,6 @@ def eis_beheerder(c: Ctx) -> None:
 @api('app.rol')
 def app_rol(c: Ctx, b: dict) -> dict:
     adm = is_administratie(c.staat)
-    return {'scherm': is_scherm(c.staat), 'admin': is_beheerder(c.staat), 'justdata': is_justdata(c.staat), 'directie': is_directie(c.staat), 'billing': is_facturatie(c.staat),
+    return {'onzeker': rol_onzeker(c.staat), 'scherm': is_scherm(c.staat), 'admin': is_beheerder(c.staat), 'justdata': is_justdata(c.staat), 'directie': is_directie(c.staat), 'billing': is_facturatie(c.staat),
             'administratie': adm, 'alleenAdministratie': bool(adm and not is_directie(c.staat)),
             'sales': is_sales(c.staat), 'salesEdit': mag_sales_invoeren(c.staat), 'pax8Inkoop': is_pax8_inkoop(c.staat)}

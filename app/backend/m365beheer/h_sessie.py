@@ -80,9 +80,10 @@ def status(c: Ctx, b: dict) -> dict:
 @api('auth.login')
 def login(c: Ctx, b: dict) -> dict:
     s = c.staat
-    from .h_backup import vergeet_koppelingen
+    from .h_backup import _zet_auth, vergeet_koppelingen
     vergeet_koppelingen()          # niets van een vorige login meenemen
     s.beheerder = s.auth.login()
+    _zet_auth(c)   # v2.169.3: meteen, niet pas na het klantenoverzicht: app.rol leest direct na het inloggen wie de administratie is
     if is_scherm(s):   # tv-account: alleen het dashboard, dus geen klanten (GDAP), Exchange of opwarmen
         s.beheerder = {**s.beheerder, 'scherm': True}
         return {'user': s.beheerder, 'exo': False}

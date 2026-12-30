@@ -272,9 +272,20 @@ export default function App() {
   const [alleenAdm, setAlleenAdm] = useState(false);           // de administratie zonder Autotask: alleen Facturatie en Declaraties
   useEffect(() => {
     if (!user || user.scherm) { setAppBeheer(false); setJustdata(false); setDirectie(false); setBilling(false); setSales(false); setPax8Inkoop(false); setAdministratie(false); setAlleenAdm(false); return; }
-    api('app.rol', {}, { quiet: true }).then((x) => { setAppBeheer(!!(x && x.admin)); setJustdata(!!(x && x.justdata)); setDirectie(!!(x && x.directie)); setBilling(!!(x && x.billing)); setSales(!!(x && x.sales)); setPax8Inkoop(!!(x && x.pax8Inkoop));
+    // v2.169.3: 'onzeker' = de gedeelde instelling (wie is de administratie) was nog niet te lezen. Dan opnieuw vragen: anders miste de
+    // administratie de hele sessie Facturatie.
+    let weg = false; let klok = 0; let poging = 0;
+    const later = () => {
+      if (weg) return;
+      poging += 1;
+      if (poging === 4) toast('Je rechten zijn nog niet opgehaald (de verbinding hapert). De app probeert het vanzelf opnieuw.', 'warn');
+      klok = setTimeout(vraag, [1500, 3000, 6000, 10000][poging - 1] || 20000);
+    };
+    const vraag = () => api('app.rol', {}, { quiet: true }).then((x) => { if (weg) return; if (!x || x.onzeker) later(); setAppBeheer(!!(x && x.admin)); setJustdata(!!(x && x.justdata)); setDirectie(!!(x && x.directie)); setBilling(!!(x && x.billing)); setSales(!!(x && x.sales)); setPax8Inkoop(!!(x && x.pax8Inkoop));
       setAdministratie(!!(x && x.administratie)); setAlleenAdm(!!(x && x.alleenAdministratie)); if (x && x.alleenAdministratie) setEersteState('declaraties'); })
-      .catch(() => { setAppBeheer(false); setJustdata(false); setDirectie(false); setBilling(false); setSales(false); });
+      .catch(() => { if (weg) return; setAppBeheer(false); setJustdata(false); setDirectie(false); setBilling(false); setSales(false); later(); });
+    vraag();
+    return () => { weg = true; clearTimeout(klok); };
   }, [user]); // eslint-disable-line react-hooks/exhaustive-deps
   const [projectGen, setProjectGen] = useState(0);   // opnieuw openen van Projecten met een gekozen project (vanuit Sales)
   // Meldingen van nieuwe servicedesktickets (alleen voor de triage-verantwoordelijken; de backend zegt of je dat bent)

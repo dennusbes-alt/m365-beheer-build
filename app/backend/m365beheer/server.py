@@ -20,7 +20,7 @@ from concurrent.futures import Future
 from . import lokaal
 from .clients import achtergrond
 from .context import API, Ctx, Staat, VERS
-from .rechten import (alleen_administratie, DIRECTIE_MELDING, FACTURATIE_MELDING, JUSTDATA_ACTIES, JUSTDATA_MELDING, SALES_MELDING, is_directie, is_facturatie, is_justdata,
+from .rechten import (alleen_administratie, rol_onzeker, ROL_ONZEKER_MELDING, DIRECTIE_MELDING, FACTURATIE_MELDING, JUSTDATA_ACTIES, JUSTDATA_MELDING, SALES_MELDING, is_directie, is_facturatie, is_justdata,
                       is_sales, is_scherm, SCHERM_ACTIES, SCHERM_MELDING)
 
 # Fouten in de code zelf (nooit een bewuste melding): de interface vertaalt ze naar gewone taal (frontend/src/fouten.js)
@@ -257,7 +257,7 @@ class App:
         if naam.startswith('mg.') and not is_directie(self.staat):
             return {'ok': False, 'error': DIRECTIE_MELDING, 'log': []}
         if naam.startswith('fa.') and not is_facturatie(self.staat):
-            return {'ok': False, 'error': FACTURATIE_MELDING, 'log': []}
+            return {'ok': False, 'error': ROL_ONZEKER_MELDING if rol_onzeker(self.staat) else FACTURATIE_MELDING, 'log': []}
         if naam.startswith('sa.') and naam not in SA_IEDEREEN and not is_sales(self.staat):
             return {'ok': False, 'error': SALES_MELDING, 'log': []}
         begin = time.perf_counter()
