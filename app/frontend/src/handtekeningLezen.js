@@ -33,6 +33,15 @@ export function platformVan(link, alt = '', src = '') {
   return { p: s[0], url: l.heel && s[1].test(l.url) ? l.url.replace(/^http:/i, 'https:') : '' };
 }
 
+const KLEUREN = { Facebook: ['#1877f2', '#3b5998', '#4267b2'], LinkedIn: ['#0077b5', '#0a66c2', '#0e76a8'], YouTube: ['#ff0000', '#cd201f'], Instagram: ['#d62976', '#e1306c', '#c13584', '#833ab4', '#f56040', '#fcaf45', '#8a3ab9'], 'Twitter (X)': ['#1da1f2', '#55acee'] };
+/** Icoontje zonder naam of link: aan de bekende kleur van het platform herkennen. Twijfel = ''. */
+export function platformKleur(kleuren) {
+  const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)); if (!kleuren?.length) return ''; const k = rgb(kleuren[0]);
+  if (kleuren.length > 2 && kleuren.some((x) => { const [r, g, b] = rgb(x); return r > 150 && b > 90 && g < 110; })) return 'Instagram';   // verloop met roze
+  const [p, a] = Object.entries(KLEUREN).map(([n, l]) => [n, Math.min(...l.map((x) => rgb(x).reduce((s, w, i) => s + Math.abs(w - k[i]), 0)))]).sort((x, y) => x[1] - y[1])[0];
+  return a < 60 ? p : '';
+}
+
 export function kleur(w) {   // elke schrijfwijze (rgb, naam, #abc) naar #rrggbb; onbekend = ''
   if (!w || /inherit|initial|windowtext|transparent|currentcolor|var\(/i.test(w)) return '';
   const x = document.createElement('canvas').getContext('2d');
@@ -40,6 +49,7 @@ export function kleur(w) {   // elke schrijfwijze (rgb, naam, #abc) naar #rrggbb
   return /^#[0-9a-f]{6}$/i.test(x.fillStyle) && x.fillStyle !== '#010203' ? x.fillStyle.toLowerCase() : '';
 }
 const donkerGenoeg = (k) => (k && [1, 3, 5].reduce((n, i) => n + parseInt(k.slice(i, i + 2), 16), 0) > 590 ? '' : k);   // bijna wit: kleur van de donkere modus, niet van de handtekening
+export const VOLGONS = /^(volg|vind|bezoek|follow|find)( je| jij)?( ons| us)?( ook| nu| also)*( op| on| via)?( (de |onze )?(social(e)?( media)?|socials))?[\s:!.]*$/;
 const punten = (w) => { const m = /^([\d.]+)(pt|px)?$/.exec(String(w || '').trim()); return m ? Math.round(m[2] === 'px' ? m[1] * 0.75 : +m[1]) : 0; };
 
 function opmaak(el) {   // opmaak staat bij e-mail op het element zelf of op een van de ouders
@@ -81,7 +91,8 @@ export function ontleedPlak(html) {
       const a = n.closest('a')?.getAttribute('href') || ''; const src = n.getAttribute('src') || ''; const alt = net(`${n.getAttribute('alt') || ''} ${n.getAttribute('title') || ''}`);
       const maat = (k) => parseFloat(n.style[k]) * (/pt$/.test(n.style[k]) ? 4 / 3 : 1) || parseFloat(n.getAttribute(k)) || 0;
       const p = platformVan(a, alt, src);
-      beelden.push({ nr, src, alt, link: a, platform: p?.p || '', plek: naast(n) || (regels.some((r) => r.t) || vol() ? (n.closest('td') && !n.closest('p')?.previousElementSibling ? 'rechts' : 'onder') : 'links'), b: maat('width'), h: maat('height') });
+      const voor = plat(vol() || regels.findLast((r) => r.t || r.iconen.length)?.t || '');
+      beelden.push({ nr, src, alt, link: a, platform: p?.p || '', rij: regels.length, los: !vol() || VOLGONS.test(voor), volg: VOLGONS.test(voor), plek: naast(n) || (regels.some((r) => r.t) || vol() ? (n.closest('td') && !n.closest('p')?.previousElementSibling ? 'rechts' : 'onder') : 'links'), b: maat('width'), h: maat('height') });
       if (p) iconen.push(p);
       nr += 1; return;
     }
@@ -137,7 +148,7 @@ const TEL = /(?:\+|\b00)?\(?\d[\d\s().\-/\u2011\u2013]{6,20}\d/g;
 const MAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
 const WEB = /(?:https?:\/\/)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:nl|com|eu|org|net|be|de|nu|info|online|shop|amsterdam|frl|fr|uk|io|app|tech|care|biz|test)(?:\/[^\s|,]*)?(?=$|[\s|,;)\]])/gi;
 const LABEL = /^(t|m|f|e|w|i|a|p|b|tel|telefoon|telefoonnummer|telephone|phone|telefon|mob|mobiel|mobil|mobile|gsm|cell|handy|fax|faxnummer|e-?mail|mail|web|website|site|internet|url|app|whats-?app|wa|adres|address|of|en|or)$/;
-const GROET = /^((met|mit|with|kind|best|warm|beste|hartelijke|vriendelijke|vriendelijk|freundliche|freundlichen|viele|liebe|cordiales?|bien|sincerely|yours|regards|groet|groeten|groetjes|cordialement|mvg|m\.v\.g|hoogachtend|salutations|saludos|een (fijne|goede)|alvast)\b)/;
+const GROET = /^((met|mit|with|kind|best|warm|beste|hartelijke|vriendelijke|vriendelijk|freundliche|freundlichen|viele|liebe|cordiales?|bien|sincerely|yours|regards|groet|groeten|groetjes|cordialement|mvg|m\.v\.g|hoogachtend|salutations|saludos|een (fijne|goede)|alvast|(fijne?|prettige?|gezellige?|goede?|warme|sfeervolle|hele fijne) (kerst\w*|feest\w*|paas\w*|dag|dagen|week\w*|avond|jaarwisseling|vakantie|zomer)|gelukkig nieuwjaar|happy (new year|holidays)|merry christmas|tot (ziens|horens))\b)/;
 const KLEIN = /vertrouwelijk|confidential|geen rechten|rechten worden ontle|ontleend|ontleent|disclaimer|aansprakelijk|liab|voorbehoud|behouden ons|uitsluitend bestemd|only for|intended (solely|only|for)|geadresseerde|addressee|algemene voorwaarden|vrijblijvend|virus|kennisneming|milieu|environment|print(en|ing)? (this|deze)/i;
 const RECHTSVORM = /(^|\s)(b\.?\s?v\.?|n\.?\s?v\.?|v\.?\s?o\.?\s?f\.?|gmbh|ltd\.?|stichting|holding|maatschap|vereniging|co(ö|o)peratie)($|[\s,.])/i;
 const ALGEMEEN = /^(info|contact|sales|verkoop|service|servicedesk|support|helpdesk|administratie|admin|planning|receptie|balie|office|kantoor|mail|facturen|boekhouding|orders?|bestel\w*|magazijn|werkplaats|hr|personeel|hallo|hello|welkom)\b/;
@@ -147,6 +158,58 @@ const PERDAG = /^(aanwezig|werkdagen|werkzaam|ik werk|mijn werkdagen|available|w
 const STRAAT = /^[a-zà-ÿ'’][\wà-ÿ.'’\- ]{2,45}\s\d{1,5}\s?[a-z]?([-/+ ]{1,3}[\da-z]{1,4})?$/i;
 const POSTCODE = /\b[1-9]\d{3}\s?[A-Z]{2}\b(?=\s|,|$)|^(?:[A-Z]{1,2}-)?\d{4,5}\s+[A-Z][a-zà-ÿ]/;
 const LAND = /^(nederland|the netherlands|netherlands|belgie|belgium|duitsland|germany|deutschland)$/;
+
+const LID = /^(lid|leden|partner|onderdeel|deel|dochter|member|part|aangesloten|erkend|gecertificeerd|namens|in samenwerking|powered)\b/;   // 'Lid cooperatie X' is niet de naam van het bedrijf zelf
+const DAG = /\b(ma|di|wo|do|vr|za|zo|(maan|dins|woens|donder|vrij|zater|zon)dag(en|ochtend|middag)?s?|mon|tue|wed|thu|fri|(mon|tues|wednes|thurs|fri|satur|sun)day)\b/g;
+/** Werkdagen van een medewerker: '(aanwezig op maandag | dinsdag)', 'Werkdagen: ma, di, do'. Openingstijden van het bedrijf niet. */
+export function isWerkdagen(t) {
+  const p = plat(t).replace(/^[^a-z]+/, ''); if (PERDAG.test(p)) return true;
+  if (/\d/.test(p) || (p.match(DAG) || []).length < 2) return false;
+  return !p.replace(DAG, ' ').replace(/\b(en|t|m|tot|met|op|and|to|van|even|oneven|weken|hele|dag|ochtend|middag|aanwezig|afwezig|bereikbaar|werkdagen|dagen)\b/g, ' ').replace(/[^a-z]/g, '').length;
+}
+const DAGEN = ['maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag', 'zaterdag', 'zondag'];
+/** Zelfde zin als h_handtekening.dagen_tekst: 'aanwezig op ma | di | do' -> 'Aanwezig op maandag, dinsdag en donderdag'. Andere tekst blijft zoals hij is. */
+export function dagenTekst(t) {
+  const w = net(t); const kaal = w.replace(/^(aanwezig|(mijn )?werkdagen( zijn)?|werkzaam|ik werk|bereikbaar)\s*(op|van)?\s*:?\s*/i, '');
+  const re = /\b(ma|di|wo|do|vr|za|zo)(?:\.|(?:an|ns|ens|nder|ij|ter|n)?dag(?:en)?)?(?![a-z])/gi; const namen = []; const tussen = []; let eind = 0;
+  for (const m of kaal.matchAll(re)) { namen.push(DAGEN.find((d) => d.startsWith(m[1].toLowerCase()))); tussen.push(kaal.slice(eind, m.index)); eind = m.index + m[0].length; }
+  tussen.push(kaal.slice(eind)); const kern = tussen.map((x) => x.replace(/^[ .]+|[ .]+$/g, '').toLowerCase());
+  const tot = kern.map((x) => ['t/m', 'tm', 'tot en met'].includes(x) || (['-', '–', 'tot'].includes(x) && namen.length === 2));
+  if (!namen.length || kern[0] || kern[kern.length - 1] || kern.slice(1, -1).some((x, i) => !tot[i + 1] && !['', ',', 'en', ', en', '&', '+', '|', '/', '-', '–', ';', '•', '·'].includes(x))) return w;
+  const uit = []; namen.forEach((d, i) => { if (i && tot[i]) uit[uit.length - 1] += ` t/m ${d}`; else if (!uit.includes(d)) uit.push(d); });
+  return `Aanwezig op ${uit.length > 1 ? `${uit.slice(0, -1).join(', ')} en ` : ''}${uit[uit.length - 1]}`;
+}
+const heeftTel = (t) => [...t.matchAll(TEL)].some((m) => /^0[1-9]\d{8}$/.test(cijfers(m[0])) || (/^(\+|00)/.test(m[0].trim()) && cijfers(m[0]).length >= 8));
+/** Een link kan over meer stukjes opmaak lopen: weer een geheel maken. -> [{t, link}] */
+function linksVan(r) {
+  const uit = [];
+  r.stukken.forEach((x) => {
+    const v = uit[uit.length - 1];
+    if (x.link && v?.link === x.link) { const s = [net(v.t + x.t), net(`${v.t} ${x.t}`)].find((y) => net(r.t).includes(y)); if (s) { v.t = s; return; } }
+    uit.push({ t: net(x.t), link: x.link });
+  });
+  return uit.filter((x) => x.link && x.t);
+}
+const SCHEIDING = /\s*[|\u2022\u00b7\u25aa\u25a0\u25e6\u25cf]\s*/g;
+/** Een regel opknippen bij | en bolletjes, maar alleen als het losse gegevens zijn (telefoon | e-mail, naam | functie). Nooit binnen haakjes of een link, en een gewone zin blijft heel. */
+function knip(t, r, begin, bekend) {
+  const dicht = [...t.matchAll(/\([^()]*\)|\[[^\][]*\]/g)].map((m) => [m.index, m.index + m[0].length]);
+  linksVan(r).forEach((x) => { const i = t.indexOf(x.t); if (i >= 0 && !x.t.match(MAIL) && !x.t.match(WEB) && !heeftTel(x.t)) dicht.push([i, i + x.t.length]); });
+  const st = []; let a = 0;
+  for (const m of t.matchAll(SCHEIDING)) { if (dicht.some(([b, e]) => m.index > b && m.index + m[0].length < e)) continue; st.push(t.slice(a, m.index)); a = m.index + m[0].length; }
+  st.push(t.slice(a)); const delen = st.map(net).filter(Boolean);
+  if (delen.length < 2) return delen;
+  const gegeven = (x) => x.match(MAIL) || x.match(WEB) || heeftTel(x) || POSTCODE.test(x) || STRAAT.test(x) || bekend.includes(plat(x)) || plat(x).replace(/[^a-z -]/g, '').split(/\s+/).filter(Boolean).every((w) => LABEL.test(w) && w.length > 1);
+  return begin || delen.some(gegeven) ? delen : [delen.join(' | ')];
+}
+const DOEN = /[?!]|\b(bekijk|lees|ontdek|plan|maak|vraag|download|meld|schrijf|volg|werken bij|vacatures?|klik|beoordeel|reviews?|doe mee|kom|boek|bestel|check|probeer|schrijf|view|read|book|join|visit|discover)\b/i;
+/** Zin met een link -> tekst van de knop, of '' als het geen oproep is. l = de tekst van de link zelf. */
+export function actieTekst(t, l) {
+  if (KLEIN.test(t) || /voorwaarden|privacy|terms/i.test(t) || !(l === t || DOEN.test(t))) return '';
+  if (t.length <= 75) return t.replace(/\s*[:>\u00bb]+$/, '');
+  const i = t.indexOf(l); const voor = net(t.slice(0, i)).replace(/\s*\b(op|via|hier|naar|at|on|here)?\s*[:>\u00bb-]*$/i, '');   // '... bekijk de vacatures op: [titel van de pagina]': de zin zegt genoeg
+  return !net(t.slice(i + l.length)).replace(/[.!:;,]/g, '') && voor.length >= 12 && voor.length <= 75 ? voor : '';
+}
 
 const voornaam = (x) => plat(x.name.split(/[|,(]| - /)[0]);
 function persoonZoeken(regels, kandidaat, users) {
@@ -159,55 +222,59 @@ function persoonZoeken(regels, kandidaat, users) {
 /** Regels herkennen -> {naam, persoon, nummers, adressen, bedrijf, ...}; maakOntwerp() maakt er het ontwerp van. */
 export function leesHandtekening({ regels, lijn }, users, f, letters) {
   const delen = [];   // elke regel opgeknipt bij | en bolletjes
+  const bekend = users.flatMap((x) => [voornaam(x), plat(x.name), plat(x.title), plat(x.dept)]).filter((x) => x && x.length > 2); let vorige = '';
   regels.forEach((r) => {
     if (!r.t && !r.iconen.length) { delen.push({ wit: true }); return; }
     const t = r.t.replace(/\[([^\][]{3,80})\]\s*(?=\1)/g, '').replace(/<(mailto:|https?:)[^>]*>/gi, '').replace(/\[cid:[^\]]*\]/gi, '').trim();
-    const st = t.split(/\s*[|•·▪■◦●]\s*/).map(net).filter(Boolean);
+    const st = knip(t, r, !vorige || (GROET.test(plat(vorige)) && vorige.length < 60), bekend); if (t) vorige = t;
     st.forEach((x, i) => delen.push({ t: x, r, kop: !i, iconen: i ? [] : r.iconen }));
     if (!st.length && r.iconen.length) delen.push({ t: '', r, iconen: r.iconen });
   });
-  const alleenSocial = (t) => { const w = plat(t).replace(/\b(logo|icoon|icon|afbeelding|image|volg ons( op)?|follow us( on)?)\b|[^a-z() ]/g, ' ').split(/\s+/).filter(Boolean); return w.length > 0 && w.every((x) => /^(linkedin|facebook|instagram|youtube|twitter|\(x\)|x|tiktok|whatsapp|en|and)$/.test(x)) && w.some((x) => x.length > 3); };
+  const alleenSocial = (t) => { const w = plat(t).replace(/\b(logo|icoon|icon|afbeelding|image|volg ons( ook)?( op)?|follow us( on)?)\b|[^a-z() ]/g, ' ').split(/\s+/).filter(Boolean); return w.length > 0 && w.every((x) => /^(linkedin|facebook|instagram|youtube|twitter|\(x\)|x|tiktok|whatsapp|en|and)$/.test(x)) && w.some((x) => x.length > 3); };
   // de naam: de eerste gewone regel na de groet, anders de eerste regel die een naam kan zijn
-  let g = -1; delen.slice(0, 25).forEach((d, i) => { if (d.t && GROET.test(plat(d.t)) && d.t.length < 60) g = i; });
+  let g = -1, g0 = 99; delen.slice(0, 25).forEach((d, i) => { if (d.t && GROET.test(plat(d.t)) && d.t.length < 60) { g = i; g0 = Math.min(g0, i); } });
   const kan = (d) => d.t && !/[\d@!?:]/.test(d.t) && d.t.length < 50 && !GROET.test(plat(d.t)) && !alleenSocial(d.t) && !/^logo[_ ]/i.test(d.t) && !/\.(nl|com)\b/.test(d.t);
-  const isBedrijf = (t) => { const a = plat(t).replace(/[^a-z0-9 ]/g, ''), b = plat(f.bedrijf).replace(/[^a-z0-9 ]/g, ''); return RECHTSVORM.test(t) || (b.length > 3 && (a === b || (a.length > 3 && (b.startsWith(a) || a.startsWith(b)) && t.length < f.bedrijf.length + 14))); };
+  const isBedrijf = (t) => { if (LID.test(plat(t))) return false; const a = plat(t).replace(/[^a-z0-9 ]/g, ''), b = plat(f.bedrijf).replace(/[^a-z0-9 ]/g, ''); return RECHTSVORM.test(t) || (b.length > 3 && (a === b || (a.length > 3 && (b.startsWith(a) || a.startsWith(b)) && t.length < f.bedrijf.length + 14))); };
   const volgVolle = users.map(voornaam);
   let n = g >= 0 ? delen.findIndex((d, i) => i > g && d.t) : delen.findIndex((d) => d.t && volgVolle.includes(plat(d.t)));
   if (g >= 0 && n >= 0 && !kan(delen[n])) n = -1;
   if (g < 0 && n < 0) n = delen.findIndex((d) => kan(d) && !isBedrijf(d.t));
   if (n >= 0 && isBedrijf(delen[n].t) && !volgVolle.includes(plat(delen[n].t))) n = -1;
   const u = persoonZoeken(regels, n >= 0 ? delen[n].t : '', users);
-  const naamDeel = n >= 0 ? delen[n] : null;
-  const L = { naam: naamDeel ? naamDeel.t : '', u, groet: [], persoon: {}, nummers: [], mails: [], adressen: [], bedrijf: '', web: null, webs: [], socials: [], cta: null, voet: [], klein: [], niet: [], volg: [], regels: [], stijl: { lijn }, lidLinkedin: '' };
+  const naamDeel = n >= 0 ? delen[n] : null; const dagen = naamDeel && /^(.{3,}?)\s*\(([^()]+)\)$/.exec(naamDeel.t);
+  const L = { naam: !naamDeel ? '' : dagen && isWerkdagen(dagen[2]) ? dagen[1] : naamDeel.t, dagen: '', bij: [], links: [], volgons: false, u, groet: [], persoon: {}, nummers: [], mails: [], adressen: [], bedrijf: '', web: null, webs: [], socials: [], cta: null, voet: [], klein: [], niet: [], volg: [], regels: [], stijl: { lijn }, lidLinkedin: '' };
   const zet = (v) => { if (!L.volg.includes(v)) L.volg.push(v); };
+  const werkdagen = (t) => { if (L.dagen) { L.voet.push(t); return; } L.dagen = dagenTekst(t.replace(/^[\s([]+|[\s)\]]+$/g, '')); zet('werkdagen'); };   // per medewerker, net als de functie
   const social = (p) => {
     if (p.p === 'WhatsApp') { const c = /(?:wa\.me\/|phone=)\+?(\d{8,15})/.exec(p.url); L.whatsapp = L.whatsapp || { url: p.url, c: c ? cijfers(c[1]) : '' }; return; }
     const al = L.socials.find((x) => x.p === p.p); if (al) al.url = al.url || p.url; else L.socials.push({ p: p.p, url: p.url }); zet('social');
   };
   const link = (d) => d.r.stukken.find((x) => x.link && net(x.t)) || d.r.stukken[0] || {};
-  let label = '', sinds = 0, straat = null, kopAdres = '';
+  let i0 = 0, label = '', sinds = 0, straat = null, kopAdres = '';
   const overhoud = (t, d) => {
-    const st = d.r.stukken.filter((x) => x.link && /^https?:/i.test(echteLink(x.link).url) && echteLink(x.link).heel && t.includes(net(x.t)) && net(x.t).length > 2 && !WEB.test(net(x.t))); WEB.lastIndex = 0;
-    const een = st[0]; const adres = een && echteLink(een.link).url;
-    if (een && !L.cta && net(een.t) === t && t.length < 60 && !KLEIN.test(t)) { L.cta = { t, url: adres }; zet('cta'); return; }
-    const tekst = een ? t.replace(net(een.t), `[${net(een.t).replace(/[[\]]/g, '')}](${adres})`) : t;
-    if (KLEIN.test(t) || (L.klein.length && t.length > 90)) L.klein.push(een ? t.replace(net(een.t), `${net(een.t)} (${adres})`) : t); else L.voet.push(tekst);
+    const st = linksVan(d.r).map((x) => ({ t: x.t, ...echteLink(x.link) })).filter((x) => /^https?:/i.test(x.url) && t.includes(x.t) && !x.t.match(WEB)).map((x) => ({ ...x, url: x.url.replace(/\(/g, '%28').replace(/\)/g, '%29') }));
+    st.forEach((x) => L.links.push({ t: x.t, url: x.url, heel: x.heel }));   // heel = false: alleen de website is bekend, niet de pagina
+    const klein = KLEIN.test(t) || (L.klein.length && t.length > 90); const actie = st.length === 1 && !L.cta && !klein && i0 > n ? actieTekst(t, st[0].t) : '';
+    if (actie) { L.cta = { t: actie, url: st[0].url, link: st[0].t }; zet('cta'); return; }
+    const met = (vorm) => st.reduce((z, x) => z.replace(x.t, () => vorm(x)), t);
+    if (klein) L.klein.push(met((x) => `${x.t} (${x.url})`)); else L.voet.push(met((x) => `[${x.t.replace(/[[\]]/g, '')}](${x.url})`));
   };
   const straatKwijt = () => { if (straat) { if (straat.zeker) { L.adressen.push(straat.t); zet('adres'); } else overhoud(straat.t, straat.d); straat = null; } };
   delen.forEach((d, i) => {
     if (d.wit) { if (L.volg.length && L.volg[L.volg.length - 1] !== 'wit' && !L.voet.length && !L.klein.length && i > n) L.volg.push('wit'); return; }
     d.iconen.forEach(social);
     if (!d.t) return;
-    let t = d.t; const p = plat(t);
+    let t = d.t; const p = plat(t); i0 = i;
     if (/^logo[_ ]\S+$/i.test(t)) return;   // de naam van een plaatje, geen tekst
-    if (i <= g && GROET.test(p) && t.length < 60) { L.groet.push(t); return; }
+    if (i <= g && t.length < 60 && (GROET.test(p) || (i > g0 && !/\d/.test(t) && !d.r.stukken.some((x) => x.link)))) { L.groet.push(t); return; }   // ook 'Team Verkoop' tussen twee groeten in
     L.regels.push(t);
-    if (i === n) { zet('naam'); sinds = 1; return; }
+    if (i === n) { zet('naam'); sinds = 1; if (L.naam !== t) werkdagen(dagen[2]); return; }
     if (alleenSocial(t)) { ['LinkedIn', 'Facebook', 'Instagram', 'YouTube', 'Twitter (X)', 'TikTok'].map((x) => [p.indexOf(plat(x).split(' ')[0]), x]).filter(([a]) => a >= 0).sort((a, b) => a[0] - b[0]).map(([, x]) => x).forEach((x) => { const s = d.r.stukken.map((y) => platformVan(y.link)).find((y) => y?.p === x); social({ p: x, url: s?.url || '' }); }); return; }
-    if (d.r.stukken.length) d.r.stukken.forEach((x) => { const s = x.link && platformVan(x.link); if (s && t.includes(net(x.t))) { if (/linkedin\.com\/in\//i.test(x.link)) return; social(s); if (s.p !== 'WhatsApp' && t.length < 45) t = net(t.replace(net(x.t), ' ').replace(/\b(volg ons|follow us)( op| on)?\b:?/i, ' ')); } });
+    if (d.r.stukken.length) d.r.stukken.forEach((x) => { const s = x.link && platformVan(x.link); if (s && t.includes(net(x.t))) { if (/linkedin\.com\/in\//i.test(x.link)) return; social(s); if (s.p !== 'WhatsApp' && t.length < 45) t = net(t.replace(net(x.t), ' ')); } });
     if (d.r.stukken.some((x) => /linkedin\.com\/in\//i.test(echteLink(x.link).url)) && /linked/i.test(t)) { zet('linkedin'); L.persoon.linkedin = true; return; }
     if (!t) return;
-    if (PERDAG.test(p)) { L.niet.push({ t, reden: 'geldt alleen voor deze medewerker' }); return; }
+    if (VOLGONS.test(plat(t))) { L.volgons = true; zet('social'); return; }   // 'Volg ons ook op' hoort bij de icoontjes
+    if (isWerkdagen(t)) { werkdagen(t); return; }
     if (i < n) { overhoud(t, d); return; }   // mededeling boven de naam
     // stukjes eruit halen: e-mail, telefoon, website. Wat overblijft is het label of echte tekst.
     const kvk = /\b(kvk|k\.v\.k|kamer van koophandel|btw|vat|iban|bic|swift|ust|rek\.?\s?nr)\b/i.test(t);
@@ -216,9 +283,10 @@ export function leesHandtekening({ regels, lijn }, users, f, letters) {
       for (const m of t.matchAll(MAIL)) vondst.push({ s: 'mail', a: m.index, t: m[0] });
       for (const m of t.matchAll(WEB)) if (!vondst.some((v) => m.index < v.a + v.t.length && m.index + m[0].length > v.a)) vondst.push({ s: 'web', a: m.index, t: m[0] });
       for (const m of t.matchAll(TEL)) {
+        const open = t[m.index - 1] === '(' && m[0].includes(')') && !/^[^)]*\(/.test(m[0]) ? '(' : '';   // '(+31) 0320 ...': het haakje hoort bij het nummer
         const raw = m[0].trim(); const c = cijfers(raw);
         if (!(/^0[1-9]\d{8}$/.test(c) || (/^(\+|00)/.test(raw) && c.length >= 8 && c.length <= 15) || /^0(800|900)\d{4,6}$/.test(c)) || /[a-z]$/i.test(t.slice(0, m.index)) || vondst.some((v) => m.index < v.a + v.t.length && m.index + m[0].length > v.a)) continue;
-        vondst.push({ s: 'tel', a: m.index, t: raw, c });
+        vondst.push({ s: 'tel', a: m.index - open.length, t: open + raw, c });
       }
     }
     vondst.sort((a, b) => a.a - b.a);
@@ -268,7 +336,8 @@ export function leesHandtekening({ regels, lijn }, users, f, letters) {
     if (u?.title && q === plat(u.title)) { zet('functie'); L.persoon.title = over; sinds = 2; return; }
     if (u?.dept && q === plat(u.dept)) { zet('afdeling'); L.persoon.dept = over; return; }
     if (u?.title && u?.dept && q.includes(plat(u.title)) && q.includes(plat(u.dept))) { zet('functie'); zet('afdeling'); return; }
-    if (n >= 0 && sinds === 1 && !L.persoon.title && !/\d/.test(over) && over.length < 70 && !/[!?]$|:$/.test(over) && !vondst.length && !L.adressen.length && !L.nummers.length && !L.web && !d.r.stukken.some((x) => x.link)) { zet('functie'); L.persoon.title = over; L.functieStijl = d.r.stukken[0]; return; }
+    if (n >= 0 && sinds === 1 && !L.persoon.title && !/\d/.test(over) && over.length < 70 && !/[!?]$|:$|^[([]/.test(over) && !vondst.length && !L.adressen.length && !L.nummers.length && !L.web && !d.r.stukken.some((x) => x.link)) { zet('functie'); L.persoon.title = over; L.functieStijl = d.r.stukken[0]; return; }
+    if (n >= 0 && i > n && i <= n + 4 && over.length < 60 && !/[\d!?:]/.test(over) && !KLEIN.test(over) && !L.adressen.length && !L.nummers.length && !L.web && !L.persoon.mail && !L.mails.length && !d.r.stukken.some((x) => x.link)) { L.bij.push(over); zet('adres'); return; }   // korte regel bij de naam ('Lid cooperatie X'): blijft bij de gegevens
     overhoud(over, d);
   });
   straatKwijt();
@@ -289,7 +358,7 @@ const KORTLABEL = { app: 'WhatsApp', fax: 'Fax', mobiel: 'Mobiel', vast: 'Tel' }
 const internationaal = (c) => (/^0[1-9]/.test(c) ? `31${c.slice(1)}` : c.replace(/^00/, ''));
 /** Wat er gelezen is -> ontwerp. nummers: eventueel aangepaste keuze per nummer (van: persoon | bedrijf). */
 export function maakOntwerp(L, nummers = L.nummers, f = {}) {
-  const o = { ...L.opmaak }; const persoon = { ...L.persoon, name: L.u?.name || L.naam, id: L.u?.id || '' };
+  const o = { ...L.opmaak }; const persoon = { ...L.persoon, ...(L.dagen ? { days: L.dagen } : {}), name: L.u?.name || L.naam, id: L.u?.id || '' };
   let volg = L.volg.filter((v) => !['vast', 'mobiel', 'cta'].includes(v));
   const plek = L.volg.findIndex((v) => v === 'vast' || v === 'mobiel'); const voor = plek < 0 ? 0 : L.volg.slice(0, plek).filter((v) => !['vast', 'mobiel', 'cta'].includes(v)).length;
   const eigen = []; const extra = []; let cta = L.cta; const voet = [...L.voet];
@@ -301,7 +370,7 @@ export function maakOntwerp(L, nummers = L.nummers, f = {}) {
   volg.splice(voor, 0, ...eigen);
   if (cta) { const na = Math.max(...['website', 'adres', 'email', 'vast', 'mobiel', 'functie', 'naam'].map((v) => volg.indexOf(v))); volg.splice(na + 1, 0, 'cta'); o.ctaTekst = cta.t; o.ctaUrl = cta.url; }
   if (!volg.includes('naam')) volg.unshift('naam');
-  const adres = [[L.bedrijf || (L.adressen.length ? f.bedrijf : ''), L.adressen[0]].filter(Boolean).join(', '), ...L.adressen.slice(1), ...extra, ...L.mails.map((m) => `E-mail: ${m}`)].filter(Boolean);
+  const adres = [[L.bedrijf || (L.adressen.length ? f.bedrijf : ''), L.adressen[0]].filter(Boolean).join(', '), ...(L.bij || []), ...L.adressen.slice(1), ...extra, ...L.mails.map((m) => `E-mail: ${m}`)].filter(Boolean);
   let regel = ''; const teVeel = []; adres.forEach((x) => { const y = regel ? `${regel} | ${x}` : x; if (y.length <= 300) regel = y; else teVeel.push(x); });
   if (teVeel.length) voet.unshift(teVeel.join(' | '));
   if (regel) { o.adres = heelhouden(regel); if (!volg.includes('adres')) volg.push('adres'); } else volg = volg.filter((v) => v !== 'adres');
@@ -317,13 +386,14 @@ export function maakOntwerp(L, nummers = L.nummers, f = {}) {
 /** Regels uit de oude handtekening die (nog) niet in dit ontwerp staan. */
 export function watMist(L, f, persoon) {
   const velden = [...f.nieuw, ...(f.kolom2 || [])]; const heeft = (v) => velden.includes(v);
-  const tekst = [L.naam, persoon.name, heeft('functie') && persoon.title, heeft('afdeling') && persoon.dept, heeft('email') && persoon.mail, heeft('vast') && persoon.phone, heeft('mobiel') && persoon.mobile, heeft('adres') && f.adres, heeft('website') && `${f.websiteTekst} ${f.websiteUrl}`,
-    heeft('cta') && `${f.ctaTekst} ${f.ctaUrl}`, heeft('linkedin') && 'linkedin', heeft('social') && f.socials.map((s) => s.p).join(' '), f.voettekst, f.disclaimer].filter(Boolean).join(' \n ');
+  const tekst = [L.naam, persoon.name, heeft('functie') && persoon.title, heeft('werkdagen') && (persoon.days || L.dagen), heeft('afdeling') && persoon.dept, heeft('email') && persoon.mail, heeft('vast') && persoon.phone, heeft('mobiel') && persoon.mobile, heeft('adres') && f.adres, heeft('website') && `${f.websiteTekst} ${f.websiteUrl}`,
+    heeft('cta') && `${f.ctaTekst} ${f.ctaUrl}`, f.banner && `${f.banner.tekst} ${f.banner.sub} ${f.banner.url}`, L.cta && f.ctaUrl === L.cta.url && L.cta.link, heeft('linkedin') && 'linkedin', heeft('social') && f.socials.map((s) => s.p).join(' '), f.voettekst, f.disclaimer].filter(Boolean).join(' \n ');
   const blob = plat(tekst); const nummers = tekst.replace(/\u00a0/g, ' ').split(/[|\n]|(?<=\d) (?=[a-z])/i).map(cijfers).join(' ');
   const niet = new Set(L.niet.map((x) => x.t));
-  return L.regels.filter((r) => !niet.has(r)).filter((r) => {
+  const kwijt = L.links.filter((x) => !tekst.includes(x.url) && !(L.cta?.link === x.t && (heeft('cta') || f.banner?.url === f.ctaUrl) && f.ctaUrl)).map((x) => `[${x.t}](${x.url})`);   // ook een link mag niet stil verdwijnen
+  return [...L.regels.filter((r) => !niet.has(r)).filter((r) => {
     const tel = [...r.matchAll(TEL)].map((m) => cijfers(m[0])).filter((c) => /^0[1-9]\d{8}$/.test(c)); if (tel.some((c) => !nummers.includes(c))) return true;
-    const w = plat(r.replace(TEL, ' ')).split(/[^a-z0-9]+/).filter((x) => x.length > 2 && !LABEL.test(x) && !/^(logo|icoon|icon|volg|ons|follow)$/.test(x)); if (!w.length || (tel.length && w.length === 1)) return false;
+    const w = plat(r.replace(TEL, ' ')).split(/[^a-z0-9]+/).filter((x) => x.length > 2 && !LABEL.test(x) && !/^(logo|icoon|icon|volg|ons|ook|follow)$/.test(x)); if (!w.length || (tel.length && w.length === 1)) return false;
     return w.filter((x) => blob.includes(x)).length / w.length < 0.75;
-  });
+  }), ...kwijt];
 }

@@ -28,6 +28,7 @@ SOCIAL = {'LinkedIn': r'linkedin\.com/(company|in|school|showcase)/[^/?#]+', 'Fa
           'YouTube': r'youtube\.com/(@|c/|channel/|user/)[^/?#]+', 'Twitter (X)': r'(twitter|//(www\.)?x)\.com/(?!intent|share|home)[^/?#]+', 'TikTok': r'tiktok\.com/@[^/?#]+'}
 BEELD = {b'\x89PNG': 'image/png', b'\xff\xd8\xff': 'image/jpeg', b'GIF8': 'image/gif', b'RIFF': 'image/webp'}
 NIET_LOGO = re.compile(r'search|zoek|\bmenu|cart|winkelwagen|hamburger|account|close|sluit|arrow|chevron|caret|toggle|dropdown|flag|star')   # getekende pictogrammen in de kop
+VREEMD = re.compile(r'(?i)(?<![a-z])(microsoft|office-?365|google|apple|adobe|trustpilot|thuiswinkel|ideal|visa|mastercard|paypal|wordpress|elementor|cookiebot|iso-?\d{4,5})(?![a-z])')   # merken die vaak op een website staan zonder dat het de klant is
 LEEG = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr'}
 
 
@@ -298,6 +299,8 @@ def ontleed(tekst: str, url: str) -> dict:
     logos: list = []
     for _, a in sorted(beelden, key=lambda x: -x[0]):
         w = vol(a)
+        if w and VREEMD.search(w.rsplit('/', 1)[-1]) and not VREEMD.search(eigen):   # het logo van een leverancier of keurmerk, niet dat van de klant
+            continue
         if w and w not in logos:
             logos.append(w)
     thema = p.meta.get('theme-color', '')

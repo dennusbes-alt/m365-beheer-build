@@ -28,12 +28,14 @@ VELDEN = {
 # velden voor de e-mailhandtekening: veld in de handtekening -> (sleutel, label, voorbeeld)
 HT = {'afdeling': ('ht_afdeling', 'Afdeling', 'Bijv. Logistiek'), 'mobiel': ('ht_mobiel', '06-nummer voor de handtekening', 'Bijv. 06 12345678, of n.v.t.'),
       'vast': ('ht_vast', 'Vast nummer voor de handtekening', 'Bijv. 020 1234567, of n.v.t.'), 'linkedin': ('ht_linkedin', 'LinkedIn-pagina van de medewerker', 'https://www.linkedin.com/in/..., of n.v.t.'),
+      'werkdagen': ('ht_werkdagen', 'Werkdagen voor de handtekening', 'Bijv. ma, di en do, of n.v.t.'),
       'foto': ('ht_foto', 'Pasfoto voor de handtekening', 'Bijv. ontvangen per e-mail, of n.v.t.')}
-HT_STAP = ('handtekening', 'E-mailhandtekening: functie, telefoonnummers en eventueel foto staan in Microsoft 365, en de handtekening klopt in een proefmail')
+HT_STAP = ('handtekening', 'E-mailhandtekening: functie, telefoonnummers en eventueel werkdagen en foto staan in Microsoft 365, en de handtekening klopt in een proefmail')
 # zo vraagt de app het aan de klant (lijst.vraag); wat hier niet staat zoekt Justdata zelf uit
 VRAAG = {'functie': 'Functie', 'referentie': 'Van welke collega mogen we de rechten en inrichting overnemen?', 'rechten': 'Welke groepen, gedeelde postvakken en mappen zijn nodig?',
          'hardware': 'Is er een laptop, telefoon of andere apparatuur nodig?', 'ht_afdeling': 'Afdeling', 'ht_mobiel': '06-nummer (zakelijk, komt in de e-mailhandtekening; laat het weten als er geen is)',
          'ht_vast': 'Vast of direct telefoonnummer (komt in de e-mailhandtekening)', 'ht_linkedin': 'Link naar de LinkedIn-pagina (voor de e-mailhandtekening)',
+         'ht_werkdagen': 'Op welke dagen werkt de medewerker? (komt in de e-mailhandtekening; laat het weten als dat er niet bij hoeft)',
          'ht_foto': 'Een pasfoto voor de e-mailhandtekening (als bijlage bij uw antwoord)',
          'postvak': 'Wat moet er met het postvak gebeuren, en wie krijgt er toegang?', 'bestanden': 'Wie krijgt de bestanden van de medewerker?'}
 LATER = {'volgt', 'volgt nog', 'onbekend', 'nog onbekend', 'nog niet bekend', 'nnb', 'n.n.b.', 'tbd', '?'}
@@ -113,7 +115,7 @@ def account(l: dict) -> dict:
     """Wat uit de aanvraag zo in het nieuwe Microsoft 365-account kan."""
     a = l.get('aanvraag') or {}
     w = {k: '' if _leeg(a.get(v)) or str(a.get(v)).strip().lower().replace('.', '') in ('nvt', 'geen', 'nee') else str(a[v]).strip() for k, v in
-         (('title', 'functie'), ('dept', 'ht_afdeling'), ('mobile', 'ht_mobiel'), ('phone', 'ht_vast'))}
+         (('title', 'functie'), ('dept', 'ht_afdeling'), ('mobile', 'ht_mobiel'), ('phone', 'ht_vast'), ('days', 'ht_werkdagen'))}
     return {**w, 'title': w['title'][:128], 'dept': w['dept'][:64]} if any(w.values()) else {}
 
 

@@ -8163,6 +8163,8 @@ _MED.zet(_EDR_ALERTS)
 # ---------- E-mailhandtekeningen voor INKY (v2.170, zie mock_handtekening) ----------
 from . import mock_handtekening as _MHT  # noqa: E402
 _MHT.zet(KLANTEN)
+from . import mock_inkyvenster as _MIV  # noqa: E402
+_MIV.zet()
 
 # ---------- Livetest 'Werkt alles?' (zie mock_livetest; als laatste, legt zich over de nep-koppelingen heen) ----------
 from . import mock_livetest as _MLT  # noqa: E402

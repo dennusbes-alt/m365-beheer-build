@@ -5,15 +5,16 @@ import { ArrowDown, ArrowLeft, ArrowUp, Check as Vink, ClipboardList, Copy, Down
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast, vraagTekst } from './overlays.jsx';
 import { Btn, Card, Check, Chip, Field, Kies, Leeg, Loading, SearchBox, SubNav, norm } from './ui.jsx';
+import { InkyZetten } from './HandtekeningInky.jsx';
 import { AlInInky, Meegenomen, Oud, Overnemen } from './HandtekeningPlak.jsx';
-import { echteLink, maakOntwerp, plat } from './handtekeningLezen.js';
+import { echteLink, maakOntwerp, plat, platformKleur } from './handtekeningLezen.js';
 import { laadBeeld, rand, teken } from './views/Huisstijl.jsx';
-import { BANNERS, eigenBanner, hex, leesbaar, opWit, tekenBanner } from './HandtekeningBanner.jsx';
+import { BANNERS, eigenBanner, hex, leesbaar, logoRij, opWit, tekenBanner } from './HandtekeningBanner.jsx';
 import { DisclaimerKeuze, MooierMaken, NEP, THEMAS, Voorbeeld, bannerInhoud, bannerSleutel, bannerVan, discTekst, huiskleuren, volgensThema, volledig } from './HandtekeningThema.jsx';
 
 const STAND = { '': ['nog niet begonnen', 'mu'], ontwerp: ['ontwerp', 'b'], voorgelegd: ['ligt bij de klant', 'o'], akkoord: ['klant is akkoord', 'g'], ingesteld: ['staat in INKY', 'g'] };
-const KENMERK = { functie: 'title', afdeling: 'dept', vast: 'phone', mobiel: 'mobile' };   // veld in de handtekening -> veld van de medewerker
-const KOL = [['title', 'Functie'], ['dept', 'Afdeling'], ['phone', 'Vast nummer'], ['mobile', '06-nummer']];
+const KENMERK = { functie: 'title', afdeling: 'dept', vast: 'phone', mobiel: 'mobile', werkdagen: 'days' };   // veld in de handtekening -> veld van de medewerker
+const KOL = [['title', 'Functie'], ['dept', 'Afdeling'], ['phone', 'Vast nummer'], ['mobile', '06-nummer'], ['days', 'Werkdagen']];
 const CONCEPT = new Map();   // nog niet opgeslagen ontwerp per klant: blijft staan als je even ergens anders kijkt
 const dtm = (s) => (s ? `${s.slice(8, 10)}-${s.slice(5, 7)}-${s.slice(0, 4)}` : '');
 
@@ -60,6 +61,9 @@ function lijktFoto(cv) {
   const tel = new Map(); let dicht = 0;
   for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200) { dicht += 1; const k = (d[i] >> 4) * 256 + (d[i + 1] >> 4) * 16 + (d[i + 2] >> 4); tel.set(k, (tel.get(k) || 0) + 1); }
   if (dicht < 0.95 * (d.length / 4)) return false;
+  const soort = (i) => (d[i] >> 4) * 256 + (d[i + 1] >> 4) * 16 + (d[i + 2] >> 4); const om = new Map(); let n = 0;   // rondom een egale achtergrond met veel leeg vlak: een logo, ook als er een kleurverloop in zit
+  const langs = (x, y) => { const k = soort((y * w + x) * 4); om.set(k, (om.get(k) || 0) + 1); n += 1; }; for (let x = 0; x < w; x += 1) { langs(x, 0); langs(x, h - 1); } for (let y = 0; y < h; y += 1) { langs(0, y); langs(w - 1, y); }
+  const [vlakKleur, aantal] = [...om].sort((a, b) => b[1] - a[1])[0]; if (aantal >= 0.85 * n && (tel.get(vlakKleur) || 0) >= 0.35 * dicht) return false;
   const top = [...tel.values()].sort((a, b) => b - a).slice(0, 6).reduce((a, b) => a + b, 0);
   return tel.size > 60 && top < 0.6 * dicht;
 }
@@ -128,7 +132,7 @@ function Lijst({ kies }) {
   const rijen = d.teams.filter((t) => norm(t.name).includes(norm(q)));
   return (
     <Card title="E-mailhandtekeningen per klant" icon={FileText} right={<div style={{ maxWidth: 260 }}><SearchBox value={q} onChange={setQ} placeholder="Klant zoeken..." /></div>}>
-      <p className="hint" style={{ marginTop: 0 }}>Kies een klant. Je maakt een ontwerp, vult ontbrekende telefoonnummers en functies aan en zet daarna alles over in INKY.</p>
+      <p className="hint" style={{ marginTop: 0 }}>Kies een klant. Je maakt een ontwerp, vult ontbrekende telefoonnummers en functies aan en laat de app alles daarna in INKY zetten.</p>
       <table className="adm"><thead><tr><th>Klant</th><th>Stand</th><th>In INKY gezet</th><th>Laatst aangepast</th></tr></thead><tbody>
         {rijen.map((t) => <tr key={t.id} className="tegelklik" tabIndex={0} onClick={() => kies(t.id)} onKeyDown={(e) => e.key === 'Enter' && kies(t.id)}>
           <td><b>{t.name}</b></td>
@@ -214,7 +218,7 @@ function Klant({ id, terug }) {
   const opslaan = async () => {
     const zonder = f.socials.filter((s) => !s.url).map((s) => s.p);
     if (zonder.length) toast(`Van ${zonder.join(', ')} ontbreekt de link; die ${zonder.length === 1 ? 'is' : 'zijn'} niet opgeslagen. Vul de link in bij Social media.`, 'w');
-    const x = await act('ik.ht.opslaan', { teamId: id, design: f, versie: d.versie, ...(overgenomen ? { staatZo: true } : {}), ...(logo?.nieuw ? { logo: logo.url } : !logo && d.logo ? { logo: '' } : {}), ...(banner && banner.url !== d.banner?.url ? { banner: banner.url } : {}) }, { msg: 'Opslaan...' });
+    const x = await act('ik.ht.opslaan', { teamId: id, design: f, versie: d.versie, dagenVeld: pers?.dagenVeld || 0, ...(overgenomen ? { staatZo: true } : {}), ...(logo?.nieuw ? { logo: logo.url } : !logo && d.logo ? { logo: '' } : {}), ...(banner && banner.url !== d.banner?.url ? { banner: banner.url } : {}) }, { msg: 'Opslaan...' });
     if (x) { neem(x); setOvergenomen(false); if (d.bestaand) setWizard(false); }
     return x;
   };
@@ -223,34 +227,48 @@ function Klant({ id, terug }) {
     if (!x) return;
     lees.current += 1; neem(x); setWizard(null); if (aan) { setSite(null); setTab('gegevens'); }
   };
-  /** Welk plaatje is het logo? Nooit een icoontje van social media of WhatsApp; ook geen klein knopje of een foto. Een breed plaatje onderaan naast een ander logo is een banner. */
+  /** Plaatjes uit de oude handtekening verdelen: het logo (naast de gegevens), icoontjes van social media, een banner, en losse logo's van partners. Alles krijgt een plek of komt in `overig`. */
   const beeldenKiezen = async (r) => {
     const url = {}; const haal = async (b) => { try { url[b.nr] = /^data:image\//.test(b.src) ? b.src : /^https?:/.test(b.src) ? (await api('ik.ht.website', { teamId: id, beeld: b.src }, { quiet: true })).logo?.url || '' : ''; } catch { url[b.nr] = ''; } };
-    const rij = r.beelden.slice(0, 20); for (let i = 0; i < rij.length; i += 4) await Promise.all(rij.slice(i, i + 4).map(haal));
-    const site1 = plat(r.ontwerp.websiteUrl || f.websiteUrl).replace(/^https?:\/\/(www\.)?|\/.*$/g, ''); const kandidaat = [];
-    for (const b of rij.filter((x) => !x.platform && url[x.nr])) {
-      try {
-        const l = await logoMaken(naarBlob(url[b.nr]), { stil: true }); const v = l.w / l.h; const h = b.h || (b.b ? b.b / v : l.h); const br = b.b || h * v; const naam = `${b.alt} ${b.src.startsWith('data:') ? '' : b.src.split('/').pop()}`;
-        if (h < 14 || br < 14 || (h <= 34 && v < 1.4)) continue;   // icoontje (telefoon, envelop) of onzichtbaar plaatje
-        kandidaat.push({ b, l, v, br, p: (/logo/i.test(naam) ? 4 : 0) - (/banner|actie|campagne|award|keurmerk|certific/i.test(naam) ? 4 : 0) - (l.foto ? 4 : 0) + (v >= 1.3 && v <= 6 ? 2 : 0) - (v > 7 ? 2 : 0) + Math.min(2, (br * h) / 12000) + (site1 && b.link.includes(site1) ? 1 : 0) });
-      } catch { /* niet te lezen: volgende */ }
+    const rij = r.beelden.slice(0, 30); for (let i = 0; i < rij.length; i += 4) await Promise.all(rij.slice(i, i + 4).map(haal));
+    const site1 = plat(r.ontwerp.websiteUrl || f.websiteUrl).replace(/^https?:\/\/(www\.)?|\/.*$/g, ''); let alle = [];
+    for (const b of rij.filter((x) => x.platform || url[x.nr])) {
+      if (b.platform) { alle.push({ b, h: b.h || b.b, br: b.b || b.h, icoon: b.platform !== 'WhatsApp' }); continue; }
+      try { const l = await logoMaken(naarBlob(url[b.nr]), { stil: true }); const v = l.w / l.h; const h = b.h || (b.b ? b.b / v : l.h); alle.push({ b, l, v, h, br: b.b || h * v }); } catch { /* niet te lezen: volgende */ }
     }
-    kandidaat.sort((x, y) => y.p - x.p);
-    let logo1 = kandidaat.find((x) => !x.l.foto || /logo/i.test(x.b.alt)) || null;
-    if (!logo1 && r.bestand && !kandidaat.length) { try { logo1 = { l: await logoMaken(r.bestand, { stil: true }), b: {} }; } catch { /* geen logo */ } }
-    let banner1 = null; const foto = kandidaat.some((x) => x !== logo1 && x.l.foto && x.v > 0.6 && x.v < 1.4);
-    for (const x of kandidaat.filter((y) => y !== logo1 && y.v >= 2.5 && y.br >= 180)) { try { banner1 = { ...await eigenBanner(naarBlob(url[x.b.nr])), link: echteLink(x.b.link).url }; break; } catch { /* geen banner */ } }
-    return { url, logo: logo1, banner: banner1, foto };
+    // icoontjes zonder naam of link: klein en vierkant, na 'Volg ons' of naast een icoontje van dezelfde maat
+    const vierkant = (x) => x.h <= 52 && x.br <= 60 && x.h >= 12 && x.v > 0.75 && x.v < 1.34;
+    for (let door = true; door;) { door = false; alle.forEach((x, i) => { if (x.icoon || x.b.platform || !vierkant(x) || !x.b.los) return; const naast = [alle[i - 1], alle[i + 1]].some((y) => y?.icoon && (!y.h || Math.abs(y.h - x.h) <= 0.3 * x.h)); if (x.b.volg || naast) { x.icoon = true; door = true; } }); }
+    const gehad = r.gelezen.socials.map((x) => x.p); const iconen = alle.filter((x) => x.icoon && !x.b.platform).map((x) => { let p = platformKleur(x.l.kleuren); if (gehad.includes(p)) p = ''; if (p) gehad.push(p); return { nr: x.b.nr, p, url: '' }; });
+    alle = alle.filter((x) => !x.icoon && !x.b.platform && x.h >= 14 && x.br >= 14 && !(x.h <= 34 && x.v < 1.4));   // geen telefoontje, envelopje of onzichtbaar plaatje
+    alle.forEach((x) => {
+      const naam = `${x.b.alt} ${x.b.src.startsWith('data:') ? '' : x.b.src.split('/').pop()}`; x.heetLogo = /logo/i.test(naam); x.opzij = x.b.plek === 'links' || x.b.plek === 'rechts'; x.groot = x.br > 320 && x.h > 110; x.portret = x.l.foto && x.v > 0.6 && x.v < 1.15;
+      x.p = (x.heetLogo ? 4 : 0) + (x.opzij ? 3 : 0) - (/banner|actie|campagne|award|keurmerk|certific|partner/i.test(naam) ? 4 : 0) - (x.l.foto ? 4 : 0) - (x.groot ? 5 : 0) + (x.v >= 1.3 && x.v <= 6 ? 2 : 0) - (x.v > 7 ? 2 : 0) + Math.min(2, (x.br * x.h) / 12000) + (site1 && x.b.link.includes(site1) ? 1 : 0);
+    });
+    const volgorde = [...alle].sort((x, y) => y.p - x.p);
+    let logo1 = volgorde.find((x) => (!x.groot || x.heetLogo) && (!x.l.foto || x.heetLogo || (x.opzij && !x.portret))) || null;
+    if (!logo1 && r.bestand && !alle.length) { try { logo1 = { l: await logoMaken(r.bestand, { stil: true }), b: {} }; } catch { /* geen logo */ } }
+    let rest = alle.filter((x) => x !== logo1); const foto = rest.some((x) => x.portret && x.br < 180); rest = rest.filter((x) => !(x.portret && x.br < 180));
+    let banner1 = null; const web = (x) => { const w = echteLink(x.b.link).url; return /^https?:/.test(w) ? w : ''; };
+    for (const x of rest.filter((y) => y.v >= 1.3 && y.br >= 180).sort((a, b) => b.br * b.h - a.br * a.h)) {
+      try { const e = await eigenBanner(naarBlob(url[x.b.nr])); banner1 = { ...e, link: web(x), hoogte: Math.max(24, Math.min(250, Math.round(Math.min(450, Math.max(300, x.br)) / x.v))) }; rest = rest.filter((y) => y !== x); break; } catch { /* geen banner */ }
+    }
+    let partners = 0;
+    if (!banner1 && rest.length) {
+      try { const e = await logoRij(rest.map((x) => naarBlob(url[x.b.nr]))); const links = [...new Set(rest.map(web))]; banner1 = { ...e, link: links.length === 1 ? links[0] : '', hoogte: Math.max(24, Math.round(e.h / 2)) }; partners = rest.length; rest = []; } catch { /* geen rij te maken */ }
+    }
+    return { url, logo: logo1, banner: banner1, foto, iconen, partners, overig: rest.map((x) => x.b.nr) };
   };
   const plakKlaar = async (r0, inInky) => {   // uit een e-mail overgenomen: ontwerp invullen, logo zoeken, daarna nakijken en opslaan
-    const { ontwerp, persoon } = maakOntwerp(r0.gelezen, r0.gelezen.nummers, f); const r = { ...r0, ontwerp };
-    const { url, logo: l, banner: b, foto } = await beeldenKiezen(r);
+    const { url, logo: l, banner: b, foto, iconen, partners, overig } = await beeldenKiezen({ ...r0, ontwerp: maakOntwerp(r0.gelezen, r0.gelezen.nummers, f).ontwerp });
+    const gelezen = { ...r0.gelezen, socials: [...r0.gelezen.socials, ...iconen.filter((x) => x.p).map((x) => ({ p: x.p, url: x.url }))] };
+    const { ontwerp, persoon } = maakOntwerp(gelezen, gelezen.nummers, f); const r = { ...r0, gelezen, ontwerp };
     setVorig(null);
     setF({ kolom2: [], stijl: {}, socialKleur: '', bannerAntwoord: false, ctaTekst: '', ctaUrl: '', socials: [], ...ontwerp, foto: foto ? 'tegenover' : '', lijn: !!r.gelezen.stijl.lijn, ...(r.gelezen.stijl.lijn ? { lijnKleur: r.gelezen.stijl.lijn } : {}),
       ...(l?.b.plek ? { logoPlek: l.b.plek === 'links' ? 'links' : 'rechts', logoHoogte: Math.round(Math.max(30, Math.min(100, l.b.h || (l.b.b ? l.b.b / l.v : 60)))) } : {}),
-      banner: b ? { vorm: 'eigen', tekst: '', sub: '', k1: '#003f6b', k2: '#1b7ea9', hoogte: Math.min(120, Math.round((450 * b.h) / b.w)), url: /^https?:/.test(b.link) ? b.link : '' } : null });
+      banner: b ? { vorm: 'eigen', tekst: '', sub: '', k1: '#003f6b', k2: '#1b7ea9', hoogte: b.hoogte, url: b.link } : null });
     setEigen0(b); setLogo(l ? { ...l.l, nieuw: true } : null);
-    setOud({ html: r.html, beelden: url, gelezen: r.gelezen, nummers: r.gelezen.nummers, persoon });
+    setOud({ html: r.html, beelden: url, gelezen: r.gelezen, nummers: r.gelezen.nummers, persoon, iconen, partners, overig });
     setOvergenomen(!!inInky); setWizard(false); setMooier('nieuw'); setTab('ontwerp');
     const web = ontwerp.websiteUrl || f.websiteUrl; if (web && (!site || site.fout || (!site.bezig && !(site.url || '').includes(web.replace(/^https?:\/\/(www\.)?|\/.*$/g, ''))))) leesSite(web);
     toast(`Overgenomen${r.gelezen.u ? ` uit de handtekening van ${r.gelezen.u.name}` : ''}. Alles is aan te passen.${l ? '' : ' Het logo kwam niet mee; de app zoekt het op de website.'}`, l ? 'g' : 'w');
@@ -258,6 +276,12 @@ function Klant({ id, terug }) {
   const zetNummer = (i, van) => {   // nummer van het bedrijf of van de medewerker: alleen de onderdelen met nummers opnieuw invullen
     const nummers = oud.nummers.map((x, j) => (j === i ? { ...x, van } : x)); const { ontwerp: o, persoon } = maakOntwerp(oud.gelezen, nummers, f);
     setOud({ ...oud, nummers, persoon }); setF({ nieuw: o.nieuw, kolom2: [], adres: o.adres || f.adres, voettekst: o.voettekst, ctaTekst: o.ctaTekst || '', ctaUrl: o.ctaUrl || '', ...(o.vastLabel !== undefined ? { vastLabel: o.vastLabel } : {}), ...(o.mobielLabel !== undefined ? { mobielLabel: o.mobielLabel } : {}) });
+  };
+  const zetIcoon = (i, p) => {   // icoontje zonder naam of link: de medewerker kiest welk platform het is
+    const was = oud.iconen[i].p; const url = (site?.socials || []).find((y) => y.p === p)?.url || '';
+    setOud({ ...oud, iconen: oud.iconen.map((x, j) => (j === i ? { ...x, p } : x)) });
+    const zonder = f.socials.filter((x) => x.p !== was || oud.iconen.some((y, j) => j !== i && y.p === was)); const socials = !p || zonder.some((x) => x.p === p) ? zonder : [...zonder, { p, url }];
+    setF({ socials, ...(socials.length && ![...f.nieuw, ...(f.kolom2 || [])].includes('social') ? { nieuw: [...f.nieuw, 'social'] } : {}) });
   };
   const neemVoorstel = async (n) => {
     if (overgenomen && !await opslaan()) return;   // eerst vastleggen wat er nu in INKY staat: daarna staat alleen open wat je echt moet wijzigen
@@ -284,7 +308,7 @@ function Klant({ id, terug }) {
     if (x) toast(`${x.name} staat in Downloads.`, 'g');
   };
   const nodig = [...new Set([...f.nieuw, ...(f.kolom2 || []), ...f.antwoord])].map((v) => KENMERK[v]).filter(Boolean);
-  const mist = (pers?.users || []).filter((u) => nodig.some((k) => !u[k])).length;
+  const mist = (pers?.users || []).filter((u) => nodig.some((k) => k !== 'days' && !u[k])).length;   // niet iedereen heeft vaste werkdagen
   const items = d.stappen.flatMap((s) => s.items);
   const open = items.filter((i) => d.klaar[i.key] !== i.merk).length;
   const begin = wizard === false || (wizard === null && d.design) ? 'zelf' : wizard || 'site';   // wizard: null = vanzelf, false = zelf, anders 'plak' of 'site'
@@ -319,9 +343,9 @@ function Klant({ id, terug }) {
       {tab === 'ontwerp' && !alKlaar && begin === 'site' && <Voorstel f={f} setF={setF} setLogo={setLogo} site={site} lees={leesSite} klaarMee={() => setWizard(false)} u={voorbeeldWie} naarGegevens={() => setTab('gegevens')} />}
       {tab === 'ontwerp' && !alKlaar && begin === 'zelf' && vorig && !mooier && <Msg kind="info">Je gebruikt nu het nieuwe ontwerp. <button type="button" className="ht-maak" onClick={() => { setF(vorig.f); setEigen0(vorig.eigen); setVorig(null); }}>De vorige terugzetten</button></Msg>}
       {tab === 'ontwerp' && !alKlaar && begin === 'zelf' && mooier && <MooierMaken f={f} logo={logo?.url ? logo : null} banner={banner} u={plakWie || voorbeeldWie} neem={neemVoorstel} houd={() => setMooier('')} nieuw={mooier === 'nieuw'} site={site}
-        oud={oud && <Oud oud={oud} />} meegenomen={oud && <Meegenomen oud={oud} f={f} persoon={plakWie} zetNummer={zetNummer} setF={setF} />} />}
+        oud={oud && <Oud oud={oud} />} meegenomen={oud && <Meegenomen oud={oud} f={f} persoon={plakWie} zetNummer={zetNummer} zetIcoon={zetIcoon} platforms={d.platforms} setF={setF} />} />}
       {tab === 'ontwerp' && !alKlaar && begin === 'zelf' && <Ontwerp d={d} f={f} setF={setF} logo={logo} setLogo={setLogo} banner={banner} setEigen={setEigen} pers={pers} plak={plakWie} tel={bedrijfsTel} naarGegevens={() => setTab('gegevens')} kiezen={mooier ? null : () => { setMooier('kiezen'); document.querySelectorAll('.shell-inhoud').forEach((e) => { e.scrollTop = 0; }); }} />}
-      {tab === 'gegevens' && <Gegevens algemeen={bedrijfsTel} id={id} f={f} nodig={nodig} pers={pers} herlaad={() => laadPers(f.tel)} setTel={(tel) => { setF({ tel }); laadPers(tel); }} naam={d.team.name} />}
+      {tab === 'gegevens' && <Gegevens dagenErbij={d.design || vuil ? () => { const na = Math.max(...['naam', 'functie', 'afdeling'].map((v) => f.nieuw.indexOf(v))) + 1; setF({ nieuw: [...f.nieuw.slice(0, na), 'werkdagen', ...f.nieuw.slice(na)] }); toast('Werkdagen staan nu in het ontwerp. Vergeet niet op te slaan.', 'g'); } : null} algemeen={bedrijfsTel} id={id} f={f} nodig={nodig} pers={pers} herlaad={() => laadPers(f.tel)} setTel={(tel) => { setF({ tel }); laadPers(tel); }} naam={d.team.name} />}
       {tab === 'inky' && !alKlaar && (vuil || !d.design ? <Card title="Aanzetten in INKY" icon={ClipboardList}><p style={{ marginTop: 0 }}>Sla het ontwerp eerst op. Daarna staat hier stap voor stap wat je in INKY invult.</p>
         <div className="btns"><Btn s v="p" icon={Save} onClick={opslaan}>Ontwerp opslaan</Btn>{!d.design && !d.bestaand && <Btn s icon={Vink} onClick={() => zetBestaand(true)} title="Je hoeft dan niets te ontwerpen">Deze klant heeft al een handtekening in INKY</Btn>}</div></Card>
         : <InInky d={d} setD={setD} id={id} ingesteld={aangezet} informeren={d.klant && d.klant.access !== false ? informeren : null} voorgelegd={() => zetStand('voorgelegd')} akkoord={akkoord} />)}
@@ -504,7 +528,7 @@ function Banner({ f, setF, logo, banner, setEigen }) {
   const kies = (vorm) => { if (b && b.vorm !== 'eigen') { zet({ vorm }); return; } const [k1, k2 = k1] = huiskleuren(logo, null, f); setF({ banner: { vorm, hoogte: Math.max(64, Math.ceil(f.breedte / 10)), k1, k2, ...bannerInhoud({ ...f, banner: null }, vorm) } }); };
   const bestand = async (e) => {
     const x = e.target.files[0]; e.target.value = ''; if (!x) return;
-    try { const y = await eigenBanner(x); setEigen(y); setF({ banner: { vorm: 'eigen', tekst: '', sub: '', k1: '#003f6b', k2: '#1b7ea9', hoogte: Math.min(120, Math.round((f.breedte * y.h) / y.w)), url: b?.url || f.websiteUrl } }); } catch (fo) { toast(fo.message || 'Deze afbeelding kan niet gelezen worden.', 'e'); }
+    try { const y = await eigenBanner(x); setEigen(y); setF({ banner: { vorm: 'eigen', tekst: '', sub: '', k1: '#003f6b', k2: '#1b7ea9', hoogte: Math.min(250, Math.round((f.breedte * y.h) / y.w)), url: b?.url || f.websiteUrl } }); } catch (fo) { toast(fo.message || 'Deze afbeelding kan niet gelezen worden.', 'e'); }
   };
   const laag = Math.ceil(f.breedte / 10); const voor = b && b.vorm !== 'eigen' ? b : { hoogte: 64, ...Object.fromEntries(huiskleuren(logo, null, f).slice(0, 2).map((k, i) => [`k${i + 1}`, k])) };
   return (
@@ -518,7 +542,7 @@ function Banner({ f, setF, logo, banner, setEigen }) {
       {b && <>
         {b.vorm !== 'eigen' && <div className="row"><Field label="Tekst" value={b.tekst} maxLength={70} onChange={(v) => zet({ tekst: v })} /><Field label={b.vorm === 'knop' ? 'Tekst op de knop' : 'Kleine tekst (mag leeg)'} value={b.sub} maxLength={70} onChange={(v) => zet({ sub: v })} /></div>}
         <Field label="Waar ga je naartoe als je erop klikt? (mag leeg)" value={b.url} onChange={(v) => zet({ url: v })} placeholder="https://www.voorbeeld.nl" />
-        <div className="row"><div><label className="f">Hoogte: {b.hoogte} px</label><input type="range" min={laag} max="120" step="1" value={Math.max(laag, b.hoogte)} aria-label="Hoogte van de banner" onChange={(e) => zet({ hoogte: +e.target.value })} /></div>
+        <div className="row"><div><label className="f">Hoogte: {b.hoogte} px</label><input type="range" min={laag} max={b.vorm === 'eigen' ? 250 : 120} step="1" value={Math.max(laag, b.hoogte)} aria-label="Hoogte van de banner" onChange={(e) => zet({ hoogte: +e.target.value })} /></div>
           {b.vorm !== 'eigen' && <><Kleur label="Hoofdkleur" value={b.k1} onChange={(v) => zet({ k1: v })} /><Kleur label="Tweede kleur" value={b.k2} onChange={(v) => zet({ k2: v })} /></>}</div>
         <Check checked={f.bannerAntwoord} onChange={(v) => setF({ bannerAntwoord: v })}>Ook bij antwoorden</Check>
         {!banner && b.vorm === 'eigen' && <p className="hint">Kies de afbeelding opnieuw.</p>}
@@ -534,7 +558,7 @@ const uitExcel = (w) => (/^31\d{9}$/.test(w) ? `+${w}` : /^[1-9]\d{8}$/.test(w) 
 /** Lijst van de klant (Excel, CSV of geplakt) -> {id: {veld: waarde}}; herkent de kolommen aan de kop en de medewerker aan het e-mailadres. */
 function leesLijst(tekst, users) {
   const r = tekst.replace(/^\ufeff/, '').split(/\r?\n/).filter((x) => x.trim()).map((x) => x.split(x.includes('\t') ? '\t' : ';').map((c) => c.trim().replace(/^"|"$/g, '').trim()));
-  const soort = (c) => { const n = norm(c); return /^opmerking/.test(n) ? 'note' : /mail/.test(n) ? 'mail' : /functie|title/.test(n) ? 'title' : /afdeling|department/.test(n) ? 'dept' : /^06|mobiel|mobile/.test(n) ? 'mobile' : /vast|telefoon|phone|werk/.test(n) ? 'phone' : ''; };
+  const soort = (c) => { const n = norm(c); return /^opmerking/.test(n) ? 'note' : /werkdag|aanwezig/.test(n) ? 'days' : /mail/.test(n) ? 'mail' : /functie|title/.test(n) ? 'title' : /afdeling|department/.test(n) ? 'dept' : /^06|mobiel|mobile/.test(n) ? 'mobile' : /vast|telefoon|phone|werk/.test(n) ? 'phone' : ''; };
   const start = r.findIndex((x) => x.some((c) => soort(c) === 'mail' && !c.includes('@')) && x.filter(soort).length > 1);   // boven de tabel staat een titel (ook met 'e-mail' erin) en uitleg
   if (start < 0) throw new Error("Ik zie geen kolom met het e-mailadres. Gebruik de lijst die je met 'Lijst voor de klant' maakt, met de koppen erbij.");
   const kop = r[start].map(soort);
@@ -546,7 +570,7 @@ function leesLijst(tekst, users) {
     const note = rij[kop.indexOf('note')];
     if (kop.includes('note') && note) notes.push(`${u.name}: ${note}`);
     if (u.sync) return;
-    kop.forEach((k, i) => { const w = k === 'mobile' || k === 'phone' ? uitExcel(rij[i] || '') : rij[i]; if (k && k !== 'mail' && k !== 'note' && w && w !== u[k]) uit[u.id] = { ...uit[u.id], [k]: w }; });
+    kop.forEach((k, i) => { const w = k === 'mobile' || k === 'phone' ? uitExcel(rij[i] || '') : rij[i]; if (k && k !== 'mail' && k !== 'note' && w && w !== u[k] && !/^(n\.?\s?v\.?\s?t\.?|geen|-)$/i.test(w)) uit[u.id] = { ...uit[u.id], [k]: w }; });
   });
   if (!gelijk) throw new Error('Geen enkel e-mailadres in deze lijst hoort bij een medewerker van deze klant. Is dit de lijst van de juiste klant?');
   return { uit, onbekend, notes };
@@ -573,7 +597,7 @@ function Inlezen({ close, users }) {
       <div style={{ marginTop: 10 }}><Btn v="p" disabled={!t.trim()} onClick={() => klaar(t)}>Overnemen</Btn></div></details></>);
 }
 
-function Gegevens({ algemeen, id, f, nodig, pers, herlaad, setTel, naam }) {
+function Gegevens({ dagenErbij, algemeen, id, f, nodig, pers, herlaad, setTel, naam }) {
   const [w, setW] = useState({});   // {userId: {veld: waarde}}
   const [q, setQ] = useState('');
   const [alleen, setAlleen] = useState(null);
@@ -597,7 +621,7 @@ function Gegevens({ algemeen, id, f, nodig, pers, herlaad, setTel, naam }) {
   const sync = users.filter((u) => u.sync).length;
   const opslaan = async () => {
     if (!await ask(`De gegevens van ${n} medewerker${n === 1 ? '' : 's'} van ${naam} wijzigen in Microsoft 365?`, 'Wijzigen')) return;   // het enige op dit scherm dat echt iets bij de klant verandert
-    const r = await act('ik.ht.gebruikers.opslaan', { teamId: id, items: Object.entries(w).map(([uid, x]) => ({ id: uid, name: users.find((u) => u.id === uid)?.name, ...x })) }, { msg: 'Opslaan in Microsoft 365...' });
+    const r = await act('ik.ht.gebruikers.opslaan', { teamId: id, dagenVeld: pers.dagenVeld, items: Object.entries(w).map(([uid, x]) => ({ id: uid, name: users.find((u) => u.id === uid)?.name, ...x })) }, { msg: 'Opslaan in Microsoft 365...' });
     if (!r) return;
     setFouten(r.errors);
     setW((o) => Object.fromEntries(Object.entries(o).filter(([k]) => !r.ok.includes(k))));
@@ -618,13 +642,14 @@ function Gegevens({ algemeen, id, f, nodig, pers, herlaad, setTel, naam }) {
     <Card title={`Contactgegevens in Microsoft 365 (${users.length} medewerkers)`} icon={Phone} right={<div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
       <Btn s icon={Download} onClick={lijst} disabled={!rijen.length} title="Excel-bestand met de medewerkers hieronder, om door de klant te laten invullen">Lijst voor de klant</Btn>
       <Btn s icon={FileUp} onClick={inlezen}>Ingevulde lijst inlezen</Btn><Btn s icon={RefreshCw} onClick={herlaad}>Vernieuwen</Btn></div>}>
-      <p className="hint" style={{ marginTop: 0 }}>De handtekening haalt deze gegevens uit Microsoft 365. Vul aan wat ontbreekt en klik op Opslaan. Dit past het account van de medewerker aan; het is daarna ook zichtbaar in Outlook en Teams.</p>
+      <p className="hint" style={{ marginTop: 0 }}>De handtekening haalt deze gegevens uit Microsoft 365. Vul aan wat ontbreekt en klik op Opslaan. Dit past het account van de medewerker aan; het is daarna ook zichtbaar in Outlook en Teams. Werkdagen zijn niet verplicht: vul bijvoorbeeld &quot;ma, di en do&quot; in, de app maakt er een nette zin van.</p>
       {sync > 0 && <Msg kind="info">{sync === users.length ? 'Alle medewerkers komen' : `${sync} medewerker${sync === 1 ? ' komt' : 's komen'}`} van de eigen server van de klant (Active Directory). Die gegevens wijzig je daar; na de synchronisatie staan ze ook hier.</Msg>}
       {(netjes.length > 0 || omgewisseld.length > 0) && <Msg kind="info"><span style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
         {omgewisseld.length > 0 && <><span>Bij {omgewisseld.length} staat het nummer in het verkeerde vak.</span><Btn s onClick={() => zet(Object.fromEntries(omgewisseld.map((u) => [u.id, !u.mobile ? { mobile: u.phoneNet, phone: '' } : { phone: u.mobileNet, mobile: '' }])))}>Omzetten</Btn></>}
         {netjes.length > 0 && <><span>{netjes.length} nummer{netjes.length === 1 ? ' is' : 's zijn'} anders geschreven.</span><Btn s onClick={() => { const o = {}; netjes.forEach(([uid, k, v]) => { o[uid] = { ...o[uid], [k]: v }; }); zet(o); }}>Overal gelijk schrijven</Btn></>}
         <select value={f.tel} onChange={(e) => setTel(e.target.value)} disabled={n > 0} aria-label="Schrijfwijze" title={n ? 'Sla eerst op' : undefined} style={{ width: 'auto' }}><option value="int">als +31 6 12345678</option><option value="nat">als 06 12345678</option></select></span></Msg>}
       {notes.length > 0 && <Msg kind="warn">Opmerkingen van de klant:<ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{notes.map((x) => <li key={x}>{x}</li>)}</ul></Msg>}
+      {!nodig.includes('days') && users.some((u) => val(u, 'days')) && <Msg kind="info">Er zijn werkdagen ingevuld, maar die staan nog niet in de handtekening. {dagenErbij && <Btn s onClick={dagenErbij}>Werkdagen in de handtekening zetten</Btn>}</Msg>}
       {fouten.length > 0 && <Msg kind="err">Niet gelukt:<ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{fouten.map((x) => <li key={x}>{x}</li>)}</ul></Msg>}
       <div className="bulkbalk" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
         <div style={{ width: 220 }}><SearchBox value={q} onChange={setQ} placeholder="Medewerker zoeken..." /></div>
@@ -638,7 +663,7 @@ function Gegevens({ algemeen, id, f, nodig, pers, herlaad, setTel, naam }) {
       <div style={{ overflowX: 'auto' }}><table className="adm ht-tabel"><thead><tr><th>Medewerker</th>{KOL.map(([k, l]) => <th key={k}>{l}{nodig.includes(k) ? '' : ' (niet in handtekening)'}</th>)}</tr></thead><tbody>
         {rijen.map((u) => <tr key={u.id}><td><b>{u.name}</b><small>{u.mail}</small>{u.sync && <Chip k="mu" title="Wijzigen op de eigen server van de klant">eigen server</Chip>}</td>
           {KOL.map(([k, l]) => { const v = val(u, k); const slecht = (k === 'mobile' || k === 'phone') && !telOk(v); return <td key={k}><input type="text" value={v} disabled={u.sync} aria-label={`${l} van ${u.name}`} aria-invalid={slecht || undefined}
-            className={slecht ? 'slecht' : w[u.id]?.[k] !== undefined ? 'nieuw' : !v && nodig.includes(k) ? 'mist' : ''} placeholder={nodig.includes(k) ? 'ontbreekt' : ''} onChange={(e) => zet({ [u.id]: { [k]: e.target.value } })} /></td>; })}</tr>)}
+            className={slecht ? 'slecht' : w[u.id]?.[k] !== undefined ? 'nieuw' : !v && nodig.includes(k) && k !== 'days' ? 'mist' : ''} placeholder={nodig.includes(k) ? (k === 'days' ? 'niet ingevuld' : 'ontbreekt') : ''} onChange={(e) => zet({ [u.id]: { [k]: e.target.value } })} /></td>; })}</tr>)}
       </tbody></table></div>
       {!rijen.length && <Leeg klein titel={q ? 'Niemand gevonden' : 'Alles is compleet'} uitleg={q ? '' : 'Van iedereen staan de gegevens voor de handtekening in Microsoft 365.'} />}
     </Card>);
@@ -648,7 +673,7 @@ function Gegevens({ algemeen, id, f, nodig, pers, herlaad, setTel, naam }) {
 function InInky({ d, setD, id, ingesteld, informeren, voorgelegd, akkoord }) {
   const [klaar, setKlaar] = useState(d.klaar);
   useEffect(() => { setKlaar(d.klaar); }, [d.klaar]);
-  const [gekozen, setGekozen] = useState(null);   // null = vanzelf de eerste stap die nog open staat, -1 = alles dicht
+  const [gekozen, setGekozen] = useState(-1);   // de app vult het zelf in: alles dicht. null = vanzelf de eerste stap die nog open staat
   const is = (i) => klaar[i.key] === i.merk;
   const vink = async (items, aan) => {
     setKlaar((o) => { const n = { ...o }; items.forEach((i) => { if (aan) n[i.key] = i.merk; else delete n[i.key]; }); return n; });
@@ -666,10 +691,11 @@ function InInky({ d, setD, id, ingesteld, informeren, voorgelegd, akkoord }) {
   return (<>
     <Card title={aan ? 'De handtekening staat aan in INKY' : 'Aanzetten in INKY'} icon={aan ? Vink : ClipboardList}>
       <p style={{ marginTop: 0 }}>{aan ? 'Je hoeft niets meer te doen. Pas je het ontwerp later aan, dan staat hier alleen wat je in INKY moet wijzigen.'
-        : d.stand === 'ingesteld' ? 'Het ontwerp is aangepast. Hieronder staat open wat je in INKY nog moet wijzigen.'
-          : 'INKY laat andere apps geen handtekeningen aanzetten. Dit laatste stuk doe je daarom zelf in INKY. Loop de stappen hieronder langs; kopiëren vinkt een regel meteen af. Zodra hij aanstaat, stelt de app een e-mail aan de medewerkers voor.'}</p>
+        : d.stand === 'ingesteld' ? 'Het ontwerp is aangepast. In INKY staat nog de vorige versie. Met één klik zet de app de wijziging erin.'
+          : 'De app vult alles voor je in. Je logt alleen zelf in bij INKY. Eerst op proef: dan krijgt nog niemand de handtekening vanzelf. Klopt hij, dan zet je hem met één klik voor iedereen aan.'}</p>
+      <InkyZetten id={id} naam={d.team.name} d={d} setD={setD} gewijzigd={d.stand === 'ingesteld' && !aan} klaar={ingesteld} />
       <div className="btns" style={{ alignItems: 'center' }}>
-        {d.console && <Btn s v={aan ? '' : 'p'} icon={ExternalLink} onClick={() => act('open.url', { url: d.console }, { nobusy: true, quiet: true })}>INKY openen</Btn>}
+        {d.console && <Btn s icon={ExternalLink} onClick={() => act('open.url', { url: d.console }, { nobusy: true, quiet: true })}>INKY openen</Btn>}
         {d.logo && <Btn s icon={Download} onClick={() => logo()}>Logo opslaan</Btn>}
         {d.banner && <Btn s icon={Download} onClick={() => logo('banner')}>Banner opslaan</Btn>}
         {!aan && <Btn s icon={Vink} onClick={klaarMelden}>{d.stand === 'ingesteld' ? 'Aangepast in INKY' : 'Hij staat aan in INKY'}</Btn>}
@@ -679,6 +705,8 @@ function InInky({ d, setD, id, ingesteld, informeren, voorgelegd, akkoord }) {
       {!aan && (!d.akkoord || d.akkoord.gewijzigd) && <p className="hint" style={{ marginBottom: 0 }}>{d.stand === 'voorgelegd' ? 'Het voorbeeld ligt bij de klant.' : 'Eerst aan de klant laten zien? Dat mag, het hoeft niet.'}{' '}
         {d.stand === 'ontwerp' && <><button type="button" className="ht-maak" onClick={voorgelegd}>Voorbeeld is gestuurd</button> of </>}<button type="button" className="ht-maak" onClick={akkoord}>{d.stand === 'ontwerp' ? 'klant is akkoord' : 'Klant is akkoord'}</button></p>}
     </Card>
+    {!aan && <h3 style={{ margin: '18px 0 0' }}>Wat de app in INKY invult</h3>}
+    {!aan && <p className="hint" style={{ margin: '2px 0 0' }}>Liever zelf doen, of wil je iets nakijken? Dit staat per scherm van INKY op volgorde.</p>}
     {d.stappen.map((s, x) => { const af = s.items.every(is); const uit = x === (gekozen ?? eerste); return (
       <section key={`${s.tab}-${s.titel}`} className={`card ht-stap${af ? ' af' : ''}`}>
         <button type="button" className="ht-stapkop" aria-expanded={uit} onClick={() => setGekozen(uit ? -1 : x)}><span className="ht-nr">{af ? <Vink size={14} /> : x + 1}</span><b>{s.titel}</b><Chip k="b">in INKY: {s.tab}</Chip><span style={{ flex: 1 }} /><small>{s.items.filter(is).length} van {s.items.length}</small></button>

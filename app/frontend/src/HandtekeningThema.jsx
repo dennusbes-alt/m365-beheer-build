@@ -7,7 +7,7 @@ import { heelhouden } from './handtekeningLezen.js';
 import { hex, leesbaar, licht, opWit, tekenBanner, verschil } from './HandtekeningBanner.jsx';
 
 const GRIJS = '#5b6670';
-export const NEP = { id: '', name: 'Anna Voorbeeld', title: 'Medewerker binnendienst', dept: 'Verkoop', mail: 'anna@voorbeeld.nl', mobile: '+31 6 12345678', phone: '+31 20 1234567' };
+export const NEP = { id: '', name: 'Anna Voorbeeld', title: 'Medewerker binnendienst', dept: 'Verkoop', mail: 'anna@voorbeeld.nl', mobile: '+31 6 12345678', phone: '+31 20 1234567', days: 'Aanwezig op maandag, dinsdag en donderdag' };
 const opDonker = (h) => { let c = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)); for (let i = 0; i < 20 && licht(hex(c)) < 0.25; i += 1) c = c.map((x) => x + (255 - x) * 0.18); return hex(c); };
 
 const KAAL = { kolom2: [], foto: '', stijl: {}, banner: null, lijn: false, lijnDikte: 2, socialKleur: '', breedte: 450, linkStreep: false, naamVet: true, logoAntwoord: false, grootte: 10 };
@@ -75,11 +75,11 @@ export function DisclaimerKeuze({ w, zet, eigen }) {
 }
 
 // ---------------------------------------------------------------- voorbeeldpersoon
-const VOORBEELD = { title: ['Medewerker binnendienst', 'functie'], mobile: ['06 12345678', '06-nummer'], phone: ['020 1234567', 'vaste nummer'], mail: ['naam@voorbeeld.nl', 'e-mailadres'] };
+const VOORBEELD = { title: ['Medewerker binnendienst', 'functie'], mobile: ['06 12345678', '06-nummer'], phone: ['020 1234567', 'vaste nummer'], mail: ['naam@voorbeeld.nl', 'e-mailadres'], days: ['Aanwezig op maandag, dinsdag en donderdag', 'werkdagen'] };
 /** Een voorbeeld laat altijd een volledige handtekening zien. Wat bij deze medewerker ontbreekt, is ingevuld met een voorbeeld; `nep` noemt wat. */
 export function volledig(u, f, telefoon) {
   const uit = { ...u, nep: [] }; const int = f.tel !== 'nat';
-  Object.entries(VOORBEELD).forEach(([k, [w, naam]]) => { if (!uit[k]) { uit[k] = k === 'phone' && telefoon ? telefoon : /^0/.test(w) && int ? `+31 ${w.slice(1)}` : w; if (k !== 'phone' || !telefoon) uit.nep.push(naam); } });
+  Object.entries(VOORBEELD).forEach(([k, [w, naam]]) => { if (!uit[k] && (k !== 'days' || [...f.nieuw, ...(f.kolom2 || [])].includes('werkdagen'))) { uit[k] = k === 'phone' && telefoon ? telefoon : /^0/.test(w) && int ? `+31 ${w.slice(1)}` : w; if (k !== 'phone' || !telefoon) uit.nep.push(naam); } });
   return uit;
 }
 
@@ -99,6 +99,9 @@ export function bannerInhoud(f, vorm) {
   const bedrijf = f.bedrijf || f.adres.split(',')[0] || webtekst(f);
   const wa = /wa\.me\//.test(f.ctaUrl);   // WhatsApp is een contactknop, geen slagzin
   if (wa) return vorm === 'knop' ? { tekst: bedrijf, sub: 'App ons', url: f.ctaUrl } : { tekst: bedrijf, sub: webtekst(f) === bedrijf ? '' : webtekst(f), url: f.websiteUrl };
+  const zin = /^(.{6,45}?[?!.])\s+(\S.{4,})$/.exec(f.ctaTekst);   // 'Werken bij ons? Bekijk de vacatures': kop en regel eronder
+  if (f.ctaUrl && zin) return { tekst: zin[1].replace(/\.$/, ''), sub: zin[2], url: f.ctaUrl };
+  if (vorm === 'knop' && f.ctaTekst.length > 28) return { tekst: f.ctaTekst, sub: 'Lees meer', url: f.ctaUrl };
   if (vorm === 'knop') return f.ctaUrl ? { tekst: bedrijf, sub: f.ctaTekst, url: f.ctaUrl } : { tekst: bedrijf, sub: 'Bekijk onze website', url: f.websiteUrl };
   return f.ctaUrl ? { tekst: f.ctaTekst, sub: webtekst(f), url: f.ctaUrl } : { tekst: bedrijf, sub: webtekst(f) === bedrijf ? '' : webtekst(f), url: f.websiteUrl };
 }
@@ -109,21 +112,25 @@ const gevuld = (f, v) => ({ adres: f.adres, website: f.websiteUrl, cta: f.ctaUrl
 export function volgensThema(f, thema, nr, logo, site, bestaand) {
   const t = THEMAS[thema]; const [k1, k2 = '#4b5560'] = huiskleuren(logo, site, f);   // een merk met een kleur: antraciet erbij
   const soc = (x) => (x.url ? x : { ...x, url: site?.socials.find((y) => y.p === x.p)?.url || '' });
-  const g = site ? { ...f, letter: bestaand ? f.letter : site.letter, socials: f.socials.length ? f.socials.map(soc) : site.socials, adres: f.adres || [f.bedrijf, site.adres].filter(Boolean).join(', '), ...(!f.ctaUrl && site.cta ? { ctaTekst: site.cta.tekst, ctaUrl: site.cta.url } : {}) } : f;
+  const g = site ? { ...f, letter: bestaand ? f.letter : site.letter, socials: f.socials.length ? f.socials.map(soc) : site.socials, adres: f.adres || [f.bedrijf, site.adres].filter(Boolean).join(', '), ...(!f.ctaUrl && site.cta && !bestaand ? { ctaTekst: site.cta.tekst, ctaUrl: site.cta.url } : {}) } : f;
   const o = { ...KAAL, antwoord: t.antwoord, ...t.ontwerpen[nr][1](k1, k2) };
   if (bestaand) {
     const oud = [...f.nieuw, ...(f.kolom2 || [])].filter((v) => v !== 'wit');
-    const had = [...oud, ...['functie', 'email', 'website', 'adres', 'social'].filter((v) => !oud.includes(v) && (v === 'functie' ? bestaand.title : v === 'email' ? bestaand.mail : gevuld(g, v)))];
+    const had = [...oud.filter((v) => v !== 'werkdagen'), ...['functie', 'email', 'website', 'cta', 'adres', 'social'].filter((v) => !oud.includes(v) && (v === 'functie' ? bestaand.title : v === 'email' ? bestaand.mail : gevuld(g, v)))];
     const in2 = o.kolom2.filter((v) => had.includes(v));
     o.nieuw = [...o.nieuw.filter((v) => v === 'wit' || v === 'naam' || had.includes(v))]; const los = had.filter((v) => !o.nieuw.includes(v) && !o.kolom2.includes(v));
     const plek = o.nieuw.indexOf('social'); o.nieuw.splice(plek < 0 ? o.nieuw.length : plek, 0, ...los);
     o.kolom2 = in2.length > 1 ? in2 : []; if (in2.length === 1) { const i = o.nieuw.findIndex((v) => ['website', 'adres', 'cta', 'social'].includes(v)); o.nieuw.splice(i < 0 ? o.nieuw.length : i, 0, in2[0]); }
+    if (oud.includes('werkdagen')) { o.nieuw.splice(Math.max(o.nieuw.indexOf('naam'), o.nieuw.indexOf('functie'), o.nieuw.indexOf('afdeling')) + 1, 0, 'werkdagen'); o.stijl = { ...o.stijl, werkdagen: klein }; }   // een rustige regel onder de functie
     o.antwoord = o.antwoord.filter((v) => v === 'naam' || [...had, ...f.antwoord].includes(v));
   }
   o.nieuw = o.nieuw.filter((v, i, l) => v !== 'wit' || (i && i < l.length - 1 && l[i - 1] !== 'wit'));
   const eigen = f.banner?.vorm === 'eigen';
-  if (eigen && o.banner) o.banner = f.banner;   // de eigen afbeelding van de klant gaat voor een getekende
+  if (eigen && (o.banner || bestaand)) o.banner = f.banner;   // de eigen afbeelding van de klant (of de logo's van partners) gaat voor een getekende, en valt nooit weg
   else if (o.banner) { const [vorm, hoogte] = o.banner; const i = bannerInhoud(g, vorm); o.banner = { vorm, hoogte: Math.max(hoogte, Math.ceil(o.breedte / 10)), k1, k2, ...i }; }
+  if (bestaand && o.banner && !eigen && g.ctaUrl && o.banner.url === g.ctaUrl && !/wa\.me\//.test(g.ctaUrl)) {   // de actie staat al groot op de banner: niet nog een keer erboven
+    const zonder = (l) => l.filter((v) => v !== 'cta').filter((v, i, r) => v !== 'wit' || (i && i < r.length - 1 && r[i - 1] !== 'wit')); o.nieuw = zonder(o.nieuw); o.kolom2 = zonder(o.kolom2);
+  }
   if (o.foto === 'plaats' ? false : logo) o.logoHoogte = Math.max(30, Math.min(o.logoHoogte, Math.round(((o.breedte === 600 ? 170 : 150) * logo.h) / logo.w)));   // een breed logo mag de tekst niet wegdrukken
   if (o.nieuw.includes('adres') && !o.stijl.adres) o.stijl = { ...o.stijl, adres: { kleur: GRIJS } };
   if (!o.socialKleur) o.socialKleur = k1;   // icoontjes in de huiskleur
@@ -142,7 +149,7 @@ export const bannerSleutel = (f) => (f?.banner ? JSON.stringify([f.banner.vorm, 
 // ---------------------------------------------------------------- voorbeeld
 const SOC = { LinkedIn: ['in', '#0a66c2'], Facebook: ['f', '#1877f2'], Instagram: ['ig', '#d62976'], YouTube: ['▶', '#ff0000'], 'Twitter (X)': ['X', '#111111'], TikTok: ['t', '#111111'] };
 function regels(f, soort, u, velden) {
-  const t = { naam: u.name, functie: u.title, afdeling: u.dept, email: u.mail, vast: u.phone && `${f.vastLabel} ${u.phone}`.trim(), mobiel: u.mobile && `${f.mobielLabel} ${u.mobile}`.trim(),
+  const t = { naam: u.name, functie: u.title, afdeling: u.dept, werkdagen: u.days, email: u.mail, vast: u.phone && `${f.vastLabel} ${u.phone}`.trim(), mobiel: u.mobile && `${f.mobielLabel} ${u.mobile}`.trim(),
     linkedin: 'LinkedIn', adres: f.adres, website: f.websiteUrl && (f.websiteTekst || f.websiteUrl), cta: f.ctaUrl && f.ctaTekst, social: f.socials.length ? 'social' : '' };
   const uit = [];
   (velden || f[soort]).forEach((v) => { if (v === 'wit') { if (uit.length && uit[uit.length - 1][0] !== 'wit') uit.push(['wit']); } else if (t[v]) uit.push([v, t[v]]); });
@@ -150,7 +157,7 @@ function regels(f, soort, u, velden) {
   return uit;
 }
 
-const metLinks = (t, stijl) => t.split(/(\[[^\]\n]+\]\(https?:[^\s)]+\))/).map((x, i) => { const m = /^\[(.+)\]\((.+)\)$/.exec(x); return m ? <span key={i} style={stijl} title={m[2]}>{m[1]}</span> : x; });   // [tekst](adres)
+const metLinks = (t, stijl) => t.split(/(\[[^\]\n]+\]\(https?:[^\s)]+\))/).map((x, i) => { const m = /^\[(.+)\]\((.+)\)$/.exec(x); return m ? <span key={i} style={{ ...stijl, textDecoration: 'underline' }} title={m[2]}>{m[1]}</span> : x; });   // [tekst](adres)
 
 export function Voorbeeld({ f, logo, banner, u, soort, donker, kaal }) {
   const kl = (h) => (donker ? opDonker(h) : h);

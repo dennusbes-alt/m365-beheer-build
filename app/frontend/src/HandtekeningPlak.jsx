@@ -71,14 +71,24 @@ export function Oud({ oud }) {
 
 const SOORT = { app: 'WhatsApp', fax: 'Fax', mobiel: 'Mobiel', vast: 'Telefoon' };
 /** Waar is alles uit de oude handtekening gebleven? Nummers zijn te verplaatsen; wat niet past, staat er met de reden bij. */
-export function Meegenomen({ oud, f, persoon, zetNummer, setF }) {
+export function Meegenomen({ oud, f, persoon, zetNummer, zetIcoon, platforms, setF }) {
   const { gelezen: L, nummers } = oud; const mist = watMist(L, f, persoon); const leeg = f.socials.filter((s) => !s.url);
+  const { iconen = [], partners = 0, overig = [] } = oud; const plaatje = (nr) => <img src={oud.beelden[nr]} alt="" style={{ maxHeight: 28, maxWidth: 120, verticalAlign: 'middle' }} />;
+  const onzeker = L.links.filter((x) => !x.heel && (f.ctaUrl === x.url || f.voettekst.includes(`[${x.t}](${x.url})`)));
+  const zetLink = (x, w) => setF({ ...(f.ctaUrl === x.url ? { ctaUrl: w } : {}), voettekst: f.voettekst.replace(`[${x.t}](${x.url})`, `[${x.t}](${w})`), ...(f.banner?.url === x.url ? { banner: { ...f.banner, url: w } } : {}) });
   return (
     <div className="ht-meegenomen">
       {nummers.length > 0 && <><b>Van wie zijn deze nummers?</b>
         <p className="hint" style={{ margin: '2px 0 6px' }}>Een nummer van het bedrijf staat bij iedereen hetzelfde. Een eigen nummer haalt INKY per medewerker uit Microsoft 365.</p>
         <table className="adm"><tbody>{nummers.map((x, i) => <tr key={x.c + x.soort}><td>{x.label && x.label.length > 2 ? x.label : SOORT[x.soort]}</td><td><b>{x.t}</b></td>
           <td>{x.soort === 'app' || x.soort === 'fax' ? 'van het bedrijf' : <div className="btns"><Kies on={x.van === 'bedrijf'} onClick={() => zetNummer(i, 'bedrijf')}>Van het bedrijf</Kies><Kies on={x.van === 'persoon'} onClick={() => zetNummer(i, 'persoon')}>Eigen nummer</Kies></div>}</td></tr>)}</tbody></table></>}
+      {iconen.length > 0 && <><p style={{ margin: '12px 0 4px' }}><b>Kloppen deze icoontjes?</b> In de oude handtekening stond er geen naam of link bij; de app kijkt naar de kleur.</p>
+        {iconen.map((x, i) => <div key={x.nr} className="ht-social"><span>{plaatje(x.nr)}</span><select value={x.p} aria-label="Welk platform is dit?" onChange={(e) => zetIcoon(i, e.target.value)}><option value="">Kies het platform...</option>{platforms.map((p) => <option key={p}>{p}</option>)}</select></div>)}</>}
+      {onzeker.length > 0 && <><p style={{ margin: '12px 0 4px' }}><b>Van deze links is alleen de website bekend.</b> De e-mailbeveiliging heeft de rest van het adres verborgen. Plak hier de juiste pagina.</p>
+        {onzeker.map((x) => <div key={x.t + x.url} className="ht-social"><span>{x.t}</span><input type="text" placeholder={x.url} aria-label={`Adres van ${x.t}`} onBlur={(e) => { const w = e.target.value.trim(); if (/^https?:\/\/[^\s()]+$/i.test(w)) zetLink(x, w); }} /></div>)}</>}
+      {partners > 1 && <p className="hint">De {partners} losse logo&apos;s onderaan staan samen in een afbeelding, omdat INKY daar maar een plaatje met een link toelaat. De aparte links per logo vervallen dus.</p>}
+      {overig.length > 0 && <Msg kind="warn">Niet meegenomen, want INKY heeft maar plek voor een logo en een plaatje onderaan: {overig.map((nr) => <span key={nr} style={{ marginRight: 8 }}>{plaatje(nr)}</span>)}</Msg>}
+      {L.dagen && <p className="hint">De werkdagen zijn per medewerker anders. Ze staan nu als eigen veld in het ontwerp; vraag ze uit met &apos;Lijst voor de klant&apos; bij Gegevens van medewerkers. Wil je ze niet, haal het veld Werkdagen dan uit het ontwerp.</p>}
       {leeg.length > 0 && <><p style={{ margin: '12px 0 4px' }}><b>Van deze social media ontbreekt de link.</b> Zonder link komt het icoontje niet in de handtekening.</p>
         {leeg.map((s) => <div key={s.p} className="ht-social"><span>{s.p}</span><input type="text" placeholder={`Adres van de ${s.p}-pagina`} aria-label={`Adres ${s.p}`} onBlur={(e) => { const w = e.target.value.trim(); if (w) setF({ socials: f.socials.map((y) => (y.p === s.p ? { ...y, url: w } : y)) }); }} /></div>)}</>}
       {mist.length > 0 && <Msg kind="warn">Nog niet in het ontwerp: {mist.join(' / ')}. <button type="button" className="ht-maak" onClick={() => setF({ voettekst: [f.voettekst, ...mist].filter(Boolean).join('\n') })}>Onderaan toevoegen</button></Msg>}

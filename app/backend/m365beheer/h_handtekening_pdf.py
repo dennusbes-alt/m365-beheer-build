@@ -18,7 +18,7 @@ def _rgb(h: str) -> tuple[int, int, int]:
 def regels(d: dict, soort: str, u: dict, velden: list | None = None) -> list[tuple[str, str, bool]]:
     """Regels van de handtekening zoals INKY ze toont: (soort, tekst, link); een veld zonder gegevens vervalt, ook dubbele witregels."""
     uit: list = []
-    tekst = {'naam': u.get('name'), 'functie': u.get('title'), 'afdeling': u.get('dept'), 'email': u.get('mail'),
+    tekst = {'naam': u.get('name'), 'functie': u.get('title'), 'afdeling': u.get('dept'), 'werkdagen': u.get('days'), 'email': u.get('mail'),
              'vast': u.get('phone') and f"{d['vastLabel']} {u['phone']}".strip(), 'mobiel': u.get('mobile') and f"{d['mobielLabel']} {u['mobile']}".strip(),
              'linkedin': 'LinkedIn', 'adres': d['adres'], 'website': d['websiteUrl'] and d['websiteTekst'], 'cta': d['ctaUrl'] and d['ctaTekst'],
              'social': '   '.join(s['p'] for s in d['socials'])}

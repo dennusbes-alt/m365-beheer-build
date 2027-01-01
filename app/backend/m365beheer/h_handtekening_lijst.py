@@ -2,6 +2,7 @@
 telefoonnummers aanvult. Zonder extra bibliotheek: een .xlsx is een zip met XML.
 
 - Naam en e-mailadres staan vast (aan het e-mailadres herkent de app de medewerker); de rest is in te vullen. Lege vakken zijn geel.
+- Werkdagen staan er altijd bij: die weet alleen de klant. Staan ze niet in de handtekening, dan is het vak niet geel en mag het leeg blijven.
 - Alle vakken zijn tekst: anders laat Excel de eerste 0 van een telefoonnummer weg.
 `maak` is een pure functie (test: test_handtekening.py). Inlezen: h_productimport._xlsx_tekst en daarna leesLijst in Handtekening.jsx.
 """
@@ -15,7 +16,8 @@ from xml.sax.saxutils import escape
 
 LOGO = Path(__file__).parent / 'rapport' / 'logo-wit.png'   # 520 x 125
 KOLOM = {'title': ('Functie', 'bijv. Adviseur', 28), 'dept': ('Afdeling', 'bijv. Verkoop', 24),
-         'phone': ('Vast nummer', 'bijv. 0320 123456', 22), 'mobile': ('06-nummer', 'bijv. 06 12345678', 22)}
+         'phone': ('Vast nummer', 'bijv. 0320 123456', 22), 'mobile': ('06-nummer', 'bijv. 06 12345678', 22),
+         'days': ('Werkdagen', 'bijv. ma, di en do', 26)}
 NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 PKG = 'http://schemas.openxmlformats.org/package/2006'
@@ -47,9 +49,11 @@ def _t(w) -> str:
 
 
 def maak(klant: str, personen: list[dict], velden: list[str]) -> bytes:
-    """Het Excel-bestand. velden = welke gegevens in de handtekening staan (title, dept, phone, mobile); leeg = alle vier."""
+    """Het Excel-bestand. velden = welke gegevens in de handtekening staan (title, dept, phone, mobile); leeg = alle. Werkdagen wordt altijd gevraagd."""
     velden = [k for k in KOLOM if k in velden] or list(KOLOM)
-    koppen = [('Naam', '', 30), ('E-mailadres', '', 36), *(KOLOM[k] for k in velden), ('Opmerking', 'bijv. naam klopt niet', 34)]
+    los = 'days' not in velden   # wel gevraagd, niet verplicht
+    velden += ['days'] * los
+    koppen = [('Naam', '', 30), ('E-mailadres', '', 36), *((KOLOM[k][0], 'mag leeg blijven, ' + KOLOM[k][1] if los and k == 'days' else KOLOM[k][1], KOLOM[k][2]) for k in velden), ('Opmerking', 'bijv. naam klopt niet', 34)]
     n = len(koppen)
     laatste = 'ABCDEFGHIJ'[n - 1]
 
@@ -66,12 +70,12 @@ def maak(klant: str, personen: list[dict], velden: list[str]) -> bytes:
         return f'<row r="{r}" ht="{hoog}" customHeight="1">{"".join(cellen)}</row>'
     rijen = [rij(1, 48, [cel(1, k, 1) for k in range(n)]), rij(2, 38, [cel(2, 0, 2, 'Gegevens voor de e-mailhandtekening')]),
              rij(3, 50, [cel(3, 0, 3, f'Voor {klant}. Vul de gele vakken in, sla het bestand op en stuur het terug naar Justdata. '
-                                      'Heeft iemand geen eigen nummer? Laat het vak dan leeg. Klopt er iets niet, zet dat dan bij Opmerking.')]),
+                                      'Heeft iemand geen eigen nummer? Laat het vak dan leeg. Werkdagen komen alleen in de handtekening als u dat wilt. Klopt er iets niet, zet dat dan bij Opmerking.')]),
              rij(4, 36, [cel(4, k, 4, t, x) for k, (t, x, _) in enumerate(koppen)])]
     for r, p in enumerate(personen, 5):
         rijen.append(rij(r, 24, [cel(r, 0, 5, p.get('name')), cel(r, 1, 6, p.get('mail')), *(cel(r, k, 7, p.get(v)) for k, v in enumerate(velden, 2)), cel(r, n - 1, 7)]))
     eind = max(5, 4 + len(personen))
-    vak = f'C5:{"ABCDEFGHIJ"[n - 2]}{eind}'
+    vak = f'C5:{"ABCDEFGHIJ"[n - 2 - los]}{eind}'
     blad = (f'{KOP}<worksheet xmlns="{NS}" xmlns:r="{REL}"><sheetPr><tabColor rgb="FF1B7EA9"/><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:{laatste}{eind}"/>'
             '<sheetViews><sheetView showGridLines="0" workbookViewId="0"><pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="C5" sqref="C5"/></sheetView></sheetViews>'
             '<sheetFormatPr defaultRowHeight="15"/><cols>' + ''.join(f'<col min="{k}" max="{k}" width="{b}" customWidth="1"/>' for k, (_, _, b) in enumerate(koppen, 1)) +

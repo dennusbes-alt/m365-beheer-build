@@ -502,6 +502,10 @@ def user_create(c: Ctx, b: dict) -> dict:
             p[v] = b[k]
     if str(b.get('phone') or '').strip():   # vast nummer: Microsoft bewaart er precies een, als lijst
         p['businessPhones'] = [str(b['phone']).strip()[:60]]
+    if str(b.get('dagen') or '').strip():   # werkdagen voor de e-mailhandtekening: eigen veld van deze klant (h_handtekening.dagen_veld)
+        from .h_handtekening import _nr, dagen_tekst
+        if _nr(b.get('dagenVeld')) and dagen_tekst(b['dagen']):
+            p['onPremisesExtensionAttributes'] = {f"extensionAttribute{_nr(b['dagenVeld'])}": dagen_tekst(b['dagen'])}
     # M11: groepen ophalen vóór het aanmaken; mislukt dat, dan is er nog geen half account (opnieuw proberen gaf 'bestaat al')
     gr = {g['id']: g for g in C.groepen(c, vers=not b.get('bulk'))} if b.get('groups') else {}   # bij bulk: groepenlijst uit de cache
     skus = [s for s in (b.get('skus') or ([b['sku']] if b.get('sku') else [])) if s]

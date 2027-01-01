@@ -17,7 +17,7 @@ const GROEPEN = [
 ];
 
 // Klant met een beheerde e-mailhandtekening: welke gegevens van een nieuwe medewerker erin komen, en wat er op het ticket al is ingevuld
-export const HT_VELD = { functie: ['title', 'functie'], afdeling: ['dept', 'afdeling'], mobiel: ['mobile', '06-nummer'], vast: ['phone', 'vast nummer'] };
+export const HT_VELD = { functie: ['title', 'functie'], afdeling: ['dept', 'afdeling'], mobiel: ['mobile', '06-nummer'], vast: ['phone', 'vast nummer'], werkdagen: ['days', 'werkdagen'] };
 export function useHandtekening({ tid, companyId, company, ticketId }) {
   const [d, setD] = useState(null);
   useEffect(() => {
@@ -33,7 +33,7 @@ export const htMist = (ht, v) => (ht?.velden || []).filter((k) => HT_VELD[k] && 
 export const htVul = (d, v) => {
   const wie = `${v.given || ''} ${v.sur || ''}`.trim().toLowerCase();
   const a = (d?.aanvragen || []).find((x) => x.medewerker.toLowerCase() === wie) || (!wie && d?.aanvragen?.length === 1 ? d.aanvragen[0] : null);
-  return a ? Object.fromEntries(['title', 'dept', 'mobile', 'phone'].filter((k) => a[k] && !(v[k] || '').trim()).map((k) => [k, a[k]])) : {};
+  return a ? Object.fromEntries(['title', 'dept', 'mobile', 'phone', 'days'].filter((k) => a[k] && !(v[k] || '').trim()).map((k) => [k, a[k]])) : {};
 };
 export function HtMelding({ d, v }) {
   const mist = htMist(d?.ht, v);

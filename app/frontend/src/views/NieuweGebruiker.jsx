@@ -10,7 +10,7 @@ import { useProcedure, verderMetProcedure } from '../TelProc.jsx';
 import { beschrijf, naamVolgens, standaard, wijktAf } from '../weergavenaam.js';
 import { HtMelding, MyGlueStap, UitlegVoorstel, htMist, htVul, useHandtekening, useMyGlue } from '../NieuwAfronden.jsx';
 
-const LEEG = { given: '', sur: '', name: '', alias: '', title: '', dept: '', office: '', mobile: '', phone: '', loc: 'NL', force: true };
+const LEEG = { given: '', sur: '', name: '', alias: '', title: '', dept: '', office: '', mobile: '', phone: '', days: '', loc: 'NL', force: true };
 const aliasVan = (g, s) => [normAlias(g || ''), normAlias(s || '')].filter(Boolean).join('.');
 
 // M14: een lijst die niet opgehaald kon worden, met opnieuw proberen
@@ -173,7 +173,7 @@ function Een({ info, props, gemeen, kopieer, reset }) {
     if (op.length && !await ask(`Van ${op.map((s) => s.name).join(' en ')} is geen licentie vrij. Het account wordt dan zonder deze licentie aangemaakt${gemeen.skus.length > op.length ? '; de andere gekozen licenties worden wel toegewezen' : ''}. Toch doorgaan?`, 'Toch aanmaken', true)) return;
     if (props.data?.fout?.skus && !await ask('De licenties konden niet worden opgehaald, dus er wordt geen licentie toegewezen. Toch aanmaken zonder licentie?', 'Toch aanmaken', true)) return;
     if (vast && !gemeen.skus.length && !await ask('Je hebt geen licentie gekozen. Zonder licentie komt er geen postvak en kan de procedure niet verder. Toch aanmaken?', 'Toch aanmaken', true)) return;
-    const d = await act('user.create', { ...f, ...gemeen, procRun: vooraf?.runId || '', name: f.name.trim() || `${f.given} ${f.sur}`, alias: f.alias.trim(), domain: dom, password: pw },
+    const d = await act('user.create', { ...f, dagen: f.days, dagenVeld: ht?.ht?.dagenVeld, ...gemeen, procRun: vooraf?.runId || '', name: f.name.trim() || `${f.given} ${f.sur}`, alias: f.alias.trim(), domain: dom, password: pw },
       { msg: wacht ? 'Gebruiker aanmaken en wachten tot Microsoft het postvak heeft aangemaakt (meestal 1 tot 5 minuten, hooguit 10). Daarna volgen de distributielijsten en gedeelde postvakken.' : 'Gebruiker aanmaken...' });
     if (!d) return;
     clearCache('users', 'skus');
@@ -230,6 +230,7 @@ function Een({ info, props, gemeen, kopieer, reset }) {
           </div>
           <div className="row"><Field label="Functie" value={f.title} onChange={zet('title')} /><Field label="Afdeling" value={f.dept} onChange={zet('dept')} /></div>
           <div className="row"><Field label="Kantoorlocatie" value={f.office} onChange={zet('office')} /><Field label="Mobiel" value={f.mobile} onChange={zet('mobile')} /><Field label="Vast nummer" value={f.phone} onChange={zet('phone')} /></div>
+          {ht?.ht?.velden.includes('werkdagen') && <Field label="Werkdagen (voor de e-mailhandtekening)" value={f.days} onChange={zet('days')} placeholder="Bijv. ma, di en do, of n.v.t." />}
           <HtMelding d={ht} v={f} />
           <label className="f">Land (gebruikslocatie)</label>
           <select value={f.loc} onChange={(e) => zet('loc')(e.target.value)}>{['NL', 'BE', 'DE', 'FR', 'GB', 'US'].map((l) => <option key={l}>{l}</option>)}</select>
@@ -249,14 +250,14 @@ function Een({ info, props, gemeen, kopieer, reset }) {
 
 // ---------------- Bulk ----------------
 const KOLOMMEN = [['given', 'Voornaam *'], ['sur', 'Achternaam *'], ['alias', 'Inlognaam'], ['title', 'Functie'], ['dept', 'Afdeling'], ['mobile', 'Mobiel'], ['phone', 'Vast nummer']];
-const leegRij = () => ({ given: '', sur: '', alias: '', title: '', dept: '', mobile: '', phone: '', hand: false });
+const leegRij = () => ({ given: '', sur: '', alias: '', title: '', dept: '', mobile: '', phone: '', days: '', hand: false });
 
 function Plakken({ close }) {
   const [t, setT] = useState('');
   return (
     <>
       <h3>Plakken uit Excel of CSV</h3>
-      <p className="hint" style={{ marginTop: 0 }}>Eén gebruiker per regel. Kolommen (gescheiden door tab, puntkomma of komma): <b>voornaam, achternaam, functie, afdeling, mobiel, inlognaam, vast nummer</b>.
+      <p className="hint" style={{ marginTop: 0 }}>Eén gebruiker per regel. Kolommen (gescheiden door tab, puntkomma of komma): <b>voornaam, achternaam, functie, afdeling, mobiel, inlognaam, vast nummer, werkdagen</b>.
         Alleen voornaam en achternaam zijn verplicht. Een kopregel wordt herkend en overgeslagen.</p>
       <textarea rows={10} value={t} onChange={(e) => setT(e.target.value)} placeholder={'Jan\tJansen\tMonteur\tWerkplaats\t0612345678\nPetra\tde Vries\tAdministratie'} autoFocus />
       <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn><Btn v="p" disabled={!t.trim()} onClick={() => close(t)}>Toevoegen</Btn></div>
@@ -267,6 +268,7 @@ function Plakken({ close }) {
 function Bulk({ info, props, gemeen, kopieer }) {
   const vast = useProcedure(info.tenant);
   const ht = useHandtekening({ tid: info.tenantId, company: info.tenant });
+  const kolommen = ht?.ht?.velden.includes('werkdagen') ? [...KOLOMMEN, ['days', 'Werkdagen']] : KOLOMMEN;
   const [rijen, setRijen] = useState([leegRij(), leegRij(), leegRij()]);
   const [std, setStd] = useState(null);
   useEffect(() => { getUsers().then((u) => setStd(standaard(u))).catch(() => {}); }, []);
@@ -286,7 +288,7 @@ function Bulk({ info, props, gemeen, kopieer }) {
     if (!t) return;
     const nieuw = t.split(/\r?\n/).map((l) => l.split(/\t|;|,/).map((x) => x.trim())).filter((c) => c[0] || c[1])
       .filter((c, i) => !(i === 0 && /voornaam|first/i.test(c[0])))
-      .map((c) => ({ given: c[0] || '', sur: c[1] || '', title: c[2] || '', dept: c[3] || '', mobile: c[4] || '', alias: c[5] || aliasVan(c[0], c[1]), phone: c[6] || '', hand: !!c[5] }));
+      .map((c) => ({ given: c[0] || '', sur: c[1] || '', title: c[2] || '', dept: c[3] || '', mobile: c[4] || '', alias: c[5] || aliasVan(c[0], c[1]), phone: c[6] || '', days: c.slice(7).join(', '), hand: !!c[5] }));
     setRijen((rs) => [...rs.filter((r) => r.given || r.sur), ...nieuw]);
     toast(`${nieuw.length} regel(s) toegevoegd.`, 'g');
   };
@@ -302,7 +304,7 @@ function Bulk({ info, props, gemeen, kopieer }) {
     if (!await ask(`${geldig.length} gebruiker(s) aanmaken in ${info.tenant}?\n\nDomein: ${dom}\nLicenties: ${gemeen.skus.length}\nGroepen: ${gemeen.groups.length}\nGedeelde postvakken: ${gemeen.shared.length}\n\nIeder krijgt een eigen willekeurig wachtwoord; na afloop kun je die exporteren.`, 'Aanmaken')) return;
     const rows = geldig.map((r) => ({
       ...gemeen, given: r.given.trim(), sur: r.sur.trim(), name: naamVolgens(std, r.given.trim(), r.sur.trim()), alias: r.alias.trim(), domain: dom,
-      title: r.title || algemeen.title, dept: r.dept || algemeen.dept, office: algemeen.office, mobile: r.mobile, phone: r.phone, loc, force,
+      title: r.title || algemeen.title, dept: r.dept || algemeen.dept, office: algemeen.office, mobile: r.mobile, phone: r.phone, dagen: r.days, dagenVeld: ht?.ht?.dagenVeld, loc, force,
     }));
     const k = await toonKlus(await act('users.bulkcreate', { rows }, { msg: 'Starten...' }),
       { kolommen: [['upn', 'Account'], ['password', 'Wachtwoord']], csv: 'nieuwe-gebruikers.csv' });
@@ -317,10 +319,10 @@ function Bulk({ info, props, gemeen, kopieer }) {
           right={<div className="btns"><Btn s icon={ClipboardPaste} onClick={plak}>Plakken uit Excel</Btn><Btn s icon={Copy} onClick={() => kopieer(null)}>Kopiëren van medewerker</Btn></div>}>
           <div style={{ overflowX: 'auto' }}>
             <table>
-              <thead><tr>{KOLOMMEN.map(([, l]) => <th key={l}>{l}</th>)}<th /></tr></thead>
+              <thead><tr>{kolommen.map(([, l]) => <th key={l}>{l}</th>)}<th /></tr></thead>
               <tbody>{rijen.map((r, i) => (
                 <tr key={i}>
-                  {KOLOMMEN.map(([k]) => (
+                  {kolommen.map(([k]) => (
                     <td key={k} style={{ padding: '4px 4px' }}>
                       <input type="text" value={r[k]} onChange={(e) => zet(i, k, e.target.value)} style={{ minWidth: k === 'alias' ? 140 : 100, padding: '6px 8px' }}
                         placeholder={k === 'alias' ? 'automatisch' : ''} />

@@ -7,7 +7,7 @@ import types
 
 from .clients import ApiFout
 
-_V = ('jobTitle', 'department', 'mobilePhone', 'businessPhones')
+_V = ('jobTitle', 'department', 'mobilePhone', 'businessPhones', 'onPremisesExtensionAttributes')
 _RIJ = [   # naam, functie, afdeling, mobiel, vast, soort
     ('Anna de Vries', 'Bedrijfsleider', 'Directie', '+31 6 12345678', '0201234567', ''), ('Bram Jansen', 'Meesterbakker', 'Bakkerij', '06-23456789', '', ''),
     ('Chantal Bakker', '', 'Winkel', '', '+31 20 1234567', ''), ('Daan Visser', 'Chauffeur', 'Bezorging', '', '06 34567890', ''),
@@ -24,7 +24,8 @@ class NepGraph:
             self.u[f'h{n}'] = {'id': f'h{n}', 'displayName': naam, 'mail': f"{naam.split()[0].lower()}@{dom}", 'userPrincipalName': f"{naam.split()[0].lower()}@{dom}",
                                'jobTitle': f or None, 'department': a or None, 'mobilePhone': m or None, 'businessPhones': [v] if v else [], 'accountEnabled': True,
                                'assignedLicenses': [] if soort == 'zonder' else [{'skuId': 'x'}], 'userType': 'Guest' if soort == 'gast' else 'Member',
-                               'onPremisesSyncEnabled': True if soort == 'sync' else None, '_s': soort}
+                               'onPremisesSyncEnabled': True if soort == 'sync' else None, '_s': soort,
+                               'onPremisesExtensionAttributes': {f'extensionAttribute{k}': ('K-1042' if k == 15 and not n else None) for k in range(1, 16)}}   # veld 15 is al in gebruik
         self.oud = {k: dict(v) for k, v in self.u.items()}   # de lijst van Microsoft loopt na een wijziging even achter
 
     def _uit(self, u):
@@ -57,6 +58,11 @@ class NepGraph:
             raise ApiFout('Unable to update the specified properties for on-premises mastered Directory Sync objects.', 400)
         if u['_s'] == 'admin' and {'mobilePhone', 'businessPhones'} & set(body):
             raise ApiFout('Insufficient privileges to complete the operation.', 403)
+        eigen = body.pop('onPremisesExtensionAttributes', None)
+        if eigen is not None:
+            if not isinstance(eigen, dict) or not eigen or any(not re.fullmatch(r'extensionAttribute([1-9]|1[0-5])', k) or v == '' for k, v in eigen.items()):
+                raise ApiFout('Invalid value specified for property', 400)
+            u['onPremisesExtensionAttributes'] = {**u['onPremisesExtensionAttributes'], **eigen}
         u.update(body)
         return {}
 

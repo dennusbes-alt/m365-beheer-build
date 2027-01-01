@@ -91,6 +91,16 @@ export function tekenBanner(b, breedte, letter) {
   return uit;
 }
 
+/** Losse logo's onder een handtekening (partners, keurmerken) -> een rij in een afbeelding; INKY heeft maar een plek voor een plaatje onderaan. Elk logo krijgt ongeveer evenveel oppervlak. */
+export async function logoRij(bronnen, breed = 440) {
+  const l = [];
+  for (const b of bronnen) { const { img, w, h } = await laadBeeld(b); const k = rand(img, w, h); const v = k.w / k.h; const hoog = Math.min(52, Math.max(22, Math.sqrt(3600 / v))); l.push({ img, k, h: hoog, w: hoog * v }); }
+  const gat = 26; const som = l.reduce((n, x) => n + x.w, 0); const f = Math.min(1, (breed - gat * (l.length - 1)) / som) * 2; const W = som * f + gat * 2 * (l.length - 1); const top = Math.max(...l.map((x) => x.h)) * f; const H = Math.max(top, W / 9.8);
+  const cv = document.createElement('canvas'); cv.width = Math.ceil(Math.max(W, H)); cv.height = Math.ceil(H); const x = cv.getContext('2d'); x.fillStyle = '#ffffff'; x.fillRect(0, 0, cv.width, cv.height);
+  let p = 0; l.forEach((y) => { x.drawImage(teken(y, y.w * f, y.h * f, 'contain'), p, (H - y.h * f) / 2); p += y.w * f + gat * 2; });
+  return { url: cv.toDataURL('image/png'), w: cv.width, h: cv.height, rij: l.length };
+}
+
 /** Eigen afbeelding als banner: rand eraf, hooguit 1200 breed, tussen vierkant en 10 keer zo breed als hoog, onder 290 kB. */
 export async function eigenBanner(bron) {
   const { img, w, h } = await laadBeeld(bron);

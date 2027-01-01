@@ -1,8 +1,8 @@
 """E-mailbeveiliging > INKY > Handtekeningen (v2.170): per klant een handtekening ontwerpen, de gegevens van de gebruikers in Microsoft 365
 controleren en aanvullen, en alles klaarzetten in de volgorde van de INKY-schermen.
 
-INKY heeft GEEN koppeling voor handtekeningen (External API 1.16.0, openapi.json nagelopen op 1-1-2027): de app kan ze er niet zelf in
-zetten. `stappen()` geeft daarom precies wat je in Admin Center > Email Signatures invult, met de Engelse namen uit de INKY-handleiding
+INKY heeft GEEN openbare koppeling voor handtekeningen (External API 1.16.0, openapi.json nagelopen op 1-1-2027). Sinds v2.170.1 zet de app ze er toch zelf in
+via het beheerscherm van INKY (h_inkyvenster.py). Lukt dat niet, dan blijft de lijst bruikbaar: `stappen()` geeft daarom precies wat je in Admin Center > Email Signatures invult, met de Engelse namen uit de INKY-handleiding
 (help.inky.com, gelezen op 1-1-2027). INKY laat een veld zonder gegevens vanzelf weg.
 
 - Mooiere ontwerpen gebruiken wat de editor van INKY kan (handleiding, gelezen op 1-1-2027): stijl per veld, twee kolommen, ronde foto uit Microsoft 365, footerafbeelding
@@ -12,6 +12,8 @@ zetten. `stappen()` geeft daarom precies wat je in Admin Center > Email Signatur
 - `_schoon`, `tel_net`, `stappen` en `voorbeeld_pdf` zijn pure functies (test: test_handtekening.py).
 NIET met een echte INKY-omgeving bewezen: of Mobile Phone en Work Phone vanzelf uit Microsoft 365 meekomen. De handleiding spreekt zichzelf
 daarover tegen ('Getting Started' noemt alleen naam, e-mail, afdeling en functie; 'Update End-User ...' ook de telefoonnummers).
+Werkdagen (optioneel, per medewerker): Microsoft 365 heeft daar geen veld voor. De app zet de tekst in een vrij extensionAttribute (= Custom Attribute 1-15 van Exchange); INKY kan die
+lezen ('Microsoft Exchange Custom Attributes', handleiding Getting Started stap 5) en noemt het veld 'Custom Attribute N' (gezien in het scherm op 2-1-2027).
 """
 from __future__ import annotations
 
@@ -38,6 +40,7 @@ VELDEN = {
     'naam': ('Employee Name', 'Naam', 'Name'),
     'functie': ('Job Title', 'Functie', 'Job Title'),
     'afdeling': ('Department', 'Afdeling', 'Department'),
+    'werkdagen': ('Custom Attribute', 'Werkdagen', ''),   # eigen veld in Microsoft 365, zie dagen_veld
     'email': ('Primary Email', 'E-mailadres', 'Primary Email'),
     'vast': ('Work Phone', 'Vast nummer', 'Work Phone'),
     'mobiel': ('Mobile Phone', '06-nummer', 'Mobile Phone'),
@@ -171,7 +174,7 @@ def _schoon(d: dict) -> dict:
     if isinstance(b, dict) and b.get('vorm') in BANNERS:
         kl = {k: str(b.get(k) or '').lower() for k in ('k1', 'k2')}
         try:
-            hoog = min(150, max(24, int(float(b.get('hoogte') or 60))))
+            hoog = min(250 if b['vorm'] == 'eigen' else 150, max(24, int(float(b.get('hoogte') or 60))))
         except (TypeError, ValueError):
             hoog = 60
         uit['banner'] = {'vorm': b['vorm'], **{k: ' '.join(str(b.get(k) or '').split())[:70] for k in ('tekst', 'sub')}, 'hoogte': hoog, 'url': _url(b.get('url'), 'Link van de banner'),
@@ -210,6 +213,48 @@ def tel_net(s, vorm: str = 'int') -> tuple[str, str]:
     return (f'+31 {net} {rest}' if vorm != 'nat' else f'0{net} {rest}' if net != '6' else f'06 {rest}'), ('mobiel' if net == '6' else 'vast')
 
 
+# ---------------------------------------------------------------- werkdagen
+_DAGEN = ('maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag', 'zaterdag', 'zondag')
+_DAG = re.compile(r'\b(ma|di|wo|do|vr|za|zo)(?:\.|(?:an|ns|ens|nder|ij|ter|n)?dag(?:en)?)?(?![a-z])', re.I)
+_GEEN = {'', 'nvt', 'n v t', 'geen', '-', 'alle', 'alle dagen', 'elke dag', 'hele week', 'de hele week', 'fulltime', 'full time', 'voltijd'}
+
+
+def dagen_tekst(w) -> str:
+    """Werkdagen zoals ze in de handtekening komen: 'ma, di en do' -> 'Aanwezig op maandag, dinsdag en donderdag'. Andere tekst blijft staan; 'n.v.t.' of 'hele week' = leeg."""
+    w = ' '.join(str(w or '').split()).strip(' ()[]')[:200]
+    if re.sub(r'[.\s/]+', ' ', w.lower()).strip() in _GEEN or re.fullmatch(r'(?i)n\.?\s?v\.?\s?t\.?', w):
+        return ''
+    kaal = re.sub(r'(?i)^(aanwezig|(mijn )?werkdagen( zijn)?|werkzaam|ik werk|bereikbaar)\s*(op|van)?\s*:?\s*', '', w)
+    namen = [next(d for d in _DAGEN if d.startswith(m[1].lower())) for m in _DAG.finditer(kaal)]
+    tussen = [x.strip(' .').lower() for x in re.split(_DAG.pattern, kaal, flags=re.I)[::2]]   # wat er voor, tussen en na de dagen staat
+    tot = [x in ('t/m', 'tm', 'tot en met') or (x in ('-', '\u2013', 'tot') and len(namen) == 2) for x in tussen]
+    if not namen or tussen[0] or tussen[-1] or any(not t and x not in ('', ',', 'en', ', en', '&', '+', '|', '/', '-', '\u2013', ';', '\u2022', '\u00b7') for t, x in zip(tot[1:-1], tussen[1:-1])):
+        return w if not namen or kaal != w else ('Aanwezig: ' if tussen[0] else 'Aanwezig op ') + w   # 'ma (ochtend) en di'
+    groepen: list = []
+    for n, d in enumerate(namen):
+        if n and tot[n]:
+            groepen[-1] += f' t/m {d}'
+        elif d not in groepen:
+            groepen.append(d)
+    return 'Aanwezig op ' + (', '.join(groepen[:-1]) + ' en ' if len(groepen) > 1 else '') + groepen[-1]
+
+
+def _eigen(u: dict, n) -> str:
+    return str((u.get('onPremisesExtensionAttributes') or {}).get(f'extensionAttribute{n}') or '').strip()
+
+
+def _nr(w) -> int:
+    return int(w) if str(w or '').isdigit() and 1 <= int(w) <= 15 else 0
+
+
+def dagen_veld(users: list[dict], bekend=0) -> int:
+    """Nummer van het eigen veld (1-15) voor de werkdagen: het veld dat de app al gebruikt, anders het hoogste dat bij niemand gevuld is. 0 = alles is in gebruik."""
+    if _nr(bekend):
+        return _nr(bekend)
+    gevuld = {n: [w for w in (_eigen(u, n) for u in users) if w] for n in range(15, 0, -1)}
+    return next((n for n, w in gevuld.items() if w and all(x.startswith('Aanwezig op ') for x in w)), 0) or next((n for n, w in gevuld.items() if not w), 0)
+
+
 def _merk(item: dict) -> str:
     """Waarde waarbij is afgevinkt: verandert het ontwerp daarna, dan staat deze stap vanzelf weer open."""
     return hashlib.sha256(f"{item['label']}|{item['nl']}|{item['waarde']}".encode()).hexdigest()[:8]
@@ -231,13 +276,14 @@ def _veldstijl(d: dict, gebruikt: set, i) -> list[dict]:
 
 
 # ---------------------------------------------------------------- wat vul je in INKY in (volgorde en namen uit de INKY-handleiding)
-def stappen(d: dict, klant: str, logo: dict | None, banner: dict | None = None) -> list[dict]:
+def stappen(d: dict, klant: str, logo: dict | None, banner: dict | None = None, veld=0) -> list[dict]:
     """[{tab, titel, uitleg, items: [{key, label, nl, waarde, soort}]}]; soort: aan|uit|kies|tekst|bestand|veld|doe. Tekst is te kopiëren."""
     def i(key, label, nl, waarde='', soort='tekst', tip=''):
         x = {'key': key, 'label': label, 'nl': nl, 'waarde': str(waarde), 'soort': soort, 'tip': tip}
         return {**x, 'merk': _merk(x)}
 
     d = heel(d)
+    veld = _nr(veld) or 15
     bn = d['banner'] if banner and d['banner'] else None
     leeg = {v for v, k in (('adres', d['adres']), ('website', d['websiteUrl']), ('cta', d['ctaUrl']), ('social', d['socials'])) if not k}   # niet ingevuld: ook niet toevoegen
     kol2 = [v for v in d['kolom2'] if v not in leeg]
@@ -275,6 +321,9 @@ def stappen(d: dict, klant: str, logo: dict | None, banner: dict | None = None) 
         if config and v in gebruikt:
             pers.append(i('cfg.' + v, config, nl, 'User Modifiable' if v == 'linkedin' else 'Read-Only', 'kies',
                           'Dit staat niet in Microsoft 365: de medewerker vult het zelf in bij INKY.' if v == 'linkedin' else ''))
+    if 'werkdagen' in gebruikt:
+        pers.append(i('eigenveld', 'Microsoft Exchange Custom Attributes', 'Werkdagen uit Microsoft 365 halen', 'ON', 'aan',
+                      f"De werkdagen staan per medewerker in Custom Attribute {veld}; die vul je hier in bij 'Gegevens van medewerkers'. Wie daar niets heeft staan, krijgt geen regel met werkdagen."))
     rest = [x[2] for v, x in VELDEN.items() if x[2] and v not in gebruikt] + ['Fax Number', 'Pronouns', 'User Licenses', 'Employee Address', 'Custom Link']
     pers.append(i('cfg.rest', ', '.join(rest), 'Deze velden gebruiken we niet', 'Unused', 'kies'))
     uit.append({'tab': 'Users', 'titel': 'Gegevens van de medewerkers', 'uitleg': "Bij User Field Configuration. 'Read-Only' betekent: het komt uit Microsoft 365 en de medewerker kan het niet wijzigen.",
@@ -287,7 +336,8 @@ def stappen(d: dict, klant: str, logo: dict | None, banner: dict | None = None) 
         for kol, velden in (('', [v for v in d[key] if v not in leeg]), *([('r', kol2)] if twee else [])):
             waar = '' if not twee else ' (rechterkolom)' if kol else ' (linkerkolom)'
             for n, v in enumerate(velden):
-                items.append(i(f'{key}.{kol}{n}', 'Add new line' if v == 'wit' else 'Add field', f'{n + 1}. {VELDEN[v][1]}{waar}', '' if v == 'wit' else VELDEN[v][0], 'doe' if v == 'wit' else 'veld'))
+                items.append(i(f'{key}.{kol}{n}', 'Add new line' if v == 'wit' else 'Add field', f'{n + 1}. {VELDEN[v][1]}{waar}', '' if v == 'wit' else f'Custom Attribute {veld}' if v == 'werkdagen' else VELDEN[v][0], 'doe' if v == 'wit' else 'veld',
+                               'Staat dit veld er niet tussen? Zet dan eerst op het tabblad Users de Microsoft Exchange Custom Attributes aan.' if v == 'werkdagen' else ''))
         met_logo, met_voet = bool(logo) and (key == 'nieuw' or d['logoAntwoord']), bool(d['voettekst']) and (key == 'nieuw' or d['voetAntwoord'])
         items += [i(key + '.logo', 'Logo image/photo', 'Logo tonen', 'ON' if met_logo else 'OFF', 'aan' if met_logo else 'uit'),
                   i(key + '.voet', 'Footer text', 'Tekst onderaan tonen', 'ON' if met_voet else 'OFF', 'aan' if met_voet else 'uit')]
@@ -425,7 +475,7 @@ def _klant_van(staat, team: dict, rec: dict) -> dict | None:
 
 def gevraagd_bij(staat, tid: str = '', company: str = '') -> dict | None:
     """Heeft deze klant een beheerde handtekening (klant is akkoord, of hij staat al in INKY)? Dan welke gegevens van een medewerker erin staan:
-    {team, velden: [functie, afdeling, vast, mobiel, linkedin, foto], tel}. None = geen beheerde handtekening. Gebruikt bij een nieuwe medewerker."""
+    {team, velden: [functie, afdeling, vast, mobiel, werkdagen, linkedin, foto], tel, dagenVeld}. None = geen beheerde handtekening. Gebruikt bij een nieuwe medewerker."""
     from .h_rmm import zelfde_naam
     if not IK._sleutels():
         return None
@@ -440,7 +490,8 @@ def gevraagd_bij(staat, tid: str = '', company: str = '') -> dict | None:
             return {'team': t['name'], 'velden': ['functie', 'vast', 'mobiel'], 'tel': 'int', 'zeker': False}
         d = heel(r['design'])
         erin = {*d['nieuw'], *(d.get('kolom2') or []), *d['antwoord'], *(['foto'] if d.get('foto') else [])}
-        return {'team': t['name'], 'velden': [v for v in ('functie', 'afdeling', 'vast', 'mobiel', 'linkedin', 'foto') if v in erin], 'tel': d.get('tel') or 'int', 'zeker': True}
+        return {'team': t['name'], 'velden': [v for v in ('functie', 'afdeling', 'vast', 'mobiel', 'werkdagen', 'linkedin', 'foto') if v in erin], 'tel': d.get('tel') or 'int', 'zeker': True,
+                **({'dagenVeld': _nr(r.get('dagenVeld')) or 15} if 'werkdagen' in erin else {})}
     return None
 
 
@@ -476,10 +527,10 @@ def _antwoord(c: Ctx, team: dict, rec: dict, met_logo: bool = True) -> dict:
             'banner': {**{x: bn.get(x) for x in ('w', 'h', 'naam', 'hash')}, 'url': bbeeld} if bn else None,
             'versie': int(rec.get('versie') or 0), 'at': rec.get('at') or '', 'by': rec.get('by') or '', 'stand': rec.get('stand') or ('ontwerp' if d else ''),
             'akkoord': {**{x: ak.get(x) for x in ('naam', 'at', 'by')}, 'gewijzigd': gewijzigd} if ak else None,
-            'klaar': rec.get('klaar') or {}, 'bestaand': rec.get('bestaand') or None, 'stappen': stappen(d, team['name'], logo, rec.get('banner')) if d else [],
+            'klaar': rec.get('klaar') or {}, 'bestaand': rec.get('bestaand') or None, 'inky': rec.get('inky') or None, 'stappen': stappen(d, team['name'], logo, rec.get('banner'), rec.get('dagenVeld')) if d else [],
             'klant': {'id': k['id'], 'name': k.get('name'), 'access': k.get('access') is not False} if k else None,
             'klanten': sorted(({'id': x['id'], 'name': x.get('name') or ''} for x in (getattr(c.staat, 'klanten', None) or [])), key=lambda x: x['name'].lower()),
-            'velden': [{'key': s, 'naam': v[1], 'inky': v[0], 'persoon': bool(v[2])} for s, v in VELDEN.items()], 'letters': LETTERS, 'platforms': PLATFORMS,
+            'velden': [{'key': s, 'naam': v[1], 'inky': v[0], 'persoon': bool(v[2]) or s == 'werkdagen'} for s, v in VELDEN.items()], 'letters': LETTERS, 'platforms': PLATFORMS,
             'console': IK.CONSOLE.get((IK._sleutels() or {}).get('region', 'eu'), '')}
 
 
@@ -492,7 +543,7 @@ def ht_lijst(c: Ctx, b: dict) -> dict:
     for t in IK._klantteams():
         r = _lees(t['id'])
         ak, d = r.get('akkoord') or {}, r.get('design')
-        n = [x for s in (stappen(d, t['name'], r.get('logo'), r.get('banner')) if d else []) for x in s['items']]
+        n = [x for s in (stappen(d, t['name'], r.get('logo'), r.get('banner'), r.get('dagenVeld')) if d else []) for x in s['items']]
         uit.append({'id': t['id'], 'name': t['name'], 'stand': r.get('stand') or ('ontwerp' if d else ''), 'at': r.get('at') or '', 'by': r.get('by') or '',
                     'akkoord': ak.get('naam') or '', 'gewijzigd': bool(d and ak and ak.get('vinger') != _vinger(d, r.get('logo'), r.get('banner'))),
                     'klaar': sum((r.get('klaar') or {}).get(x['key']) == x['merk'] for x in n), 'totaal': len(n)})
@@ -583,6 +634,8 @@ def ht_opslaan(c: Ctx, b: dict) -> dict:
             raise ApiFout(f"{r.get('by') or 'Een collega'} heeft dit ontwerp net aangepast. Open de klant opnieuw om die versie te zien; jouw wijziging is niet opgeslagen.")
         r.update(design=d, versie=int(r.get('versie') or 0) + 1, at=_nu(), by=_wie(c))
         r.setdefault('stand', 'ontwerp')
+        if _nr(b.get('dagenVeld')) and not r.get('dagenVeld') and 'werkdagen' in {*d['nieuw'], *d['kolom2'], *d['antwoord']}:
+            r['dagenVeld'] = _nr(b['dagenVeld'])
         if nieuw:
             r['logo'] = nieuw
         elif b.get('logo') == '':
@@ -594,7 +647,7 @@ def ht_opslaan(c: Ctx, b: dict) -> dict:
         if not r.get('banner'):
             r['design'] = {**d, 'banner': None}
         if b.get('staatZo') and r.get('bestaand'):   # overgenomen uit INKY: niets meer in te voeren; een latere wijziging zet alleen die stappen weer open
-            r['klaar'] = {x['key']: x['merk'] for s in stappen(r['design'], t['name'], r.get('logo'), r.get('banner')) for x in s['items']}
+            r['klaar'] = {x['key']: x['merk'] for s in stappen(r['design'], t['name'], r.get('logo'), r.get('banner'), r.get('dagenVeld')) for x in s['items']}
             r['stand'] = 'ingesteld'
     rec = _wijzig(t['id'], zet)
     c.L(f"Handtekening van {t['name']} opgeslagen.")
@@ -633,7 +686,7 @@ def ht_stand(c: Ctx, b: dict) -> dict:
         if not r.get('design'):
             raise ApiFout('Maak en bewaar eerst een ontwerp.')
         if stand == 'ingesteld':   # staat zo in INKY: alle stappen zijn gedaan; een latere wijziging zet alleen die stap weer open
-            r['klaar'] = {x['key']: x['merk'] for s in stappen(r['design'], t['name'], r.get('logo'), r.get('banner')) for x in s['items']}
+            r['klaar'] = {x['key']: x['merk'] for s in stappen(r['design'], t['name'], r.get('logo'), r.get('banner'), r.get('dagenVeld')) for x in s['items']}
         if not (stand == 'akkoord' and r.get('stand') == 'ingesteld'):
             r['stand'] = stand
         if stand == 'akkoord':
@@ -651,7 +704,7 @@ def ht_vink(c: Ctx, b: dict) -> dict:
     keys = {str(k) for k in b.get('keys') or []}
 
     def zet(r):
-        alle = {x['key']: x['merk'] for s in stappen(r.get('design') or dict(STANDAARD), t['name'], r.get('logo'), r.get('banner')) for x in s['items']}
+        alle = {x['key']: x['merk'] for s in stappen(r.get('design') or dict(STANDAARD), t['name'], r.get('logo'), r.get('banner'), r.get('dagenVeld')) for x in s['items']}
         klaar = {k: v for k, v in (r.get('klaar') or {}).items() if k in alle}
         for k in keys & set(alle):
             if b.get('aan'):
@@ -664,15 +717,15 @@ def ht_vink(c: Ctx, b: dict) -> dict:
 
 # ---------------------------------------------------------------- gegevens van de gebruikers
 _NET: dict = {}   # (tenant, gebruiker) -> tijd: net gewijzigd; de lijst van Microsoft loopt dan nog achter, een losse opvraging niet
-_U = 'id,displayName,mail,userPrincipalName,jobTitle,department,mobilePhone,businessPhones,assignedLicenses,userType,onPremisesSyncEnabled,accountEnabled'
+_U = 'id,displayName,mail,userPrincipalName,jobTitle,department,mobilePhone,businessPhones,assignedLicenses,userType,onPremisesSyncEnabled,accountEnabled,onPremisesExtensionAttributes'
 
 
-def _persoon(u: dict, vorm: str) -> dict:
+def _persoon(u: dict, vorm: str, veld: int = 15) -> dict:
     mob, vast = str(u.get('mobilePhone') or '').strip(), str(next(iter(u.get('businessPhones') or []), '') or '').strip()
     mn, ms = tel_net(mob, vorm)
     vn, vs = tel_net(vast, vorm)
     return {'id': u['id'], 'name': u.get('displayName') or '', 'mail': u.get('mail') or '', 'title': u.get('jobTitle') or '', 'dept': u.get('department') or '',
-            'mobile': mob, 'phone': vast, 'mobileNet': mn, 'phoneNet': vn, 'mobileSoort': ms, 'phoneSoort': vs, 'sync': bool(u.get('onPremisesSyncEnabled'))}
+            'days': _eigen(u, veld), 'mobile': mob, 'phone': vast, 'mobileNet': mn, 'phoneNet': vn, 'mobileSoort': ms, 'phoneSoort': vs, 'sync': bool(u.get('onPremisesSyncEnabled'))}
 
 
 @api('ik.ht.gebruikers')
@@ -694,8 +747,13 @@ def ht_gebruikers(c: Ctx, b: dict) -> dict:
             los = {u['id']: u for u in ex.map(achtergrond_fn(een), vers) if u}
         rij = [los.get(u['id'], u) for u in rij]
     vorm = 'nat' if b.get('tel') == 'nat' else 'int'
-    uit = [_persoon(u, vorm) for u in rij if u.get('userType') != 'Guest' and u.get('mail') and u.get('assignedLicenses')]
-    return {'users': sorted(uit, key=lambda u: u['name'].lower()), 'klant': cx.t.naam}
+    rec = _lees(t['id'])
+    veld = dagen_veld(rij, rec.get('dagenVeld'))
+    d = rec.get('design') or {}
+    if veld and not rec.get('dagenVeld') and 'werkdagen' in [*(d.get('nieuw') or []), *(d.get('kolom2') or []), *(d.get('antwoord') or [])]:
+        _wijzig(t['id'], lambda r: r.setdefault('dagenVeld', veld))   # vanaf nu vast, ook voor nieuwe medewerkers
+    uit = [_persoon(u, vorm, veld) for u in rij if u.get('userType') != 'Guest' and u.get('mail') and u.get('assignedLicenses')]
+    return {'users': sorted(uit, key=lambda u: u['name'].lower()), 'klant': cx.t.naam, 'dagenVeld': veld}
 
 
 def _tel_goed(w, wat: str) -> str:
@@ -707,7 +765,7 @@ def _tel_goed(w, wat: str) -> str:
 
 @api('ik.ht.gebruikers.opslaan')
 def ht_gebruikers_opslaan(c: Ctx, b: dict) -> dict:
-    """{teamId, tel, items: [{id, name, title?, dept?, mobile?, phone?}]}: alleen de meegestuurde velden wijzigen in Microsoft 365 van de klant."""
+    """{teamId, tel, dagenVeld?, items: [{id, name, title?, dept?, mobile?, phone?, days?}]}: alleen de meegestuurde velden wijzigen in Microsoft 365 van de klant."""
     _zet_auth(c)
     t = _team(b)
     items = [x for x in b.get('items') or [] if isinstance(x, dict) and re.fullmatch(r'[\w.@-]+', str(x.get('id') or ''))]
@@ -715,6 +773,11 @@ def ht_gebruikers_opslaan(c: Ctx, b: dict) -> dict:
         raise ApiFout('Er is niets gewijzigd.')
     if len(items) > 500:
         raise ApiFout('Sla maximaal 500 medewerkers tegelijk op.')
+    veld = 0
+    if any('days' in x for x in items):
+        veld = _nr(_lees(t['id']).get('dagenVeld')) or _nr(b.get('dagenVeld'))
+        if not veld:
+            raise ApiFout('Alle 15 eigen velden in Microsoft 365 van deze klant zijn al in gebruik. De werkdagen kunnen er niet bij.')
     werk = []
     for x in items:   # eerst alles nakijken, dan pas schrijven
         p: dict = {}
@@ -727,9 +790,13 @@ def ht_gebruikers_opslaan(c: Ctx, b: dict) -> dict:
         if 'phone' in x:
             w = _tel_goed(x['phone'], f'{wie}, vast nummer')
             p['businessPhones'] = [w] if w else []
+        if 'days' in x:
+            p['onPremisesExtensionAttributes'] = {f'extensionAttribute{veld}': dagen_tekst(x['days']) or None}
         if p:
             werk.append((str(x['id']), wie, p))
     cx = _open(c, t)
+    if veld:
+        _wijzig(t['id'], lambda r: r.setdefault('dagenVeld', veld))
     from . import common as C
 
     def een(w):
@@ -775,11 +842,11 @@ def _naar_downloads(naam: str, data: bytes) -> Path:
 
 @api('ik.ht.klantlijst')
 def ht_klantlijst(c: Ctx, b: dict) -> dict:
-    """{teamId, velden, items: [{name, mail, title, dept, phone, mobile}]}: invullijst voor de klant (Excel) in Downloads."""
+    """{teamId, velden, items: [{name, mail, title, dept, phone, mobile, days}]}: invullijst voor de klant (Excel) in Downloads."""
     from .h_handtekening_lijst import maak
     _zet_auth(c)
     t = _team(b)
-    items = [{k: ' '.join(str(x.get(k) or '').split())[:200] for k in ('name', 'mail', 'title', 'dept', 'phone', 'mobile')} for x in (b.get('items') or [])[:2000] if isinstance(x, dict)]
+    items = [{k: ' '.join(str(x.get(k) or '').split())[:200] for k in ('name', 'mail', 'title', 'dept', 'phone', 'mobile', 'days')} for x in (b.get('items') or [])[:2000] if isinstance(x, dict)]
     if not items:
         raise ApiFout('Er staan geen medewerkers in de lijst.')
     naam = re.sub(r'[^\w-]+', '-', t['name']).strip('-') or 'klant'
@@ -831,7 +898,7 @@ def ht_pdf(c: Ctx, b: dict) -> dict:
     r = _lees(t['id'])
     if not r.get('design'):
         raise ApiFout('Maak en bewaar eerst een ontwerp.')
-    wie = [{**{k: str(x.get(k) or '')[:120] for k in ('name', 'title', 'dept', 'mail', 'mobile', 'phone')}, 'nep': bool(x.get('nep'))} for x in (b.get('personen') or [])[:3] if isinstance(x, dict) and x.get('name')]
+    wie = [{**{k: str(x.get(k) or '')[:120] for k in ('name', 'title', 'dept', 'mail', 'mobile', 'phone', 'days')}, 'nep': bool(x.get('nep'))} for x in (b.get('personen') or [])[:3] if isinstance(x, dict) and x.get('name')]
     veilig = re.sub(r'[^\w-]+', '-', t['name']).strip('-') or 'klant'
     pad = _naar_downloads(f'Handtekening-{veilig}-{datetime.now():%Y-%m-%d}.pdf', voorbeeld_pdf(t['name'], heel(r['design']), _logo(r.get('logo')), wie, _logo(r.get('banner'))))
     if not b.get('geenOpen'):
