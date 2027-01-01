@@ -11,7 +11,13 @@ export const doorgeven = {};
 export const zetTab = (scherm, tab) => { doorgeven.tab = { scherm, tab, tot: Date.now() + 120000 }; };
 export const startTab = (scherm, standaard) => {
   const z = doorgeven.tab;
-  if (z && z.scherm === scherm) { delete doorgeven.tab; if (z.tot > Date.now()) return z.tab; }
+  if (z && z.scherm === scherm) {
+    // v2.170: niet meteen weggooien. Wordt een onderdeel van het scherm nog geladen, dan begint React opnieuw en vraagt het nog een keer;
+    // dan kwam je op het standaardtabblad uit (Vorige maand afsluiten opende Facturen).
+    clearTimeout(z.klok);
+    z.klok = setTimeout(() => { if (doorgeven.tab === z) delete doorgeven.tab; }, 1500);
+    if (z.tot > Date.now()) return z.tab;
+  }
   return standaard;
 };
 

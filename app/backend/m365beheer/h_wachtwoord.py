@@ -181,15 +181,30 @@ def _alles(vers: bool = False) -> dict:
         return {}
 
 
+def _wijzig(fn):
+    """Vers lezen, fn(alles) past aan, schrijven met versiecontrole: een collega die tegelijk een andere klant bijwerkt, raakt niets kwijt."""
+    from .h_backup import GEDEELD, Botsing
+    with _lock:
+        for poging in range(6):
+            w, tag = GEDEELD.lees_vers_tag(SLEUTEL)
+            alles = json.loads(w or '{}')
+            r = fn(alles)
+            try:
+                GEDEELD.schrijf_als(SLEUTEL, json.dumps(alles, ensure_ascii=False), tag)
+                return r
+            except Botsing:
+                time.sleep(0.4 * (poging + 1))
+    raise ApiFout('Een collega wijzigde dit tegelijk; probeer het opnieuw.')
+
+
 def _bewaar(org_id: str, fn) -> dict:
     """Vers lezen, fn(klant) past aan, terugschrijven."""
-    from .h_backup import GEDEELD
-    with _lock:
-        alles = json.loads(GEDEELD.lees_raw(SLEUTEL, 0) or '{}')
+    def zet(alles):
         k = alles.get(str(org_id)) or {}
         fn(k)
         alles[str(org_id)] = k
-        GEDEELD.schrijf_raw(SLEUTEL, json.dumps(alles, ensure_ascii=False))
+        return k
+    k = _wijzig(zet)
     _CACHE['stand'].pop(str(org_id), None)
     return k
 
@@ -464,14 +479,15 @@ def wm_inrichten(c: Ctx, b: dict) -> dict:
     return {'lines': regels, 'errors': fouten, 'stand': wm_klant(c, {'orgId': org_id, 'vers': True})}
 
 
-def _leden_bijwerken(org_id: str) -> dict:
+def _leden_bijwerken(org_id: str, leeg_ook: tuple = ()) -> dict:
+    """leeg_ook: groepen waar net iemand uit is gehaald. Die worden ook bijgewerkt als er niemand overblijft; anders hield de laatste toegang."""
     d = _alles(True).get(org_id) or {}
     groups = d.get('groups') or {}
     plan = ledenplan(d.get('keuzes') or {}, _users(True))
     regels, fouten = [], []
     for naam, p in plan.items():
         gid = groups.get(naam)
-        if not gid or not p['ids']:
+        if not gid or not p['ids'] and naam not in leeg_ook:
             continue
         try:
             _groep_leden(gid, p['ids'])
@@ -488,6 +504,8 @@ def wm_leden(c: Ctx, b: dict) -> dict:
     org_id = str(b['orgId'])
     r = _leden_bijwerken(org_id)
     c.L(f"Wachtwoordmanager {_org(org_id)['name']}: groepen bijgewerkt (" + ('; '.join(r['lines']) or 'niemand nieuw') + ').')
+    for f in r['errors']:
+        c.L(f'FOUT {f}')
     return {**r, 'stand': wm_klant(c, {'orgId': org_id, 'vers': True})}
 
 
@@ -529,12 +547,8 @@ def wm_aangekondigd(c: Ctx, b: dict) -> dict:
 @api('wm.stoppen')
 def wm_stoppen(c: Ctx, b: dict) -> dict:
     """Klant uit het overzicht halen (IT Glue blijft ongemoeid)."""
-    from .h_backup import GEDEELD
     org_id = str(b['orgId'])
-    with _lock:
-        alles = json.loads(GEDEELD.lees_raw(SLEUTEL, 0) or '{}')
-        x = alles.pop(org_id, None)
-        GEDEELD.schrijf_raw(SLEUTEL, json.dumps(alles, ensure_ascii=False))
+    x = _wijzig(lambda alles: alles.pop(org_id, None))
     _CACHE['stand'].pop(org_id, None)
     if x:
         c.L(f"Wachtwoordmanager {x.get('name')}: uit het overzicht gehaald (IT Glue ongewijzigd).")
@@ -594,9 +608,12 @@ def wm_medewerker(c: Ctx, b: dict) -> dict:
     d = _alles(True).get(org_id) or {}
     if not d.get('keuzes'):
         raise ApiFout('De wachtwoordmanager is voor deze klant nog niet ingericht in de app.')
-    keuzes = medewerker_keuzes(d['keuzes'], mail, b.get('afdelingen') or [], soort)
+    was = d['keuzes']
+    eruit = tuple(n for n, l in [(IEDEREEN, was.get('iedereen') or [])] + [(a['naam'], a.get('leden') or []) for a in was.get('afdelingen') or []]
+                  if mail in {str(x).lower() for x in l})
+    keuzes = medewerker_keuzes(was, mail, b.get('afdelingen') or [], soort)
     _bewaar(org_id, lambda x: x.update(keuzes=keuzes))
-    leden = _leden_bijwerken(org_id)
+    leden = _leden_bijwerken(org_id, eruit)
     users = _users(True)
     bestaat = next((u for u in users if u['email'] == mail), None)
     naam = str(b.get('naam') or mail)
@@ -607,7 +624,7 @@ def wm_medewerker(c: Ctx, b: dict) -> dict:
         tekst = f"MyGlue {d.get('name')}: {naam} toegevoegd (Iedereen{', ' + ', '.join(afd) if afd else ''})" + ('; nog uitnodigen in IT Glue.' if not bestaat else '; staat al in IT Glue, groepen bijgewerkt.')
     else:
         stap = {'where': 'IT Glue > Admin > Users > MyGlue', 'fields': [['Zoek', mail], ['Actie', 'de gebruiker verwijderen (Delete) of op inactief zetten']]} if bestaat else None
-        tekst = f"MyGlue {d.get('name')}: {naam} uit alle groepen gehaald" + ('; account nog verwijderen in IT Glue.' if bestaat else '; heeft geen MyGlue-account (meer).')
+        tekst = f"MyGlue {d.get('name')}: {naam} " + ('nog niet uit alle groepen gehaald (zie de melding)' if leden['errors'] else 'uit alle groepen gehaald') + ('; account nog verwijderen in IT Glue.' if bestaat else '; heeft geen MyGlue-account (meer).')
     c.L(tekst)
     if b.get('ticketId') and (soort == 'uit' or bestaat):
         try:

@@ -22,7 +22,7 @@ from datetime import datetime
 
 from .clients import ApiFout
 from .context import Ctx, api
-from .h_backup import GEDEELD, _zet_auth
+from .h_backup import GEDEELD, _zet_auth, wijzig_vers
 from .rechten import eis_beheerder
 
 log = logging.getLogger('m365beheer')
@@ -138,8 +138,8 @@ def omg_opslaan(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     eis_beheerder(c)
     cid = str(int(b['companyId']))
-    with _lock:
-        d = omgevingen(True)
+
+    def zet(d: dict) -> dict:
         if b.get('remove'):
             d.pop(cid, None)
         else:
@@ -148,15 +148,17 @@ def omg_opslaan(c: Ctx, b: dict) -> dict:
             if 'server' in b:
                 s = b.get('server') or {}
                 dom = str(s.get('domain') or '').strip().lower()
-                if s.get('deviceUid') and not re.fullmatch(r'[a-z0-9-]+(\.[a-z0-9-]+)+', dom):
-                    raise ApiFout('Vul het AD-domein in, bijv. klant.local.')
+                if s.get('deviceUid') and dom and not re.fullmatch(r'[a-z0-9-]+(\.[a-z0-9-]+)+', dom):
+                    raise ApiFout('Dit is geen volledig AD-domein. Vul het in als klant.local, of laat het leeg: dan bepaalt de server het zelf.')
                 x['server'] = {'deviceUid': str(s.get('deviceUid') or ''), 'deviceName': str(s.get('deviceName') or '')[:100], 'domain': dom,
                                'template': str(s.get('template') or '').strip()[:64], 'sync': bool(s.get('sync'))} if s.get('deviceUid') else {}
             if 'install' in b:
                 comps = [{'uid': str(k['uid']), 'name': str(k.get('name') or '')[:120]} for k in ((b.get('install') or {}).get('components') or []) if k.get('uid')]
                 x['install'] = {'components': comps, 'label': str((b.get('install') or {}).get('label') or 'Computerinstallatie')[:60]} if comps else {}
             d[cid] = x
-        GEDEELD.schrijf_raw('klant-omgevingen', json.dumps(d))
+        return d
+    with _lock:
+        d = wijzig_vers('klant-omgevingen', zet, g=GEDEELD)
     c.L('Klantomgeving opgeslagen.')
     return {'customers': d}
 
@@ -166,10 +168,13 @@ def omg_componenten_set(c: Ctx, b: dict) -> dict:
     """{adKopie: {uid, name}}: het Datto-component voor 'AD-gebruiker kopieren'."""
     _zet_auth(c)
     eis_beheerder(c)
-    d = componenten_inst(True)
     k = b.get('adKopie') or {}
-    d['adKopie'] = {'uid': str(k['uid']), 'name': str(k.get('name') or '')} if k.get('uid') else None
-    GEDEELD.schrijf_raw('rmm-componenten', json.dumps(d))
+    w = {'uid': str(k['uid']), 'name': str(k.get('name') or '')} if k.get('uid') else None
+
+    def zet(d: dict) -> dict:
+        d['adKopie'] = w
+        return d
+    d = wijzig_vers('rmm-componenten', zet, g=GEDEELD)
     c.L('Datto-componenten opgeslagen.')
     return {'components': d}
 
@@ -232,6 +237,36 @@ def _quickjob(device_uid: str, naam: str, comp_uid: str, variabelen: dict) -> di
     return {'uid': uid, 'name': naam}
 
 
+MAX_PC, MAX_COMP, MAX_JOBS = 100, 10, 200   # per keer starten
+
+
+def reeks(taken: list, start, naam) -> tuple[list, list[str]]:
+    """Veel opdrachten een voor een bij Datto RMM starten: start(taak) -> uitkomst, naam(taak) voor de foutregel. Een fout houdt de rest niet tegen,
+    behalve als Datto niets meer toelaat (403/429) of drie keer achter elkaar niet te bereiken is: dan stoppen en zeggen hoeveel er niet gestart zijn."""
+    from .h_rmm import WEG
+    uit, fouten, weg = [], [], 0
+    for i, t in enumerate(taken):
+        try:
+            uit.append(start(t))
+            weg = 0
+        except ApiFout as e:
+            if not i and 'ComStore' in str(e):   # het component bestaat niet: dat geldt voor allemaal
+                raise
+            fouten.append(f'{naam(t)}: {str(e)[:150]}')
+            weg = weg + 1 if e.status == WEG else 0
+            if e.status in (403, 429) or weg >= 3:
+                over = len(taken) - i - 1
+                if over:
+                    fouten.append(f"gestopt, {over} opdracht(en) niet gestart: Datto RMM {'is niet bereikbaar' if weg else 'laat nu niets meer toe'}. Probeer die over een paar minuten opnieuw")
+                break
+    return uit, fouten
+
+
+def _niet_te_veel(n: int) -> None:
+    if n > MAX_PC:
+        raise ApiFout(f'Kies hooguit {MAX_PC} computers per keer (nu {n}). Er is nog niets gestart.')
+
+
 def _notitie(ticket_id, titel: str, tekst: str) -> None:
     from . import h_autotask as A
     try:
@@ -240,25 +275,27 @@ def _notitie(ticket_id, titel: str, tekst: str) -> None:
         log.info('Notitie bij Datto-job: %s', e)
 
 
-def ad_component() -> str:
+def _comp_uid(sleutel: str, patroon: str, vers: bool = False) -> str:
+    """uid van een component op naam: gevonden = 10 min onthouden, niet gevonden maar 30 s (net aangemaakt in de ComStore moet snel werken).
+    vers: de lijst opnieuw bij Datto ophalen (voor een actie die anders zou weigeren)."""
+    item = _CACHE.get(sleutel)
+    if item and not (vers and not item[1]) and time.time() - item[0] < (600 if item[1] else 30):
+        return item[1]
+    uid = ''
+    try:
+        uid = next((x['uid'] for x in _componentenlijst(vers) if re.search(patroon, x['name'], re.I)), '')
+    except Exception as e:  # noqa: BLE001
+        log.info('Datto-component zoeken (%s): %s', sleutel, e)
+    _CACHE[sleutel] = (time.time(), uid)
+    return uid
+
+
+def ad_component(vers: bool = False) -> str:
     """uid van het component 'AD-gebruiker kopieren': gekozen in Instellingen, anders automatisch op naam in de ComStore."""
     comp = (componenten_inst().get('adKopie') or {}).get('uid')
     if comp:
         return comp
-    item = _CACHE.get('adcomp')
-    if item and time.time() - item[0] < 600:
-        return item[1]
-    from . import h_rmm as R
-    uid = ''
-    try:
-        for x in R._alles('/api/v2/account/components', 'components', 20):
-            if re.search(r'ad[- ]?gebruiker\s*kopi', str(x.get('name') or ''), re.I):
-                uid = x.get('uid') or x.get('componentUid') or ''
-                break
-    except Exception as e:  # noqa: BLE001
-        log.info('Datto-component zoeken: %s', e)
-    _CACHE['adcomp'] = (time.time(), uid)
-    return uid
+    return _comp_uid('adcomp', r'ad[- ]?gebruiker\s*kopi', vers)
 
 
 @api('omg.servergebruiker')
@@ -270,7 +307,7 @@ def omg_servergebruiker(c: Ctx, b: dict) -> dict:
     s = o.get('server') or {}
     if not s.get('deviceUid'):
         raise ApiFout('Voor deze klant is geen domeincontroller ingesteld (Instellingen > Datto RMM > Klantomgevingen).')
-    comp = ad_component()
+    comp = ad_component() or ad_component(vers=True)
     if not comp:
         raise ApiFout("Het Datto-component 'AD-gebruiker kopieren' staat nog niet in de Datto ComStore. Maak het eenmalig aan met het script "
                       "AD-gebruiker-kopieren.ps1 (of kies het bij Instellingen > Datto RMM).")
@@ -293,7 +330,7 @@ def omg_servergebruiker(c: Ctx, b: dict) -> dict:
     except ApiFout:
         pass
     job = _quickjob(s['deviceUid'], f"Servergebruiker {sam} (kopie van {tpl})" + (f" - {b.get('ticketNumber')}" if b.get('ticketNumber') else ''), comp,
-                    {'TemplateUser': tpl, 'FirstName': voor, 'LastName': achter, 'SamAccountName': sam, 'Password': pw, 'UpnSuffix': s.get('domain') or '',
+                    {'TemplateUser': tpl, 'FirstName': voor, 'LastName': achter, 'SamAccountName': sam, 'Password': pw, 'UpnSuffix': s.get('domain') or 'auto',
                      'DisplayName': weergave, 'ChangeAtLogon': 'true'})
     _JOBS[job['uid']] = {'device': s['deviceUid'], 'ticketId': b.get('ticketId'), 'wat': f"Servergebruiker {sam}{('@' + s['domain']) if s.get('domain') else ''} (kopie van {tpl}) op {s.get('deviceName')}",
                          'door': wie, 'notitie': False}
@@ -306,21 +343,9 @@ def omg_servergebruiker(c: Ctx, b: dict) -> dict:
     return {'job': job, 'device': s.get('deviceName'), 'domain': s.get('domain') or 'domein van de server', 'inlog': inlog}
 
 
-def uit_component() -> str:
+def uit_component(vers: bool = False) -> str:
     """uid van het component 'AD-gebruiker uitschakelen' (op naam in de ComStore, 10 min onthouden)."""
-    item = _CACHE.get('aduit')
-    if item and time.time() - item[0] < 600:
-        return item[1]
-    uid = ''
-    try:
-        for x in _componentenlijst():
-            if re.search(r'ad[- ]?gebruiker\s*uitschakel|disable\s*ad\s*user', x['name'], re.I):
-                uid = x['uid']
-                break
-    except Exception as e:  # noqa: BLE001
-        log.info('Component AD-gebruiker uitschakelen zoeken: %s', e)
-    _CACHE['aduit'] = (time.time(), uid)
-    return uid
+    return _comp_uid('aduit', r'ad[- ]?gebruiker\s*uitschakel|disable\s*ad\s*user', vers)
 
 
 # ---------------------------------------------------------------- AD-gebruikers als keuzelijst (v2.67)
@@ -391,7 +416,7 @@ def _ad_start(cid: str, s: dict, achtergrond: bool) -> str:
         x['job'] = {'uid': '', 'device': s['deviceUid'], 'start': time.time()}
     try:
         job = _quickjob(s['deviceUid'], 'AD-gebruikers lijst (alleen lezen)', comp, {})
-    except ApiFout:
+    except Exception:   # wat er ook misgaat: geen job laten staan die er niet is (dat blokkeert de lijst 10 minuten)
         with _lock:
             _ADL[cid].pop('job', None)
         raise
@@ -414,21 +439,9 @@ def _ad_start(cid: str, s: dict, achtergrond: bool) -> str:
     return ''
 
 
-def lijst_component() -> str:
+def lijst_component(vers: bool = False) -> str:
     """uid van het component 'AD-gebruikers lijst' (op naam in de ComStore, 10 min onthouden)."""
-    item = _CACHE.get('adlijst')
-    if item and time.time() - item[0] < 600:
-        return item[1]
-    uid = ''
-    try:
-        for x in _componentenlijst():
-            if re.search(r'ad[- ]?gebruikers\s*(lijst|ophalen|overzicht)', x['name'], re.I):
-                uid = x['uid']
-                break
-    except Exception as e:  # noqa: BLE001
-        log.info('Component AD-gebruikers lijst zoeken: %s', e)
-    _CACHE['adlijst'] = (time.time(), uid)
-    return uid
+    return _comp_uid('adlijst', r'ad[- ]?gebruikers\s*(lijst|ophalen|overzicht)', vers)
 
 
 def _stdout_volledig(job_uid: str, device_uid: str) -> str:
@@ -517,7 +530,7 @@ def omg_serveruitschakelen(c: Ctx, b: dict) -> dict:
     s = o.get('server') or {}
     if not s.get('deviceUid'):
         raise ApiFout('Voor deze klant is geen domeincontroller ingesteld (Instellingen > Datto RMM > Klantomgevingen).')
-    comp = uit_component()
+    comp = uit_component() or uit_component(vers=True)
     if not comp:
         raise ApiFout("Het Datto-component 'AD-gebruiker uitschakelen' staat nog niet in de Datto ComStore. Maak het eenmalig aan met het script "
                       "AD-gebruiker-uitschakelen.ps1 (server/datto).")
@@ -561,19 +574,22 @@ def omg_installatie(c: Ctx, b: dict) -> dict:
         wie = A._ik(A._at())['name']
     except ApiFout:
         pass
-    jobs, fouten = [], []
-    for k in comps:   # Datto zet quickjobs per apparaat in de wachtrij: ze draaien na elkaar
-        try:
-            j = _quickjob(b['deviceUid'], f"{k['name']} - {b.get('deviceName') or ''}" + (f" - {b.get('ticketNumber')}" if b.get('ticketNumber') else ''), k['uid'], {})
-            _JOBS[j['uid']] = {'device': b['deviceUid'], 'ticketId': b.get('ticketId'), 'wat': f"{k['name']} op {b.get('deviceName')}", 'door': wie, 'notitie': False}
-            jobs.append({**j, 'component': k['name']})
-        except ApiFout as e:
-            fouten.append(f"{k['name']}: {str(e)[:150]}")
+
+    def start(k: dict) -> dict:   # Datto zet quickjobs per apparaat in de wachtrij: ze draaien na elkaar
+        j = _quickjob(b['deviceUid'], f"{k['name']} - {b.get('deviceName') or ''}" + (f" - {b.get('ticketNumber')}" if b.get('ticketNumber') else ''), k['uid'], {})
+        _JOBS[j['uid']] = {'device': b['deviceUid'], 'ticketId': b.get('ticketId'), 'wat': f"{k['name']} op {b.get('deviceName')}", 'door': wie, 'notitie': False}
+        return {**j, 'component': k['name']}
+    jobs, fouten = reeks(comps, start, lambda k: k['name'])
     if b.get('ticketId') and jobs:
         _notitie(b['ticketId'], f"Computerinstallatie gestart - {wie}",
                  f"Datto RMM-jobs gestart op {b.get('deviceName')}:\n" + '\n'.join(f"- {j['component']}" for j in jobs) + ('\n\nNiet gestart:\n' + '\n'.join(fouten) if fouten else ''))
     c.L(f"Computerinstallatie op {b.get('deviceName')}: {len(jobs)} job(s) gestart.")
     return {'jobs': jobs, 'errors': fouten}
+
+
+UITSLAG_WACHT = 90   # zo lang mag Datto na 'completed' nog over de uitslag doen; daarna is de uitkomst onbekend
+_LEEG: dict[str, float] = {}
+ONBEKEND = 'Onbekend of dit is gelukt: Datto RMM geeft geen uitkomst. Kijk in Datto RMM.'
 
 
 def _resultaat(job_uid: str, device_uid: str) -> dict:
@@ -594,7 +610,7 @@ def _resultaat(job_uid: str, device_uid: str) -> dict:
                 uit['ok'] = all(s in ('success', 'succeeded', 'completed', 'ok') for s in cs)
         if dep in ('success', 'succeeded'):
             uit['ok'] = True if uit['ok'] is None else uit['ok']
-        elif dep in ('failure', 'failed', 'error', 'expired'):
+        elif dep in ('failure', 'failed', 'error', 'expired', 'retired'):   # retired = ingetrokken: niet uitgevoerd
             uit['ok'] = False
         if status in ('completed', 'expired', 'failed') or uit['ok'] is not None:
             for soort in ('stdout', 'stderr'):
@@ -607,8 +623,12 @@ def _resultaat(job_uid: str, device_uid: str) -> dict:
                 except ApiFout:
                     pass
     except ApiFout as e:
-        if e.status != 404:   # nog geen resultaat: de job wacht op het apparaat
+        if e.status != 404:   # 404 = nog geen resultaat: de job wacht op het apparaat
             log.info('Datto-jobresultaat %s: %s', job_uid, e)
+            uit['status'] = 'active'   # de uitslag was nu niet te lezen: later opnieuw kijken, niet 'klaar' noemen
+    if uit['status'] == 'completed' and uit['ok'] is None and not uit['output']:   # Datto loopt soms voor op de uitslag
+        if time.time() - _LEEG.setdefault(job_uid, time.time()) < UITSLAG_WACHT:
+            uit['status'] = 'active'
     return uit
 
 
@@ -626,7 +646,7 @@ def omg_job(c: Ctx, b: dict) -> dict:
         _bijzonder(info, r)
         if klaar:
             _uitkomst_op_ticket(info, r)
-        uit.append({'uid': j['uid'], **r, 'output': _zonder_geheim(r['output']), 'done': klaar})
+        uit.append({'uid': j['uid'], **r, 'output': _zonder_geheim(r['output']), 'done': klaar, 'unknown': klaar and r['ok'] is None})
     return {'jobs': uit}
 
 
@@ -649,10 +669,11 @@ def _uitkomst_op_ticket(info: dict, r: dict) -> None:
             return
         info['notitie'] = True
     try:
-        gelukt = r['ok'] is not False
+        gelukt = r['ok']   # None: de job is klaar, maar Datto geeft geen uitkomst
         uitkomst = _leesbaar(_zonder_geheim(r['output']))
-        _notitie(info['ticketId'], (info['wat'] if gelukt else f"Niet gelukt: {info['wat']}")[:250],
-                 (f"{info['wat']}." if gelukt else f"Dit is niet gelukt: {info['wat']}.")
+        _notitie(info['ticketId'], (info['wat'] if gelukt else f"{'Uitkomst onbekend' if gelukt is None else 'Niet gelukt'}: {info['wat']}")[:250],
+                 (f"{info['wat']}." if gelukt else f"Datto RMM geeft geen uitkomst van deze job. Controleer in Datto RMM of dit is gelukt: {info['wat']}." if gelukt is None
+                  else f"Dit is niet gelukt: {info['wat']}.")
                  + f"\nUitgevoerd op de computer via Datto RMM door {info.get('door') or 'Justdata beheer'} op {datetime.now():%d-%m-%Y} om {datetime.now():%H:%M}."
                  + (f"\n\nWat er is gebeurd:\n{uitkomst[-2500:]}" if uitkomst else ''))
     except Exception:
@@ -771,6 +792,10 @@ def omg_m365(c: Ctx, b: dict) -> dict:
     mail, dev = str(b.get('email') or '').strip().lower(), str(b.get('device') or '').strip()
     k = tenant_van(c.staat, b.get('companyId'), str(b.get('company') or ''), mail, str(b.get('tid') or ''))
     naam = str(b.get('company') or 'Dit bedrijf')
+    if not k and str(b.get('companyId')) == '0':   # het eigen bedrijf in Autotask
+        from .rechten import EIGEN_M365_MELDING, mag_eigen_m365
+        if not mag_eigen_m365(c.staat):
+            return {'tid': None, 'reason': EIGEN_M365_MELDING}
     if not k:
         return {'tid': None, 'reason': f'{naam} staat niet in Microsoft 365 beheer (geen GDAP-relatie), of is nog niet gekoppeld.'}
     uit = {'tid': k['id'], 'name': k.get('name') or '', 'access': k.get('access') is not False, 'user': None, 'device': None, 'reason': ''}
@@ -840,23 +865,31 @@ def rmm_job_start(c: Ctx, b: dict) -> dict:
     """{devices: [{uid, name}], components: [{uid, name}], variables?: {naam: waarde}, ticketId?, ticketNumber?}: per apparaat elk
     component als quickjob (Datto zet ze per apparaat in de wachtrij: ze draaien na elkaar). Uitkomst als notitie op het ticket."""
     _zet_auth(c)
-    apparaten = [d for d in (b.get('devices') or []) if d.get('uid')][:100]
-    comps = [k for k in (b.get('components') or []) if k.get('uid')][:10]
+    apparaten = [d for d in (b.get('devices') or []) if d.get('uid')]
+    comps = [k for k in (b.get('components') or []) if k.get('uid')]
     if not apparaten:
         raise ApiFout('Kies minstens één computer.')
     if not comps:
         raise ApiFout('Kies minstens één component.')
-    var = {str(k): str(v) for k, v in (b.get('variables') or {}).items() if str(k).strip()}
+    _niet_te_veel(len(apparaten))
+    if len(comps) > MAX_COMP:
+        raise ApiFout(f'Kies hooguit {MAX_COMP} componenten per keer (nu {len(comps)}). Er is nog niets gestart.')
+    if len(apparaten) * len(comps) > MAX_JOBS:
+        raise ApiFout(f'Dit zijn {len(apparaten) * len(comps)} opdrachten ({len(apparaten)} computers, {len(comps)} componenten). Start er hooguit {MAX_JOBS} per keer: '
+                      'kies minder computers of componenten. Er is nog niets gestart.')
+    var = {str(k): str(v) for k, v in (b.get('variables') or {}).items() if str(k).strip() and str(v).strip()}   # leeg = standaardwaarde van het component
+    per_comp: dict = {k['uid']: var for k in comps}
+    if var:   # Datto weigert een variabele die het component niet kent: elk component krijgt alleen zijn eigen variabelen
+        bekend = {x['uid']: {str(v).lower() for v in x['variables']} for x in _componentenlijst()}
+        per_comp = {u: {k: v for k, v in var.items() if k.lower() in bekend[u]} if u in bekend else var for u in per_comp}
     wie = _wie()
-    jobs, fouten = [], []
-    for d in apparaten:
-        for k in comps:
-            try:
-                j = _quickjob(d['uid'], f"{k['name']} - {d.get('name') or ''}" + (f" - {b.get('ticketNumber')}" if b.get('ticketNumber') else ''), k['uid'], var)
-                _JOBS[j['uid']] = {'device': d['uid'], 'ticketId': b.get('ticketId'), 'wat': f"{k['name']} op {d.get('name')}", 'door': wie, 'notitie': False}
-                jobs.append({**j, 'component': f"{k['name']} op {d.get('name')}", 'device': d['uid']})
-            except ApiFout as e:
-                fouten.append(f"{k['name']} op {d.get('name')}: {str(e)[:150]}")
+
+    def start(t: tuple) -> dict:
+        d, k = t
+        j = _quickjob(d['uid'], f"{k['name']} - {d.get('name') or ''}" + (f" - {b.get('ticketNumber')}" if b.get('ticketNumber') else ''), k['uid'], per_comp[k['uid']])
+        _JOBS[j['uid']] = {'device': d['uid'], 'ticketId': b.get('ticketId'), 'wat': f"{k['name']} op {d.get('name')}", 'door': wie, 'notitie': False}
+        return {**j, 'component': f"{k['name']} op {d.get('name')}", 'device': d['uid']}
+    jobs, fouten = reeks([(d, k) for d in apparaten for k in comps], start, lambda t: f"{t[1]['name']} op {t[0].get('name')}")
     if b.get('ticketId') and jobs:
         _notitie(b['ticketId'], f"Datto-jobs gestart - {wie}",
                  'Datto RMM-jobs gestart:\n' + '\n'.join(f"- {j['component']}" for j in jobs) + ('\n\nNiet gestart:\n' + '\n'.join(fouten) if fouten else ''))
@@ -864,21 +897,9 @@ def rmm_job_start(c: Ctx, b: dict) -> dict:
     return {'jobs': jobs, 'errors': fouten}
 
 
-def justdata_component() -> str:
+def justdata_component(vers: bool = False) -> str:
     """uid van het component 'Lokaal account justdata' (op naam in de ComStore, 10 min onthouden)."""
-    item = _CACHE.get('justdata')
-    if item and time.time() - item[0] < 600 and item[1]:
-        return item[1]
-    uid = ''
-    try:
-        for x in _componentenlijst():
-            if re.search(r'lokaal\s*account\s*justdata|justdata\s*(wachtwoord|account|beheeraccount)', x['name'], re.I):
-                uid = x['uid']
-                break
-    except Exception as e:  # noqa: BLE001
-        log.info('Component Lokaal account justdata zoeken: %s', e)
-    _CACHE['justdata'] = (time.time(), uid)
-    return uid
+    return _comp_uid('justdata', r'lokaal\s*account\s*justdata|justdata\s*(wachtwoord|account|beheeraccount)', vers)
 
 
 @api('rmm.justdata')
@@ -887,50 +908,34 @@ def rmm_justdata(c: Ctx, b: dict) -> dict:
     (component 'Lokaal account justdata'). Bestaat het account niet, dan meldt de job dat (omg.job: missing) en kan de interface
     het met create=true laten aanmaken. Het wachtwoord gaat alleen als jobvariabele naar Datto en komt nooit in een logboek."""
     _zet_auth(c)
-    comp = justdata_component()
-    if not comp:   # net aangemaakt in de ComStore? lijst opnieuw ophalen
-        _CACHE.pop('comp', None)
-        comp = justdata_component()
+    comp = justdata_component() or justdata_component(vers=True)   # net aangemaakt in de ComStore? lijst opnieuw ophalen
     if not comp:
         raise ApiFout("Het Datto-component 'Lokaal account justdata' staat nog niet in de ComStore. Maak het eenmalig aan met het script "
                       "Lokaal-account-justdata.ps1 (server/datto) met de variabelen Password en CreateIfMissing.")
     pw = str(b.get('password') or '')
     if len(pw) < 12:
         raise ApiFout('Het wachtwoord moet minimaal 12 tekens zijn.')
-    items = [x for x in (b.get('items') or []) if x.get('uid')][:100]
+    items = [x for x in (b.get('items') or []) if x.get('uid')]
     if not items:
         raise ApiFout('Kies minstens één computer.')
+    _niet_te_veel(len(items))
     maak = bool(b.get('create'))
     wie = _wie()
-    jobs, fouten = [], []
-    for x in items:
-        try:
-            j = _quickjob(x['uid'], f"{'Account justdata aanmaken' if maak else 'Wachtwoord justdata resetten'} - {x.get('name') or ''}", comp,
-                          {'Password': pw, 'CreateIfMissing': 'true' if maak else 'false'})
-            wat = f"Lokaal account justdata {'aangemaakt' if maak else 'wachtwoord opnieuw ingesteld'} op {x.get('name')}"
-            _JOBS[j['uid']] = {'device': x['uid'], 'ticketId': b.get('ticketId'), 'wat': wat, 'door': wie, 'notitie': False, 'soort': 'justdata', 'name': x.get('name')}
-            jobs.append({**j, 'component': f"{x.get('name')}: {'account aanmaken' if maak else 'wachtwoord resetten'}", 'device': x['uid'], 'deviceName': x.get('name')})
-        except ApiFout as e:
-            fouten.append(f"{x.get('name')}: {str(e)[:150]}")
+
+    def start(x: dict) -> dict:
+        j = _quickjob(x['uid'], f"{'Account justdata aanmaken' if maak else 'Wachtwoord justdata resetten'} - {x.get('name') or ''}", comp,
+                      {'Password': pw, 'CreateIfMissing': 'true' if maak else 'false'})
+        wat = f"Lokaal account justdata {'aangemaakt' if maak else 'wachtwoord opnieuw ingesteld'} op {x.get('name')}"
+        _JOBS[j['uid']] = {'device': x['uid'], 'ticketId': b.get('ticketId'), 'wat': wat, 'door': wie, 'notitie': False, 'soort': 'justdata', 'name': x.get('name')}
+        return {**j, 'component': f"{x.get('name')}: {'account aanmaken' if maak else 'wachtwoord resetten'}", 'device': x['uid'], 'deviceName': x.get('name')}
+    jobs, fouten = reeks(items, start, lambda x: x.get('name'))
     c.L(f"Lokaal account justdata: {'aanmaken' if maak else 'wachtwoord resetten'} gestart op {len(jobs)} computer(s).")
     return {'jobs': jobs, 'errors': fouten}
 
 
-def hernoem_component() -> str:
+def hernoem_component(vers: bool = False) -> str:
     """uid van het component 'Computer hernoemen' (op naam in de ComStore, 10 min onthouden)."""
-    item = _CACHE.get('hernoem')
-    if item and time.time() - item[0] < 600:
-        return item[1]
-    uid = ''
-    try:
-        for x in _componentenlijst():
-            if re.search(r'computer\s*hernoem|rename\s*computer', x['name'], re.I):
-                uid = x['uid']
-                break
-    except Exception as e:  # noqa: BLE001
-        log.info('Component Computer hernoemen zoeken: %s', e)
-    _CACHE['hernoem'] = (time.time(), uid)
-    return uid
+    return _comp_uid('hernoem', r'computer\s*hernoem|rename\s*computer', vers)
 
 
 @api('rmm.hernoemen')
@@ -938,12 +943,13 @@ def rmm_hernoemen(c: Ctx, b: dict) -> dict:
     """{items: [{uid, name, newName}], domainUser?, domainPassword?, ticketId?}: computers hernoemen via het component
     'Computer hernoemen' (zonder herstart; de gebruiker herstart zelf)."""
     _zet_auth(c)
-    comp = hernoem_component()
+    comp = hernoem_component() or hernoem_component(vers=True)
     if not comp:
         raise ApiFout("Het Datto-component 'Computer hernoemen' staat nog niet in de ComStore. Maak het eenmalig aan met het script Computer-hernoemen.ps1.")
-    items = [x for x in (b.get('items') or []) if x.get('uid') and str(x.get('newName') or '').strip()][:100]
+    items = [x for x in (b.get('items') or []) if x.get('uid') and str(x.get('newName') or '').strip()]
     if not items:
         raise ApiFout('Vul bij minstens één computer de nieuwe naam in.')
+    _niet_te_veel(len(items))
     namen = [str(x['newName']).strip().upper() for x in items]
     for n in namen:
         if len(n) > 15 or not re.fullmatch(r'[A-Z0-9-]+', n) or n.isdigit() or n.startswith('-'):
@@ -952,15 +958,16 @@ def rmm_hernoemen(c: Ctx, b: dict) -> dict:
         raise ApiFout('Twee computers krijgen dezelfde naam.')
     var = {'NewName': ''}
     if str(b.get('domainUser') or '').strip():
-        var.update(DomainUser=str(b['domainUser']).strip(), DomainPassword=str(b.get('domainPassword') or ''))
+        if not b.get('domainPassword'):
+            raise ApiFout('Vul ook het wachtwoord van het domeinaccount in.')
+        var.update(DomainUser=str(b['domainUser']).strip(), DomainPassword=str(b['domainPassword']))
     wie = _wie()
-    jobs, fouten = [], []
-    for x, n in zip(items, namen):
-        try:
-            j = _quickjob(x['uid'], f"Hernoemen {x.get('name') or ''} -> {n}", comp, {**var, 'NewName': n})
-            _JOBS[j['uid']] = {'device': x['uid'], 'ticketId': b.get('ticketId'), 'wat': f"Hernoemen {x.get('name')} naar {n}", 'door': wie, 'notitie': False}
-            jobs.append({**j, 'component': f"{x.get('name')} -> {n}", 'device': x['uid']})
-        except ApiFout as e:
-            fouten.append(f"{x.get('name')}: {str(e)[:150]}")
-    c.L(f"Hernoemen gestart voor {len(jobs)} computer(s): " + ', '.join(f"{x.get('name')} -> {n}" for x, n in zip(items, namen)) + '.')
+
+    def start(t: tuple) -> dict:
+        x, n = t
+        j = _quickjob(x['uid'], f"Hernoemen {x.get('name') or ''} -> {n}", comp, {**var, 'NewName': n})
+        _JOBS[j['uid']] = {'device': x['uid'], 'ticketId': b.get('ticketId'), 'wat': f"Hernoemen {x.get('name')} naar {n}", 'door': wie, 'notitie': False}
+        return {**j, 'component': f"{x.get('name')} -> {n}", 'device': x['uid']}
+    jobs, fouten = reeks(list(zip(items, namen)), start, lambda t: t[0].get('name'))
+    c.L(f"Hernoemen gestart voor {len(jobs)} computer(s)" + (': ' + ', '.join(j['component'] for j in jobs) if jobs else '') + '.')
     return {'jobs': jobs, 'errors': fouten}

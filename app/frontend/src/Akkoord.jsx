@@ -42,7 +42,7 @@ function useHardwareVoorraad(hw) {
       const m = {}; (d.products || []).forEach((p) => { m[p.id] = Number(p.stock) || 0; });
       setStock(m);
       setUitV(hw.filter((r) => r.productId && (m[r.productId] || 0) >= (Number(r.aantal) || 1)).map((r) => String(r.code)));
-    }).catch(() => setStock({}));
+    }).catch((e) => { setStock({}); toast(`De voorraad kon niet worden bekeken, dus alles staat op bestellen: ${e.message}`, 'w'); });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const blok = hw.length > 0 && (stock === null ? <Loading text="Voorraad bekijken..." /> : (
     <div className="so-hw">{hw.map((r) => {
@@ -65,7 +65,7 @@ function useUitvoering(o, nodig, { std = 'ticket', vast = false, opt = false } =
   const [plan, setPlan] = useState(LEEG_PLAN);
   const [eind, setEind] = useState('');
   const [keuzes, setKeuzes] = useState(null);
-  useEffect(() => { if (nodig) api('pr.templates', { opportunityId: o.id || null }, { quiet: true }).then(setKeuzes).catch(() => setKeuzes({ templates: [], people: [] })); }, [nodig]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (nodig) api('pr.templates', { opportunityId: o.id || null }, { quiet: true }).then(setKeuzes).catch((e) => setKeuzes({ templates: [], people: [], error: e.message })); }, [nodig]); // eslint-disable-line react-hooks/exhaustive-deps
   const knop = (k, t, u, uit) => <button type="button" className={via === k ? 'on' : ''} disabled={uit} onClick={() => setVia(k)}><b>{t}</b><small>{u}</small></button>;
   const blok = nodig && (
     <>
@@ -73,6 +73,7 @@ function useUitvoering(o, nodig, { std = 'ticket', vast = false, opt = false } =
         {opt ? knop('', 'Nu geen project', 'Er hoeft niets uitgevoerd te worden') : knop('ticket', 'Via een ticket', `Klein werk${vast ? ', op de vaste prijs' : ''}`)}
         {knop('project', 'Via een project', o.id ? `Groter werk met fasen en taken${vast ? ', op de vaste prijs' : ''}` : 'Kan alleen bij een kans', !o.id)}
       </div>
+      {via && keuzes?.error && <Msg kind="warn">De medewerkers konden niet worden opgehaald: {keuzes.error} Sluit dit venster en open het opnieuw.</Msg>}
       {via && (!keuzes ? <Loading text="Medewerkers ophalen..." /> : <div className="so-velden">
         <div style={{ minWidth: 220 }}><label className="f">{via === 'ticket' ? 'Wie voert het uit?' : 'Wie is projectleider?'}</label>
           <select value={wie} onChange={(e) => setWie(e.target.value)} className={wie ? '' : 'veld-leeg'} style={{ width: '100%' }}><option value="">Kies een collega...</option>

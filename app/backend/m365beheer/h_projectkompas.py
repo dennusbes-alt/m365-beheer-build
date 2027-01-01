@@ -434,7 +434,7 @@ def maak_pdf(d: dict, a: dict, door: dict) -> tuple[bytes, str]:
     from fpdf import FPDF
 
     from .h_projectklant import _justdata, _lang
-    from .h_rapport import BLAUW, CYAAN, GRIJS, LEI, MAP, NAVY
+    from .h_rapport import CYAAN, GRIJS, LEI, MAP, NAVY
     groen, oranje, rood, licht, rand = (27, 138, 85), (200, 120, 0), (190, 40, 40), (244, 247, 250), (214, 222, 232)
     p_ = d['project']
     j = _justdata()

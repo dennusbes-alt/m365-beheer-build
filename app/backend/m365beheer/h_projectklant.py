@@ -502,9 +502,15 @@ def _lees(pid: int, vers: bool = False) -> dict:
     return d
 
 
-def _bewaar(pid: int, d: dict) -> None:
-    from .h_projectwerk import _bewaar as b
-    b(pid, d)
+def _wijzig(pid: int, fn):
+    """Als h_projectwerk.wijzig, met de lijsten voor berichten en taakinformatie erbij."""
+    from .h_projectwerk import wijzig
+
+    def doe(d):
+        d.setdefault('comm', [])
+        d.setdefault('taken', {})
+        return fn(d)
+    return wijzig(pid, doe)
 
 
 def _project(c: Ctx, pid: int) -> dict:
@@ -628,16 +634,19 @@ def pr_bericht(c: Ctx, b: dict) -> dict:
     item = {'at': nu, 'by': door.get('name') or door['mail'], 'from': door['mail'], 'kind': soort, 'to': aan, 'cc': cc, 'subject': onderwerp,
             'message': bericht[:4000], 'report': bijlage, 'network': fase if fase in ('netwerk', 'netwerk-ontwerp') else None, 'phaseId': fase if fase not in ('', 'project', 'oplevering', 'audit', 'uitleg', 'netwerk', 'netwerk-ontwerp') and not str(fase or '').startswith('labels-') else None, 'pct': voortgang(d)['pct'],
             'delivery': bool(opl)}
-    from .h_projectwerk import _lock
-    with _lock:
-        st = _lees(pid, True)
+
+    def historie(st):
         st['comm'] = (st['comm'] + [item])[-200:]
         if fase == 'labels-medewerkers' and st.get('labels'):   # v2.143: instructie verstuurd = medewerkers geïnstrueerd
             st['labels']['status'] = 'geinstrueerd'
         if fase == 'uitleg':   # v2.143: per onderdeel onthouden dat de uitleg verstuurd is
             from .h_uitleg import markeer
             markeer(st, [str(k) for k in rap.get('keys') or []], door, aan, rap.get('audience') or 'medewerkers')
-        _bewaar(pid, st)
+    try:
+        _wijzig(pid, historie)
+    except Exception as e:  # noqa: BLE001 - de mail is al weg: nooit een fout, anders stuurt iemand hem nog een keer
+        log.info('Klantbericht project %s in de historie: %s', pid, str(e)[:160])
+        c.L('FOUT: de e-mail is verstuurd, maar staat niet in de projecthistorie (SharePoint gaf geen antwoord). Stuur hem niet opnieuw.')
     try:   # ook in Autotask, zodat het in het project terug te vinden is
         API['pr.notitie'](c, {'projectId': pid, 'title': f'E-mail aan klant: {onderwerp}'[:250],
                               'text': f"Aan: {', '.join(aan)}{(' · cc: ' + ', '.join(cc)) if cc else ''}\nVan: {door['mail']}"
@@ -654,38 +663,39 @@ def pr_bericht(c: Ctx, b: dict) -> dict:
 @api('pr.taakinfo')
 def pr_taakinfo(c: Ctx, b: dict) -> dict:
     """Informatie bij een taak vastleggen; gaat met de projectdocumentatie naar IT Glue."""
-    from .h_projectwerk import _lock
     _zet_auth(c)
     pid, tid = int(b['projectId']), str(int(b['taskId']))
     tekst = str(b.get('text') or '').strip()[:6000]
     if len(tekst) < 3:
         raise ApiFout('Schrijf op wat je wilt vastleggen.')
     door = _ik(c)
-    with _lock:
-        d = _lees(pid, True)
-        lijst = d['taken'].setdefault(tid, [])
-        lijst.append({'text': tekst, 'by': door.get('name') or door.get('mail') or '', 'at': datetime.now().strftime('%d-%m-%Y %H:%M')})
-        d['taken'][tid] = lijst[-50:]
-        _bewaar(pid, d)
+    regel = {'text': tekst, 'by': door.get('name') or door.get('mail') or '', 'at': datetime.now().strftime('%d-%m-%Y %H:%M')}
+
+    def doe(d):
+        d['taken'][tid] = ((d['taken'].get(tid) or []) + [regel])[-50:]
+        return d['taken'][tid]
+    items = _wijzig(pid, doe)
     c.L(f'Project {pid}: informatie vastgelegd bij taak {tid}.')
     _itglue(pid)
-    return {'items': d['taken'][tid]}
+    return {'items': items}
 
 
 @api('pr.taakinfo.weg')
 def pr_taakinfo_weg(c: Ctx, b: dict) -> dict:
-    from .h_projectwerk import _lock
+    """{projectId, taskId, index, text?}: text = wat er op die regel stond; een collega kan de lijst intussen hebben gewijzigd."""
     _zet_auth(c)
     pid, tid, i = int(b['projectId']), str(int(b['taskId'])), int(b['index'])
-    with _lock:
-        d = _lees(pid, True)
+
+    def doe(d):
         lijst = d['taken'].get(tid) or []
-        if 0 <= i < len(lijst):
-            lijst.pop(i)
-            d['taken'][tid] = lijst
-            _bewaar(pid, d)
+        if not 0 <= i < len(lijst) or (b.get('text') is not None and lijst[i].get('text') != b['text']):
+            raise ApiFout('Deze regel is intussen gewijzigd of al weg. Open de informatie bij de taak opnieuw.')
+        lijst.pop(i)
+        d['taken'][tid] = lijst
+        return lijst
+    items = _wijzig(pid, doe)
     _itglue(pid)
-    return {'items': d['taken'].get(tid) or []}
+    return {'items': items}
 
 
 def _itglue(pid: int) -> None:

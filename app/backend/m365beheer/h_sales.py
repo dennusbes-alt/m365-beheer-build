@@ -173,7 +173,7 @@ def sa_opslaan(c: Ctx, b: dict) -> dict:
     eenmalig, maand, maanden = float(b.get('onetime') or 0), float(b.get('monthly') or 0), int(b.get('months') or 0)
     body = {'title': titel[:128], 'companyID': int(b['companyId']), 'contactID': int(b['contactId']) if b.get('contactId') else None,
             'amount': round(float(b.get('amount') or (eenmalig + maand * max(maanden, 1 if maand else 0))), 2), 'cost': round(float(b.get('cost') or 0), 2),
-            'probability': max(0, min(100, int(b.get('probability') or 50))),
+            'probability': max(0, min(100, int(50 if b.get('probability') in (None, '') else b['probability']))),
             'projectedCloseDate': (str(b.get('close') or '') or (datetime.now() + timedelta(days=30)).strftime('%Y-%m-%d')) + 'T00:00:00Z',
             'stage': int(b['stage']) if b.get('stage') else next((p['value'] for p in stages if p.get('default')), stages[0]['value'] if stages else 1),
             'rating': int(b['rating']) if b.get('rating') else None, 'leadSource': int(b['source']) if b.get('source') else None,
@@ -183,6 +183,10 @@ def sa_opslaan(c: Ctx, b: dict) -> dict:
     if b.get('id'):
         body['id'] = int(b['id'])
         methode = 'PATCH'
+        if 'contactId' in b and not b['contactId']:   # bewust leeggemaakt op het formulier: ook in Autotask leeg
+            body['contactID'] = None
+        if 'description' in b and not body.get('description'):
+            body['description'] = ''
     else:
         body.update(ownerResourceID=ik['id'], status=st['active'], useQuoteTotals=False, startDate=datetime.now().strftime('%Y-%m-%dT00:00:00Z'))
         methode = 'POST'
@@ -195,10 +199,11 @@ def sa_opslaan(c: Ctx, b: dict) -> dict:
         r = at.req(methode, 'Opportunities', body)
         kid = body.get('id') or (r or {}).get('itemId')
         try:
-            at.req('POST', 'CompanyNotes', {'companyID': body.get('companyID'), 'opportunityID': kid, 'title': 'Omschrijving kans', 'description': tekst,
-                                            'actionType': 1})
+            if tekst:
+                _kansnotitie(at, body['companyID'], kid, ik, 'Omschrijving kans', tekst)
         except ApiFout as e2:
             log.info('Omschrijving kans als notitie niet gelukt: %s', e2)
+            c.L(f'FOUT: de kans is opgeslagen, maar Autotask nam de omschrijving niet over: {str(e2)[:160]}')
     _CACHE.clear()
     c.L(f"Saleskans {'gewijzigd' if b.get('id') else 'ingevoerd'}: {titel} (€ {body.get('amount', 0):.2f}).")
     return {'id': body.get('id') or (r or {}).get('itemId')}
@@ -211,15 +216,20 @@ def sa_definitief(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
     _zet_auth(c)
     _eis_status(c)
-    at = A._at()
+    bedrag = None
     if b.get('amount') not in (None, ''):
-        bedrag = round(float(b['amount']), 2)
+        try:
+            bedrag = round(float(str(b['amount']).replace(',', '.')), 2)
+        except ValueError:
+            raise ApiFout('Vul een geldig bedrag in.') from None
+    at = A._at()
+    if bedrag is not None:
         try:
             at.req('PATCH', 'Opportunities', {'id': int(b['id']), 'amount': bedrag, 'onetimeRevenue': bedrag})
         except ApiFout:
             at.req('PATCH', 'Opportunities', {'id': int(b['id']), 'amount': bedrag})
     maak_definitief(at, int(b['id']))
-    c.L('Saleskans definitief gemaakt (gewonnen)' + (f" voor € {float(b['amount']):.2f}" if b.get('amount') not in (None, '') else '') + '.')
+    c.L('Saleskans definitief gemaakt (gewonnen)' + (f' voor € {bedrag:.2f}' if bedrag is not None else '') + '.')
     return {}
 
 
@@ -231,7 +241,11 @@ def _verborgen(vers: bool = False) -> set:
 
 
 def _verberg(ids: list[int]) -> None:
-    GEDEELD.schrijf_raw('sales-verborgen', json.dumps(sorted(_verborgen(True) | set(ids))[-3000:]))
+    from .h_afwijkingen import muteer
+
+    def doe(lijst: list) -> None:   # vers lezen en met versie schrijven: een collega die tegelijk iets verbergt raakt niets kwijt
+        lijst[:] = sorted({int(x) for x in lijst if str(x).isdigit()} | set(ids))[-3000:]
+    muteer('sales-verborgen', doe, leeg=list)
 
 
 @api('sa.status')
@@ -305,7 +319,10 @@ def _opruimen_na_verlies(c: Ctx, at, ids: list[int], st: dict) -> tuple[list[str
     from .h_bedrijf import bd_verwijderen
     from .h_contracten import _actief
     gedaan, bewaard = [], []
-    kansen = at.query('Opportunities', [{'op': 'in', 'field': 'id', 'value': ids}], ['id', 'companyID'], len(ids) + 5)
+    try:
+        kansen = at.query('Opportunities', [{'op': 'in', 'field': 'id', 'value': ids}], ['id', 'companyID'], len(ids) + 5)
+    except ApiFout as e:   # de kansen staan al op verloren: geen foutmelding, alleen niet opgeruimd
+        return [], [f'de klant is niet nagekeken op opruimen ({str(e)[:120]})']
     for cid in sorted({k.get('companyID') for k in kansen if k.get('companyID')}):
         try:
             naam = (at.req('GET', f'Companies/{int(cid)}').get('item') or {}).get('companyName') or str(cid)
@@ -332,6 +349,15 @@ def A_intern(at) -> int:
 
 # ---------------------------------------------------------------- notities bij een kans (CompanyNotes met opportunityID)
 VERWIJDERD = '(verwijderd) '
+
+
+def _kansnotitie(at, company: int, kid: int, ik: dict, titel: str, tekst: str) -> None:
+    """Notitie bij een kans (CompanyNotes); Autotask eist soort, medewerker en begin- en eindtijd, en heet de velden name en note."""
+    soorten = at.picklists('CompanyNotes').get('actionType', [])
+    soort = next((p['value'] for p in soorten if re.search(r'general|algemeen|note|notitie', str(p.get('label') or ''), re.I)), soorten[0]['value'] if soorten else 1)
+    nu = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
+    at.req('POST', 'CompanyNotes', {'companyID': company, 'opportunityID': kid, 'actionType': soort, 'assignedResourceID': ik['id'],
+                                    'startDateTime': nu, 'endDateTime': nu, 'name': titel[:128], 'note': tekst})
 
 
 def _kans(at, kid: int) -> dict:
@@ -384,11 +410,7 @@ def sa_notitie(c: Ctx, b: dict) -> dict:
         return {}
     kans = _kans(at, int(b['id']))
     ik = A._ik(at)
-    soorten = at.picklists('CompanyNotes').get('actionType', [])
-    soort = next((p['value'] for p in soorten if re.search(r'general|algemeen|note|notitie', str(p.get('label') or ''), re.I)), soorten[0]['value'] if soorten else 1)
-    nu = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
-    at.req('POST', 'CompanyNotes', {'companyID': kans['companyID'], 'opportunityID': kans['id'], 'actionType': soort, 'assignedResourceID': ik['id'],
-                                    'startDateTime': nu, 'endDateTime': nu, 'name': titel, 'note': tekst})
+    _kansnotitie(at, kans['companyID'], kans['id'], ik, titel, tekst)
     c.L('Notitie bij saleskans toegevoegd.')
     return {}
 

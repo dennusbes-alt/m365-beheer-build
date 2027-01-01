@@ -134,7 +134,7 @@ function Verwijderd({ close }) {
   useEffect(() => { laad(); }, []);
   const doe = async (actie) => {
     if (actie === 'definitief' && !(await askType(`${vink.length} app(s) definitief verwijderen? Dit kan niet ongedaan worden.`, 'VERWIJDER'))) return;
-    if (await act('apps.deleted.action', { ids: vink, action: actie }, { msg: 'Bezig...' })) { setVink([]); laad(); }
+    await act('apps.deleted.action', { ids: vink, action: actie }, { msg: 'Bezig...' }); setVink([]); laad();   // ook na een deelfout: laten zien wat er nog staat
   };
   return <>
     <h3><RotateCcw size={18} /> Verwijderde app-registraties</h3>
@@ -509,7 +509,7 @@ function SpToegang({ d, laad }) {
   const [rol, setRol] = useState('00000000-0000-0000-0000-000000000000');
   const [vink, setVink] = useState([]);
   const geef = async (i) => { if (await act('apps.sp.assign', { id: d.id, label: d.name, principals: [i.v], roleId: rol }, { msg: 'Toewijzen...' })) laad(); };
-  const weg = async () => { if (await ask(`${vink.length} toewijzing(en) verwijderen?`, 'Verwijderen', true) && await act('apps.sp.unassign', { id: d.id, label: d.name, ids: vink }, { msg: 'Verwijderen...' })) { setVink([]); laad(); } };
+  const weg = async () => { if (await ask(`${vink.length} toewijzing(en) verwijderen?`, 'Verwijderen', true)) { await act('apps.sp.unassign', { id: d.id, label: d.name, ids: vink }, { msg: 'Verwijderen...' }); setVink([]); laad(); } };
   const rollen = d.appRoles.filter((r) => r.id !== '00000000-0000-0000-0000-000000000000');
   return <>
     {!d.assignmentRequired && <Msg kind="info">Toewijzing is niet vereist: iedereen in de organisatie mag deze app gebruiken. Toewijzen bepaalt dan alleen wie hem in Mijn apps ziet.</Msg>}

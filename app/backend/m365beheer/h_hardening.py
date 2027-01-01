@@ -25,7 +25,6 @@ from .context import API, Ctx, api
 log = logging.getLogger('m365beheer')
 OPSLAG = 'hardening-'
 GEWICHT = {'ok': 1.0, 'rapport': 0.5, 'afwijking': 0.0}
-STAND_NL = {'ok': 'In orde', 'rapport': 'Alleen rapporteren', 'afwijking': 'Nog inrichten', 'onbekend': 'Niet te meten', 'lic': 'Niet in licentie'}
 _MEET_CACHE: dict = {}   # (tid, sleutel van keuzes) -> (tijd, meting)
 _CIJFERS: dict = {}   # tid -> aantallen uit de laatste meting (vastgelegd bij het afvinken van 'nagelopen')
 
@@ -169,9 +168,14 @@ def _vraagt_login(r: dict) -> bool:
     return BL._vraagt_login(r)
 
 
-def _score(regels: list[dict]) -> int:
+def _score(regels: list[dict]) -> int | None:
+    """Gewogen percentage; None als er niets te meten viel (0% zou ten onrechte 'alles fout' betekenen)."""
     tel = [GEWICHT[x['s']] for x in regels if x['s'] in GEWICHT]
-    return round(100 * sum(tel) / len(tel)) if tel else 0
+    return round(100 * sum(tel) / len(tel)) if tel else None
+
+
+def pct(score: int | None) -> str:
+    return '-' if score is None else f'{score}%'
 
 
 def _stand_onderwerp(rr: list[dict]) -> str:
@@ -332,7 +336,7 @@ def inrichten_onderwerp(c: Ctx, topic: str, v: dict, alleen: list[str] | None = 
     gelukt = {x['k'] for x in regels_out if x['ok']}
     for sec in (8, 15, 25, 0):   # v2.169.4: Microsoft geeft soms nog even de oude stand door; dan vanzelf opnieuw meten
         na = meten(c, [topic], v)
-        nt = na['topics'][0] if na['topics'] else {'s': 'onbekend', 'score': 0, 'r': []}
+        nt = na['topics'][0] if na['topics'] else {'s': 'onbekend', 'score': None, 'r': []}
         nog = {x['k']: x['x'] for x in nt['r'] if x['s'] == 'afwijking'}
         if not gelukt & set(nog) or not sec:
             break
@@ -347,7 +351,7 @@ def inrichten_onderwerp(c: Ctx, topic: str, v: dict, alleen: list[str] | None = 
             problemen.append(f"{x['t']}: toegepast, maar Microsoft geeft nog de oude stand door ({nog[x['k']]}) Meet over een paar minuten opnieuw.")
     hand = [x['t'] for x in regels_out if x.get('manual')]
     return {'topic': topic, 'title': o['title'], 'rules': regels_out, 'state': nt['s'], 'score': nt['score'], 'problems': problemen,
-            'login': any(x.get('login') for x in regels_out), 'scoreText': f"{nt['score']}%", 'stateText': STAND_NL.get(nt['s'], nt['s']),
+            'login': any(x.get('login') for x in regels_out), 'scoreText': pct(nt['score']), 'stateText': STAND_NL.get(nt['s'], nt['s']),
             'doneText': f"{sum(x['ok'] is True for x in regels_out)} van {len(regels_doen) + len(login_nodig)}" if regels_doen or login_nodig else 'niets te doen',
             'manualText': ', '.join(hand),
             'after': [{'k': x['k'], 's': x['s'], 'x': x['x']} for x in nt['r']]}
@@ -467,7 +471,13 @@ def th_inrichten(c: Ctx, b: dict) -> dict:
 @api('th.ca.aan')
 def th_ca_aan(c: Ctx, b: dict) -> dict:
     """Voorwaardelijke toegang van 'Alleen rapporteren' naar 'Aan' (zelfde als Baselines: noodaccount eerst uitgesloten, Security Defaults uit)."""
-    r = API['bl.aanzetten'](c, {'tid': c.tid, 'exclude': b.get('exclude') or [], 'noBreakglass': bool(b.get('noBreakglass'))})
+    try:
+        r = API['bl.aanzetten'](c, {'tid': c.tid, 'exclude': b.get('exclude') or [], 'noBreakglass': bool(b.get('noBreakglass'))})
+    except ApiFout as e:
+        if 'geen noodaccount gevonden' not in str(e):
+            raise
+        raise ApiFout('Er is geen noodaccount gevonden bij deze klant. Maak dat eerst aan, of zet dit beleid aan via Baselines: daar kun je zelf een '
+                      'beheeraccount kiezen dat altijd kan blijven aanmelden.') from None
     door = _ik(c)
     wijzig(c, lambda s: s.__setitem__('ca', {'at': _nu(), 'by': door}))
     _MEET_CACHE.clear()

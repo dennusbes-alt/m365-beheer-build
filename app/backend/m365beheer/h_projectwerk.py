@@ -408,11 +408,23 @@ def lees(pid, vers: bool = False) -> dict:
         d = json.loads(w) if w else {}
     except ValueError:
         d = {}
+    return _vul(d)
+
+
+def _vul(d: dict) -> dict:
     d.setdefault('info', {})
     d.setdefault('wie', {})
     d.setdefault('metingen', [])
     d.setdefault('nvt', [])   # v2.116: lijsten die niet van toepassing zijn (weggeklikt)
     return d
+
+
+def wijzig(pid, fn):
+    """Projectstand vers lezen, met fn(stand) aanpassen en bewaren met versiecontrole. Was een collega net eerder, dan opnieuw (fn draait dan
+    nog een keer op de nieuwe stand): zo overschrijven twee mensen in hetzelfde project elkaars werk niet. Geeft wat fn teruggeeft."""
+    from .h_afwijkingen import muteer
+    with _lock:
+        return muteer(_sleutel(pid), lambda d: fn(_vul(d)))
 
 
 def _bewaar(pid, d: dict) -> None:
@@ -630,8 +642,8 @@ def pr_info_zet(c: Ctx, b: dict) -> dict:
     except Exception:  # noqa: BLE001
         wie = ''
     nu = datetime.now().strftime('%d-%m-%Y %H:%M')
-    with _lock:
-        d = lees(pid, True)
+
+    def doe(d):
         a = d['info'].setdefault(sk, {})
         w = d['wie'].setdefault(sk, {})
         gewijzigd = []
@@ -643,8 +655,8 @@ def pr_info_zet(c: Ctx, b: dict) -> dict:
                 a[k] = nieuw
                 w[k] = [wie, nu]
                 gewijzigd.append(velden[k]['l'])
-        if gewijzigd:
-            _bewaar(pid, d)
+        return d, a, w, gewijzigd
+    d, a, w, gewijzigd = wijzig(pid, doe)
     if gewijzigd:
         c.L(f"Project {pid}, {s['title']}: {', '.join(gewijzigd)[:300]} bijgewerkt.")
         try:
@@ -662,12 +674,11 @@ def pr_info_lijst(c: Ctx, b: dict) -> dict:
     pid, sk = int(b['projectId']), str(b.get('set') or '')
     if sk not in SETS:
         raise ApiFout('Onbekende lijst.')
-    with _lock:
-        d = lees(pid, True)
-        if sk not in d['info'] or sk in d['nvt']:
-            d['info'].setdefault(sk, {})
-            d['nvt'] = [k for k in d['nvt'] if k != sk]
-            _bewaar(pid, d)
+
+    def doe(d):
+        d['info'].setdefault(sk, {})
+        d['nvt'] = [k for k in d['nvt'] if k != sk]
+    wijzig(pid, doe)
     return {}
 
 
@@ -679,13 +690,13 @@ def pr_info_weg(c: Ctx, b: dict) -> dict:
     pid, sk = int(b['projectId']), str(b.get('set') or '')
     if sk not in SETS:
         raise ApiFout('Onbekende lijst.')
-    with _lock:
-        d = lees(pid, True)
+
+    def doe(d):
         if sk not in d['nvt']:
             d['nvt'].append(sk)
         if not any(v for v in (d['info'].get(sk) or {}).values()):
             d['info'].pop(sk, None)
-        _bewaar(pid, d)
+    wijzig(pid, doe)
     c.L(f"Project {pid}: lijst '{SETS[sk]['title']}' niet van toepassing.")
     try:
         from .h_documentatie import plan
@@ -749,8 +760,8 @@ def pr_meting(c: Ctx, b: dict) -> dict:
                        for x in r.get('checks') or []],
             'errors': list((r.get('errors') or {}).keys())}
     doms = _domeinen_uit(f)
-    with _lock:
-        d = lees(pid, True)
+
+    def doe(d):
         d['metingen'] = (d['metingen'] + [snap])[-8:]
         if doms:   # domeinentabel aanvullen: nieuwe domeinen erbij, gemeten kolommen bijwerken, wat iemand zelf invulde blijft
             a = d['info'].setdefault('mail', {})
@@ -764,7 +775,7 @@ def pr_meting(c: Ctx, b: dict) -> dict:
                     rij.update({k: v for k, v in x.items() if k != 'Domein'})
             a['domeinen'] = rijen
             d['wie'].setdefault('mail', {})['domeinen'] = [f'{wie} (meting)', snap['at']]
-        _bewaar(pid, d)
+    wijzig(pid, doe)
     goed = sum(1 for x in snap['checks'] if x['status'] == 'ok')
     c.L(f"{METINGEN[profiel]} vastgelegd voor project {pid} ({tenant}): score {snap['score']}%, {goed} van {len(snap['checks'])} controles in orde.")
     try:

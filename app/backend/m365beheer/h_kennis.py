@@ -6,7 +6,7 @@ Kennisopbouw (automatisch, op de achtergrond)
 - Staat een vergelijkbare oplossing al in IT Glue (sterke treffer bij de klant of de interne kennis), dan niet nog eens.
 - Geschikt: de AI maakt er een nette werkinstructie van (titel, probleem, oplossing in stappen, trefwoorden, zonder
   wachtwoorden of persoonsgegevens) en die gaat als 'Werkinstructie (M365 beheer)' naar IT Glue bij de klant met dezelfde naam.
-- Alles wordt gelogd: logboek van de app en gedeeld 'kennis-log' (laatste 300; zichtbaar in Servicedesk > Instellingen).
+- Alles wordt gelogd: logboek van de app en gedeeld 'kennis-log' (laatste 300; zichtbaar in Beheer > Instellingen).
 - Haak: h_autotask.NA_STATUS (PATCH Tickets met status; de oplossing komt mee uit dezelfde aanroep of uit het ticket).
 
 Bekende oplossing (`adv.kennis`): het volledige IT Glue-document bij een ticket, door de AI uitgelegd als stappen voor dit ticket

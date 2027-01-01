@@ -6,7 +6,8 @@
   FullyPatched) en aantallen. Het beleid zelf (sinds 29-10-2026: GET /v2/device/{uid}/policies/patch-management) en de updates
   (GET /v2/device/{uid}/patches) gaan per computer, dus rustig aan op de achtergrond: Datto staat per account 600 aanvragen per
   minuut toe en blokkeert het IP-adres bij doorgaan na een 429.
-- De API kan beleid alleen lezen: goedkeuren of het beleid nu laten draaien kan niet. Spoed gaat via het component (h_winupdates).
+- Updates goedkeuren kan niet via de API. Het beleid nu laten draaien wel (sinds 12-2026: PUT /v2/device/{uid}/patch-now, h_rmmmeldingen). Een
+  update forceren die niet is goedgekeurd, gaat via het component (h_winupdates).
 """
 from __future__ import annotations
 
@@ -89,7 +90,7 @@ def _kort(p: dict) -> dict:
     if soort not in _GELOGD and len(_GELOGD) < 15:   # elke soort schema een keer, om de waarden te kunnen nakijken
         _GELOGD.add(soort)
         log.info('Datto-patchbeleid: schema %s, goedkeuring %s', s, {k: ap.get(k) for k in ('allPatches', 'windowsUpdate', 'auditOnly')})
-    return {'name': p.get('policyName') or 'Patchbeleid', 'on': p.get('enabled') is not False, 'audit': bool(ap.get('auditOnly')) or 'audit' in str(s.get('scheduleType') or '').lower(),
+    return {'uid': str(p.get('policyUid') or ''), 'name': p.get('policyName') or 'Patchbeleid', 'on': p.get('enabled') is not False, 'audit': bool(ap.get('auditOnly')) or 'audit' in str(s.get('scheduleType') or '').lower(),
             'past': _voorbij(s), 'when': _wanneer(s), 'reboot': bool(rb.get('forceReboot')), 'site': ((p.get('ownerSite') or {}).get('name') or '')}
 
 
@@ -335,7 +336,7 @@ def wu_patch(c: Ctx, b: dict) -> dict:
         raise ApiFout('Deze computer staat niet meer in het overzicht. Kies Vernieuwen.')
     if not uid:
         return {'datto': False}
-    uit: dict = {'datto': True, 'error': ''}
+    uit: dict = {'datto': True, 'error': '', 'uid': uid}
     for sleutel, fn in (('policies', lambda: _ophalen(uid)), ('pending', lambda: _updates(uid, 'APPROVED_PENDING')), ('denied', lambda: _updates(uid, 'NOT_APPROVED'))):
         try:
             uit[sleutel] = fn()

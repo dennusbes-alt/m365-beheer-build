@@ -57,15 +57,15 @@ function Pax8BedrijfNieuw({ autotaskCompanyId, naam, close }) {
           {treffers.slice(0, 8).map((x) => <button key={x.id} className="px-optie" onClick={() => { setAt(x.id); setAtNaam(x.name); }}><Building2 size={14} />{x.name}</button>)}
           <div className="hint">Geen Autotask-bedrijf? Vul de gegevens hieronder zelf in (dan geen koppeling).</div>
         </>}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, flexWrap: 'wrap' }}>{veld(co, setCo, 'name', 'Bedrijfsnaam', 300)}{veld(co, setCo, 'phone', 'Telefoon', 160)}{veld(co, setCo, 'website', 'Website', 200)}</div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, flexWrap: 'wrap' }}>{veld(co, setCo, 'street', 'Adres', 260)}{veld(co, setCo, 'postalCode', 'Postcode', 110)}{veld(co, setCo, 'city', 'Plaats', 180)}{veld(co, setCo, 'country', 'Land (NL, BE ...)', 90)}</div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>{veld(co, setCo, 'name', 'Bedrijfsnaam', 300)}{veld(co, setCo, 'phone', 'Telefoon', 160)}{veld(co, setCo, 'website', 'Website', 200)}</div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>{veld(co, setCo, 'street', 'Adres', 260)}{veld(co, setCo, 'postalCode', 'Postcode', 110)}{veld(co, setCo, 'city', 'Plaats', 180)}{veld(co, setCo, 'country', 'Land (NL, BE ...)', 90)}</div>
       <label className="f" style={{ marginTop: 12 }}><b>Contactpersoon (Admin, Billing en Technical)</b></label>
       {v?.contacts?.length > 0 && (
         <select value="" onChange={(e) => { const p = v.contacts.find((x) => String(x.id) === e.target.value); if (p) setCt({ firstName: p.firstName, lastName: p.lastName, email: p.email, phone: p.phone || co.phone }); }} style={{ marginBottom: 6 }}>
           <option value="">Kies uit de contactpersonen in Autotask ({v.contacts.length})...</option>
           {v.contacts.map((x) => <option key={x.id} value={x.id}>{x.firstName} {x.lastName}{x.email ? ` · ${x.email}` : ''}{x.primary ? ' (primair)' : ''}</option>)}
         </select>)}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, flexWrap: 'wrap' }}>{veld(ct, setCt, 'firstName', 'Voornaam', 160)}{veld(ct, setCt, 'lastName', 'Achternaam', 180)}{veld(ct, setCt, 'email', 'E-mail', 240, 'email')}{veld(ct, setCt, 'phone', 'Telefoon', 150)}</div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>{veld(ct, setCt, 'firstName', 'Voornaam', 160)}{veld(ct, setCt, 'lastName', 'Achternaam', 180)}{veld(ct, setCt, 'email', 'E-mail', 240, 'email')}{veld(ct, setCt, 'phone', 'Telefoon', 150)}</div>
       {!ok && <div className="px-eis"><b>Nog nodig voor Pax8</b> (velden met *): naam, adres, postcode, plaats, telefoon en een contactpersoon met e-mail en telefoon.</div>}
       <div className="hint">Geen website? Laat leeg: de app gebruikt het domein van het e-mailadres. Staat dat domein al in Pax8, dan koppelt de app dat bestaande bedrijf.</div>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button><button className="btn p" disabled={!ok} onClick={maak}>Aanmaken in Pax8</button></div>
@@ -82,7 +82,7 @@ export function Pax8Kaart({ companyId, naam }) {
   return (
     <Card title="Pax8" icon={KeyRound}>
       {s.linked ? <><div><b>{s.linked.name}</b> <Chip k={s.linked.status === 'Active' ? 'g' : 'o'}>{s.linked.status === 'Active' ? 'actief' : s.linked.status}</Chip></div>
-        <div className="btns" style={{ marginTop: 8 }}><Btn s v="p" icon={ShoppingCart} onClick={() => { doorgeven.pax8 = { pax8Id: s.linked.id }; window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'pax8' } })); setTimeout(() => window.dispatchEvent(new CustomEvent('jd-naar', { detail: { pax8: 'bestellen' } })), 50); }}>Bestellen in Pax8</Btn></div></>
+        {s.canOrder && <div className="btns" style={{ marginTop: 8 }}><Btn s v="p" icon={ShoppingCart} onClick={() => { doorgeven.pax8 = { pax8Id: s.linked.id }; window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'pax8' } })); setTimeout(() => window.dispatchEvent(new CustomEvent('jd-naar', { detail: { pax8: 'bestellen' } })), 50); }}>Bestellen in Pax8</Btn></div>}</>
         : s.match ? <><div className="hint" style={{ marginTop: 0 }}>In Pax8 staat <b>{s.match.name}</b>, maar nog niet gekoppeld aan dit bedrijf.</div>
           <div className="btns"><Btn s onClick={koppel}>Koppelen</Btn><Btn s icon={Plus} onClick={async () => { if (await pax8BedrijfMaken({ autotaskCompanyId: companyId, naam })) laad(); }}>Toch nieuw aanmaken</Btn></div></>
           : <><div className="hint" style={{ marginTop: 0 }}>Dit bedrijf staat nog niet in Pax8.</div>

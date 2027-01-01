@@ -60,6 +60,7 @@ export default function EmailBeveiliging() {
 const TITEL = { dmarc: 'Geen DMARC-record', spf: 'Geen SPF-record', falen: 'Mail faalt DMARC', beleid: 'DMARC aanscherpen', dkim: 'DKIM aanzetten', dkimwarn: 'DKIM controleren', spfwarn: 'SPF-record verbeteren',
   rua: 'Geen DMARC-rapporten', verif: 'Domein verifiëren in EasyDMARC' };
 const VOLG = ['dmarc', 'spf', 'falen', 'beleid', 'dkim', 'dkimwarn', 'spfwarn', 'rua', 'verif'];
+const GEEN_ACTIE = ['basis', 'erft'];   // alleen uitleg bij het domein, niets te doen
 const LVL = { err: 0, warn: 1, info: 2 };
 const kopieer = (t) => navigator.clipboard.writeText(t).then(() => toast('Gekopieerd.', 'g')).catch(() => toast('Kopiëren lukte niet.', 'e'));
 const afzenders = (o, x, dagen) => openModal(() => (
@@ -75,19 +76,30 @@ function Dmarc() {
   const [open, setOpen] = useState({});
   const [instellen, setInstellen] = useState(false);
   const timer = useRef(null);
+  const bezig = useRef(0);   // mislukte pogingen op rij terwijl het ophalen nog loopt
   const laad = async (fresh, dg = dagen) => {
     clearTimeout(timer.current);
     try {
       const x = await api('dm.overzicht', { fresh: !!fresh, days: dg }, { quiet: true });
       setD(x);
+      bezig.current = x.busy ? 1 : 0;
       if (x.busy) timer.current = setTimeout(() => laad(false, dg), 2000);
-    } catch (e) { toast(e.message, 'e'); setD((o) => o || { configured: false }); }
+    } catch (e) {
+      if (bezig.current && bezig.current < 6) {   // een hapering tijdens het ophalen: blijven vragen, anders blijft het scherm op 'Bezig' staan
+        bezig.current += 1;
+        timer.current = setTimeout(() => laad(false, dg), 4000);
+        return;
+      }
+      bezig.current = 0;
+      toast(e.message, 'e');
+      setD((o) => (o?.configured ? { ...o, busy: false, error: e.message } : { configured: false, problem: e.message }));
+    }
   };
   useEffect(() => { laad(false); return () => clearTimeout(timer.current); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const orgs = useMemo(() => (d && d.orgs ? d.orgs.filter((o) => (filter === 'err' ? o.status === 'err' : filter === 'warn' ? o.status === 'warn' : filter === 'ok' ? o.status === 'ok' : true))
     .filter((o) => !q || `${o.name} ${o.domains.map((x) => x.domain).join(' ')}`.toLowerCase().includes(q.toLowerCase())) : []), [d, filter, q]);
   // Alle acties over alle klanten en domeinen, belangrijkste eerst
-  const acties = useMemo(() => (d?.orgs || []).flatMap((o) => o.domains.flatMap((x) => x.problems.filter((p) => p.code && p.code !== 'basis').map((p) => ({
+  const acties = useMemo(() => (d?.orgs || []).flatMap((o) => o.domains.flatMap((x) => x.problems.filter((p) => p.code && !GEEN_ACTIE.includes(p.code)).map((p) => ({
     key: `${o.id}|${x.domain}|${p.code}`, level: p.level, code: p.code, org: o.name,
     titel: p.code === 'falen' && x.failPct != null ? `${pc(x.failPct)} van de mail faalt DMARC` : TITEL[p.code] || p.text,
     waar: `${o.name} · ${x.domain}`, tekst: p.text, actie: p.action,
@@ -102,6 +114,9 @@ function Dmarc() {
     .sort((a, b) => LVL[a.level] - LVL[b.level] || VOLG.indexOf(a.code) - VOLG.indexOf(b.code) || a.org.localeCompare(b.org, 'nl')), [d]);
 
   if (!d) return <Loading text="E-mailbeveiliging openen..." />;
+  if (!d.configured && d.problem && !instellen) {
+    return <div><Msg kind="warn">{d.problem}</Msg><Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Opnieuw proberen</Btn></div>;
+  }
   if (!d.configured || instellen) {
     if (!d.admin || !instellen) return <div><Msg kind="info">E-mailbeveiliging is nog niet gekoppeld aan EasyDMARC. De directie koppelt dit bij Instellingen &gt; E-mailbeveiliging.</Msg></div>;
     return <div><Koppeling ingesteld={d.configured} onKlaar={() => { setInstellen(false); laad(true); }} onTerug={d.configured ? () => setInstellen(false) : null} /></div>;
@@ -198,7 +213,7 @@ function Domein({ x, dagen, direct = false }) {
       <div className="headrow">
         <div className="m"><h3 style={{ margin: 0 }}>{x.domain} <Chip k={ST[x.status][1]}>{ST[x.status][0]}</Chip>{x.type === 'parked' && <Chip k="mu">geparkeerd</Chip>}</h3>
           <div className="btns" style={{ marginTop: 6 }}>
-            <Chip k={POL[x.policy] || 'mu'}>DMARC: {x.policyText}</Chip>
+            <Chip k={POL[x.policy] || 'mu'}>DMARC: {x.policyText}{x.inherited ? ` (via ${x.inherited})` : ''}</Chip>
             {['spf', 'dkim'].map((k) => <Chip key={k} k={(REC[x[k]] || ['', 'mu'])[1]}>{k.toUpperCase()}: {(REC[x[k]] || [x[k]])[0]}</Chip>)}
           </div>
           {x.volume > 0 && (
@@ -223,6 +238,7 @@ function Afzenders({ afz }) {
   return (
     <div style={{ marginTop: 10 }}>
       {afz.error && <Msg kind="warn">{afz.error}</Msg>}
+      {afz.partial && <Msg kind="warn">Niet alle rapportregels konden worden opgehaald; de aantallen zijn een ondergrens. Kies een kortere periode voor het hele beeld.</Msg>}
       {!afz.error && !afz.senders.length && <Msg kind="ok">Geen falende afzenders gevonden in deze periode.</Msg>}
       {afz.senders.length > 0 && (
         <table>
@@ -238,9 +254,9 @@ function Afzenders({ afz }) {
 // Instellingen > E-mailbeveiliging
 export function DmarcKoppeling() {
   const [d, setD] = useState(null);
-  const laad = () => api('dm.status', {}, { quiet: true }).then(setD).catch(() => setD({}));
+  const laad = () => api('dm.status', {}, { quiet: true }).then(setD).catch((e) => setD({ problem: e.message }));
   useEffect(() => { laad(); }, []);
-  return d ? <Koppeling ingesteld={!!d.configured} onKlaar={laad} onTerug={null} /> : <Loading text="Koppeling ophalen..." />;
+  return d ? <>{d.problem && <Msg kind="warn">{d.problem}</Msg>}<Koppeling ingesteld={!!d.configured} onKlaar={laad} onTerug={null} /></> : <Loading text="Koppeling ophalen..." />;
 }
 
 function Koppeling({ ingesteld, onKlaar, onTerug }) {

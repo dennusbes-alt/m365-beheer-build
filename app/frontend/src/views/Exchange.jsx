@@ -134,7 +134,7 @@ async function qVrijgeven(ms, klaar) {
 async function qVerwijderen(ms, klaar) {
   if (!await ask(`${ms.length} bericht(en) definitief uit quarantaine verwijderen? Dit kan niet ongedaan worden gemaakt.`, 'Verwijderen', true)) return;
   const x = await act('quar.delete', { ids: ms.map((m) => m.id) }, { msg: 'Verwijderen...' });
-  if (x) { toast(`${x.ok} bericht(en) verwijderd.`, 'g'); klaar && klaar(); }
+  if (x) { toast(x.failed ? `${x.ok} verwijderd, ${x.failed} niet: ${(x.errors || []).join('; ')}` : `${x.ok} bericht(en) verwijderd.`, x.failed ? 'e' : 'g'); klaar && klaar(); }
 }
 const qBekijken = (m) => openModal((close) => <QVoorbeeld m={m} close={close} />, { wide: true });
 
@@ -227,7 +227,7 @@ function Quarantaine() {
           <div><label className="f">Van</label><input type="date" value={f.start} min={vandaag(30)} max={vandaag(0)} onChange={(e) => z('start')(e.target.value)} /></div>
           <div><label className="f">Tot en met</label><input type="date" value={f.end} min={vandaag(30)} max={vandaag(0)} onChange={(e) => z('end')(e.target.value)} /></div>
           <div><label className="f">Reden</label><select value={f.type} onChange={(e) => z('type')(e.target.value)}><option value="">Alle</option>
-            {Object.entries({ Spam: 'Spam', HighConfSpam: 'Spam (hoge zekerheid)', Bulk: 'Bulk', Phish: 'Phishing', HighConfPhish: 'Phishing (hoge zekerheid)', Malware: 'Malware', TransportRule: 'Transportregel' }).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
+            {Object.entries({ Spam: 'Spam', Bulk: 'Bulk', Phish: 'Phishing', HighConfPhish: 'Phishing (hoge zekerheid)', Malware: 'Malware', TransportRule: 'Transportregel' }).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
           <div><label className="f">Status</label><select value={f.status} onChange={(e) => z('status')(e.target.value)}><option value="">Alle</option>
             {Object.entries(Q_STATUS).slice(0, 4).map(([k, v]) => <option key={k} value={k}>{v[0]}</option>)}</select></div>
           <div className="n"><Btn v="p" icon={Search} onClick={zoek} disabled={bezig}>Zoeken</Btn></div>
@@ -278,7 +278,7 @@ function Regels() {
         <tbody>{d.map((r) => (
           <tr key={r.id}>
             <td style={{ width: 70 }}><input type="number" min={0} defaultValue={r.priority} style={{ width: 60 }}
-              onBlur={(e) => { if (String(e.target.value) !== String(r.priority)) act('rules.set', { id: r.id, priority: e.target.value }).then(laad); }} /></td>
+              onBlur={(e) => { const el = e.target; if (el.value !== '' && el.value !== String(r.priority)) act('rules.set', { id: r.id, priority: el.value }).then((x) => { if (x) laad(); else el.value = r.priority; }); }} /></td>
             <td className="sk"><b>{r.name}</b><small className="pre">{r.desc}</small></td>
             <td>{r.state === 'Enabled' ? <Chip k="g">Aan</Chip> : <Chip k="mu">Uit</Chip>}{r.mode && r.mode !== 'Enforce' && <> <Chip k="o">{r.mode === 'Audit' ? 'Test' : r.mode}</Chip></>}</td>
             <td className="r"><div className="btns" style={{ justifyContent: 'flex-end' }}>

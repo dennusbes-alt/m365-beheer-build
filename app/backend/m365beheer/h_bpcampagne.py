@@ -11,12 +11,13 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 import uuid
 from datetime import date, datetime, timedelta
 
 from .clients import ApiFout
 from .context import Ctx, api
-from .h_backup import GEDEELD, _zet_auth
+from .h_backup import GEDEELD, Botsing, _zet_auth
 
 _lock = threading.Lock()
 SLEUTEL = 'bullphish-plan'
@@ -26,16 +27,33 @@ ADRES = re.compile(r'^[^@\s]+@[^@\s]+\.[a-z]{2,}$', re.I)
 STOP = {'de', 'het', 'een', 'en', 'van', 'voor', 'the', 'a', 'an', 'of', 'to', 'and', 'campaign', 'campagne', 'training', 'phishing', 'test'}
 
 
-def _lees(vers: bool = False) -> list[dict]:
-    w = GEDEELD.lees_raw(SLEUTEL, 0 if vers else 60)
+def _vorm(w) -> list[dict]:
     try:
         return list((json.loads(w) if w else {}).get('items') or [])
-    except ValueError:
-        return []
+    except (ValueError, AttributeError):   # nooit als lege planning verder: de eerstvolgende wijziging zou dan alles overschrijven
+        raise ApiFout('De campagneplanning in de gedeelde opslag is beschadigd en kan niet gelezen worden. Er is niets gewijzigd.') from None
 
 
-def _schrijf(items: list[dict]) -> None:
-    GEDEELD.schrijf_raw(SLEUTEL, json.dumps({'items': items}))
+def _lees(vers: bool = False) -> list[dict]:
+    w = GEDEELD.lees_raw(SLEUTEL, 0 if vers else 60)
+    if w is None and GEDEELD.fout:
+        raise ApiFout(f'De campagneplanning kon niet worden gelezen: {GEDEELD.fout}')
+    return _vorm(w)
+
+
+def _wijzig(fn):
+    """Planning vers lezen, fn(items) geeft (nieuwe items, uitkomst), en bewaren met versiecontrole: plande een collega er net tussendoor, dan
+    opnieuw met zijn planning erbij."""
+    with _lock:
+        for poging in range(6):
+            w, tag = GEDEELD.lees_vers_tag(SLEUTEL)
+            items, uit = fn(_vorm(w))
+            try:
+                GEDEELD.schrijf_als(SLEUTEL, json.dumps({'items': items}), tag)
+                return uit
+            except Botsing:
+                time.sleep(0.2 * (poging + 1))
+    raise ApiFout('De planning werd steeds tegelijk door een collega gewijzigd. Probeer het zo opnieuw.')
 
 
 def _plus_maanden(d: date, n: int) -> date:
@@ -174,8 +192,8 @@ def bp_plan_opslaan(c: Ctx, b: dict) -> dict:
     if mode == 'group' and not str(r.get('group') or '').strip():
         raise ApiFout('Vul de naam van de groep in BullPhish in.')
     nu = datetime.now().strftime('%Y-%m-%d %H:%M')
-    with _lock:
-        items = _lees(True)
+
+    def fn(items):
         oud = next((p for p in items if p.get('id') == x.get('id')), None) if x.get('id') else None
         item = {**(oud or {'id': uuid.uuid4().hex[:12], 'createdBy': _ik(c), 'created': nu, 'setup': []}),
                 'key': key, 'company': str(x.get('company') or key)[:160], 'companyId': x.get('companyId'), 'tid': x.get('tid') or '',
@@ -183,8 +201,8 @@ def bp_plan_opslaan(c: Ctx, b: dict) -> dict:
                 'start': x['start'], 'time': str(x.get('time') or '09:00')[:5], 'repeat': x.get('repeat') or 'once',
                 'count': max(0, min(int(x.get('count') or 0), 60)), 'note': str(x.get('note') or '')[:2000], 'active': x.get('active', True) is not False,
                 'updatedBy': _ik(c), 'updated': nu}
-        items = [p for p in items if p.get('id') != item['id']] + [item]
-        _schrijf(items)
+        return [p for p in items if p.get('id') != item['id']] + [item], (item, oud)
+    item, oud = _wijzig(fn)
     c.L(f"BullPhish ID: campagne '{naam}' voor {item['company']} {'bijgewerkt' if oud else 'gepland'} ({HERHAAL[item['repeat']][1].lower()}, vanaf {item['start']}).")
     return {'item': verrijk(item)}
 
@@ -192,12 +210,13 @@ def bp_plan_opslaan(c: Ctx, b: dict) -> dict:
 @api('bp.plan.weg')
 def bp_plan_weg(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
-    with _lock:
-        items = _lees(True)
+
+    def fn(items):
         weg = next((p for p in items if p.get('id') == b.get('id')), None)
         if not weg:
             raise ApiFout('Deze campagne bestaat niet meer.')
-        _schrijf([p for p in items if p.get('id') != b.get('id')])
+        return [p for p in items if p.get('id') != b.get('id')], weg
+    weg = _wijzig(fn)
     c.L(f"BullPhish ID: campagne '{weg.get('name')}' voor {weg.get('company')} uit de planning gehaald (niet in BullPhish zelf).")
     return {}
 
@@ -206,8 +225,8 @@ def bp_plan_weg(c: Ctx, b: dict) -> dict:
 def bp_plan_ingericht(c: Ctx, b: dict) -> dict:
     """{id, rounds[], on}: rondes markeren als (niet) ingericht in BullPhish."""
     _zet_auth(c)
-    with _lock:
-        items = _lees(True)
+
+    def fn(items):
         p = next((p for p in items if p.get('id') == b.get('id')), None)
         if not p:
             raise ApiFout('Deze campagne bestaat niet meer.')
@@ -215,5 +234,5 @@ def bp_plan_ingericht(c: Ctx, b: dict) -> dict:
         for r in b.get('rounds') or []:
             (s.add if b.get('on', True) else s.discard)(str(r)[:10])
         p['setup'] = sorted(s)[-60:]
-        _schrijf(items)
-    return {'item': verrijk(p)}
+        return items, p
+    return {'item': verrijk(_wijzig(fn))}

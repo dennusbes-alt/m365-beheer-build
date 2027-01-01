@@ -78,7 +78,7 @@ def maak_pdf(k: dict, dagen: str, door: str = '') -> bytes:   # dagen = periode 
     datums = [l['date'] for l in k['lines'] if l['date']]
     periode = f"{_datum(min(datums))} t/m {_datum(max(datums))}" if datums else '-'
     p.cell(B, 5.5, f"Periode werkzaamheden: {periode}   |   {_uur(k['hours'])} uur   |   {len(k['tickets'])} ticket(s)", new_x='LMARGIN', new_y='NEXT')
-    if k.get('approved') and k['approved'].get('by'):
+    if k.get('approved') and k['approved'].get('by') and not k['approved'].get('changed'):   # vervallen goedkeuring niet vermelden
         a = k['approved']
         p.cell(B, 5.5, f"Goedgekeurd door {a.get('by') or '-'} op {str(a.get('at') or '').replace('T', ' ')}", new_x='LMARGIN', new_y='NEXT')
     p.ln(4)

@@ -17,16 +17,47 @@ log = logging.getLogger('m365beheer')
 SLEUTEL = 'labelplan-tenant'
 
 
-def bewaar(tid: str, pl: dict) -> None:
+def bewaar(tid: str, pl: dict, mis: dict | None = None) -> None:
+    """`mis` = wat Microsoft bij het toepassen niet overnam ({label-id: [wat]}); zonder `mis` blijft staan wat er al bekend was."""
     from .h_backup import GEDEELD
     try:
         d = GEDEELD.lees_json(SLEUTEL, 0)   # v2.161.12: lees_raw geeft tekst; daardoor werd alles van andere klanten overschreven
         d = d if isinstance(d, dict) else {}
-        d[str(tid)] = {'plan': {k: pl.get(k) for k in ('labels', 'settings', 'rollout', 'profile') if pl.get(k) is not None},
+        mis = (d.get(str(tid)) or {}).get('mis') or {} if mis is None else mis
+        d[str(tid)] = {**({'mis': mis} if mis else {}), 'plan': {k: pl.get(k) for k in ('labels', 'settings', 'rollout', 'profile') if pl.get(k) is not None},
                        'at': datetime.now().strftime('%Y-%m-%d %H:%M')}
         GEDEELD.schrijf_raw(SLEUTEL, d)
     except Exception as e:  # noqa: BLE001 - bewaren is extra
         log.info('Labelplan per tenant bewaren: %s', e)
+
+
+def niet_overgenomen(tid: str) -> dict:
+    """{label-id: [wat Microsoft bij het toepassen niet overnam]}: de markering of versleuteling die in het plan stond."""
+    from .h_backup import GEDEELD
+    try:
+        d = GEDEELD.lees_json(SLEUTEL, 300)
+        return ((d.get(str(tid)) if isinstance(d, dict) else None) or {}).get('mis') or {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def zet_niet_overgenomen(tid: str, guid: str, mis: list[str]) -> None:
+    """Na het los opslaan van een label: de stand van dat ene label bijwerken (alleen als er iets verandert)."""
+    from .h_backup import GEDEELD
+    guid = str(guid or '').lower()
+    try:
+        d = GEDEELD.lees_json(SLEUTEL, 0)
+        d = d if isinstance(d, dict) else {}
+        x = dict(d.get(str(tid)) or {})
+        oud = dict(x.get('mis') or {})
+        nieuw = {k: v for k, v in oud.items() if k != guid}
+        if mis and guid:
+            nieuw[guid] = mis
+        if nieuw != oud:
+            d[str(tid)] = {**x, 'mis': nieuw}
+            GEDEELD.schrijf_raw(SLEUTEL, d)
+    except Exception as e:  # noqa: BLE001 - extra informatie voor de meting
+        log.info('Niet overgenomen labelonderdelen bewaren: %s', e)
 
 
 def van(tid: str) -> dict | None:

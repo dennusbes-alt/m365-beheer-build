@@ -643,7 +643,7 @@ def _anderen(c: Ctx, dc: list, sc: list) -> list[dict]:
 
 
 def _basis(c: Ctx) -> dict:
-    r = parallel({'sku': lambda: c.g.all('/subscribedSkus'), 'dc': lambda: c.g.all(DC + '?$expand=assignments'), 'sc': lambda: c.g.all(SC + '?$expand=assignments&$top=100'),
+    r = parallel({'dc': lambda: c.g.all(DC + '?$expand=assignments'), 'sc': lambda: c.g.all(SC + '?$expand=assignments&$top=100'),
                   'scr': lambda: c.g.all(SCRIPTS + '?$select=id,displayName'), 'dev': lambda: _computers(c)})
     for x in r.values():
         if isinstance(x, Exception):
@@ -688,9 +688,9 @@ def _een_stand(c: Ctx, k: dict, dev: dict, entra: dict) -> dict:
 
 
 def _stand(c: Ctx) -> dict:
-    f = _basis(c)
-    if not K._licentie(f['sku'])['intune']:
+    if not K._licentie(c.g.all('/subscribedSkus'))['intune']:   # eerst de licentie: zonder Intune weigert Microsoft de rest van de vragen
         return {'intune': False, 'kiosks': [], 'others': [], 'computers': 0}
+    f = _basis(c)
     ks = _kiosken(c, f)
     entra = _entra(c) if ks else {}
     dev = {str(d.get('azureADDeviceId') or '').lower(): d for d in f['dev']}

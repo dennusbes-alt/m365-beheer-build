@@ -1,6 +1,6 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, useLayoutEffect } from 'react';
 import { KlusDock } from './Klus.jsx';
-import { ClipboardCheck, Tag, LockKeyhole, Megaphone, Network, Headset, CalendarCheck, Printer, FileKey2, Blocks, ArrowLeftRight, Building2, CalendarDays, Download, History, KeyRound, LayoutGrid, MonitorSmartphone, ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings, GraduationCap, MonitorUp, CheckIcon, Presentation } from 'lucide-react';
+import { FileSearch, ClipboardCheck, Tag, LockKeyhole, Megaphone, Network, Headset, CalendarCheck, Printer, FileKey2, Blocks, ArrowLeftRight, Building2, CalendarDays, Download, History, KeyRound, LayoutGrid, MonitorSmartphone, ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings, GraduationCap, MonitorUp, CheckIcon, Presentation, TabletSmartphone } from 'lucide-react';
 import logoWit from './assets/logo-wit.png';   // v2.161: inlogscherm in het Justdata-donkerblauw (zoals het tv-aanmeldscherm)
 import { act, api, bye, kijkOpen, ping, setTenant, startOpen } from './api.js';
 import { Msg, Overlays, ask, busyText, openModal, toast } from './overlays.jsx';
@@ -35,12 +35,12 @@ const START_IMPORTS = {
   documentatie: () => import('./Documentatie.jsx'), voorraad: () => import('./Voorraad.jsx'), backup: () => import('./Backup.jsx'),
   dmarc: () => import('./Dmarc.jsx'), edr: () => import('./Edr.jsx'), winupdates: () => import('./WinUpdates.jsx'), unifi: () => import('./Unifi.jsx'), siem: () => import('./Siem.jsx'), darkweb: () => import('./DarkWeb.jsx'), bullphish: () => import('./BullPhish.jsx'), sales: () => import('./Sales.jsx'), management: () => import('./Management.jsx'),
   facturatie: () => import('./Facturatie.jsx'), pax8: () => import('./Pax8Inkoop.jsx'), instellingen: () => import('./Instellingen.jsx'), declaraties: () => import('./Declaraties.jsx'), wachtwoord: () => import('./Wachtwoordmanager.jsx'),
-  baselines: () => import('./Baselines.jsx'),
+  baselines: () => import('./Baselines.jsx'), controle: () => import('./Controle.jsx'),
   timesheet: () => import('./Timesheet.jsx'), rmm: () => import('./Rmm.jsx').then((m) => ({ default: m.Apparaten })),
 };
 const [Servicedesk, Bedrijven, Projecten, Documentatie, Voorraad, Backup, Dmarc, Edr, Siem, DarkWeb, BullPhish, Sales, Management, Facturatie, Instellingen, Declaraties, Pax8Inkoop, Unifi, WinUpdates, Wachtwoordmanager] =
   ['servicedesk', 'bedrijven', 'projecten', 'documentatie', 'voorraad', 'backup', 'dmarc', 'edr', 'siem', 'darkweb', 'bullphish', 'sales', 'management', 'facturatie', 'instellingen', 'declaraties', 'pax8', 'unifi', 'winupdates', 'wachtwoord'].map((k) => lazy(START_IMPORTS[k]));
-const [TimesheetStart, RmmStart, Baselines] = ['timesheet', 'rmm', 'baselines'].map((k) => lazy(START_IMPORTS[k]));   // v2.157: eigen plek in het menu (was een tabblad van Servicedesk)
+const [TimesheetStart, RmmStart, Baselines, Controle] = ['timesheet', 'rmm', 'baselines', 'controle'].map((k) => lazy(START_IMPORTS[k]));   // v2.157: eigen plek in het menu (was een tabblad van Servicedesk)
 // Onderdelen die vroeger een Servicedesk-tabblad waren: oude links (meldingen, zoekfuncties, koppelingen) gaan naar de nieuwe plek
 const SD_NAAR_START = { timesheet: 'timesheet', apparaten: 'rmm' };
 const ServicedeskIcon = Headset;
@@ -70,11 +70,13 @@ const VIEW_IMPORTS = [
 ];
 const [Gebruikers, NieuweGebruiker, UitDienst, Licenties, Agenda, Groepen, Opruimen, Apparaten, Authenticatie, ExchangeView, Bedreiging, SharePoint, Autopilot, Domeinen, MigratieView, Health, Huisstijl, Automatisering, Afwezig, SecureScore, ComplianceApparaten, ComplianceGebruikers, CopilotView, Nen7510, ArchiefView] =
   VIEW_IMPORTS.map((f) => lazy(f));
+const Auditlog = lazy(() => import('./views/M365Extra.jsx'));
 const intune = () => import('./views/Intune.jsx');
 VIEW_IMPORTS.push(intune);
 const Standaardinrichting = lazy(() => import('./views/Standaard.jsx'));
 const MacStandaard = lazy(() => import('./views/MacStandaard.jsx'));
 const Kiosk = lazy(() => import('./views/Kiosk.jsx'));
+const Tablets = lazy(() => import('./views/Tablets.jsx'));
 const M365Standaard = lazy(() => import('./views/M365Standaard.jsx'));
 const Hardening = lazy(() => import('./views/Hardening.jsx'));
 const LabelsView = lazy(() => import('./views/Labels.jsx'));
@@ -131,6 +133,7 @@ const MENU = [
     ['istandaard', 'Standaardinrichting', ClipboardCheck, Standaardinrichting],
     ['macstandaard', 'Standaardinrichting Mac', Laptop, MacStandaard],
     ['kiosk', 'Kioskcomputers', Presentation, Kiosk],
+    ['tablets', 'Android-tablets', TabletSmartphone, Tablets],
     ['apparaten', 'Apparaten (Intune)', MonitorSmartphone, Apparaten],
     ['autopilot', 'Autopilot', Rocket, Autopilot],
     ['iprofielen', 'Configuratieprofielen', SlidersHorizontal, Profielen],
@@ -140,6 +143,7 @@ const MENU = [
     ['print', 'Universal Print', Printer, Printen],
   ]],
   ['Compliance', [
+    ['auditlog', 'Auditlog', FileSearch, Auditlog],
     ['securescore', 'Secure Score', ShieldHalf, SecureScore],
     ['capparaten', 'Apparaten', Laptop, ComplianceApparaten],
     ['cgebruikers', 'Gebruikers en MFA', UserCheck, ComplianceGebruikers],
@@ -165,7 +169,7 @@ const VOORAF = {
   users: [['users'], ['skus']], nieuw: [['users'], ['skus'], ['groups.list', { fresh: false }], ['shared.list']], uit: [['users']],
   lic: [['skus'], ['users']], auth: [['auth.methods']], ca: [['ca.list']], print: [['print.overzicht']], appreg: [['apps.list']], entapps: [['apps.list']], domeinen: [['dom.list']], agenda: [['cal.mailboxes']],
   groepen: [['groups.list', { fresh: false }]], sharepoint: [['sp.sites', { fresh: false }]], bedreiging: [['threat.list', { kind: 'spam' }]], opruim: [['skus'], ['inactive', { days: 90 }]],
-  istandaard: [['std.stand', { fresh: false }]], macstandaard: [['mstd.stand', { fresh: false }]], kiosk: [['kiosk.stand', { fresh: false }]], apparaten: [['dev.list', { fresh: false }]], autopilot: [['ap.list', { fresh: false }]], iprofielen: [['in.profiles', { fresh: false }]], iapps: [['in.apps', { fresh: false }]], iinschrijving: [['in.enroll', { fresh: false }]], migratie: [['mig.batches']],
+  istandaard: [['std.stand', { fresh: false }]], macstandaard: [['mstd.stand', { fresh: false }]], kiosk: [['kiosk.stand', { fresh: false }]], tablets: [['tablet.stand', { fresh: false }]], apparaten: [['dev.list', { fresh: false }]], autopilot: [['ap.list', { fresh: false }]], iprofielen: [['in.profiles', { fresh: false }]], iapps: [['in.apps', { fresh: false }]], iinschrijving: [['in.enroll', { fresh: false }]], migratie: [['mig.batches']],
   health: [['health.overview']], huisstijl: [['brand.get']], automatisering: [['auto.blokken'], ['auto.lijst']],
   afwezig: [['users'], ['shared.list']], securescore: [['ss.list']], capparaten: [['cd.devices']], cgebruikers: [['cu.users']], copilot: [['rd.copilot']], archief: [['ret.list']], nen7510: [['rd.nen']], cstandaard: [['cstd.stand', { profile: 'nen', fresh: false }]], hardening: [['th.catalogus'], ['th.stand']], labels: [['lab.stand']], printers: [['prt.status', { fresh: false }]], aibeheer: [['ai.stand']],
 };
@@ -291,7 +295,7 @@ export default function App() {
   // Meldingen van nieuwe servicedesktickets (alleen voor de triage-verantwoordelijken; de backend zegt of je dat bent)
   const meldingen = useMeldingen(justdata);
   const [eerste0, setEersteState] = useState('dashboard');   // start altijd op Mijn dag (persoonlijk dashboard)
-  const eerste = alleenAdm ? (['facturatie', 'voorraad'].includes(eerste0) ? eerste0 : 'declaraties') : eerste0 === 'dashboard' && !justdata ? 'technisch' : eerste0;
+  const eerste = alleenAdm ? (['facturatie', 'voorraad', 'controle'].includes(eerste0) ? eerste0 : 'declaraties') : eerste0 === 'dashboard' && !justdata ? 'technisch' : eerste0;
   const setEerste = (v) => { setEersteState(v); try { localStorage.setItem('m365-eerste', v); } catch { /* geen opslag */ } };
   const [info, setInfo] = useState(null);
   const [view, setView] = useState('users');
@@ -300,6 +304,8 @@ export default function App() {
   const [versie, setVersie] = useState('');
   const [update, setUpdate] = useState(null);
   const [ververst, setVerversen] = useState(false);
+  // een ander scherm begint altijd bovenaan (anders mis je wat daar staat, zoals een waarschuwing)
+  useLayoutEffect(() => { document.querySelectorAll('.shell-inhoud, .body, .main').forEach((e) => { e.scrollTop = 0; }); }, [eerste0, view, fase, gen]);
 
   useEffect(() => {   // verversen (Ctrl+R / F5): terug naar dit scherm
     zetScherm(fase === 'app' && info?.tenantId ? `m365:${info.tenantId}:${view}` : fase === 'klanten' ? `start:${eerste}` : '');
@@ -426,7 +432,11 @@ export default function App() {
       if (doorgeven.naKlant) { const f = doorgeven.naKlant; delete doorgeven.naKlant; f(); }
       return true;
     }
-    if (info && info.tenantId) act('at.boek', { tid: info.tenantId, wissel: true }, { quiet: true, nobusy: true, tenant: info.tenantId });
+    if (info && info.tenantId) {
+      api('at.boek', { tid: info.tenantId, wissel: true }, { quiet: true, nobusy: true, tenant: info.tenantId })
+        .then((r) => { if (r?.wacht) toast(`${r.wacht} actie(s) bij ${r.klant || 'de vorige klant'} wachten nog op een ticket. Kies dat in de ticketbalk van die klant.`, 'o'); })
+        .catch((e) => toast(`De acties bij de vorige klant zijn nog niet geboekt (ze blijven bewaard): ${e.message}`, 'e'));
+    }
     const eerste = k.access === false;
     const kop = eerste ? `Toegang regelen bij ${k.name}` : `Verbinden met ${k.name}`;
     // Voortgang per stap tonen terwijl de backend de klant opent (GDAP-toewijzing, wachten op Microsoft, koppelen)
@@ -583,7 +593,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
 
   // Zoekbalk bovenin: schermen van de klant (alleen als er een klant open is), tabbladen van het startscherm, klanten, gegevens, tickets
   const starttabs = [['technisch', 'Microsoft 365 beheer (klantenoverzicht)', Wrench], ...(justdata ? [['servicedesk', 'Servicedesk', ServicedeskIcon], ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck]] : []),
-    ...(justdata ? [['projecten', 'Projecten', BriefcaseBusiness], ['timesheet', 'Timesheet', CalendarClock], ['rmm', 'Computers (Datto RMM)', MonitorSmartphone], ['documentatie', 'Documentatie', BookOpen], ['voorraad', 'Voorraad', Package]] : []), ...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata && pax8Inkoop ? [['pax8', 'Pax8 (licenties bestellen)', KeyRound]] : []),
+    ...(justdata ? [['projecten', 'Projecten', BriefcaseBusiness], ['timesheet', 'Timesheet', CalendarClock], ['rmm', 'Computers (Datto RMM)', MonitorSmartphone], ['documentatie', 'Documentatie', BookOpen], ['voorraad', 'Voorraad', Package], ['controle', 'Controle (afwijkingen, kwaliteit, logboek)', ClipboardCheck]] : []), ...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata && pax8Inkoop ? [['pax8', 'Pax8 (licenties bestellen)', KeyRound]] : []),
     ...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(justdata && appBeheer ? [['instellingen', 'Instellingen', Settings]] : [])];
   // Bel bovenin: nieuwe tickets in de servicedeskqueue die nog niemand heeft opgepakt (triage)
   const naarL1 = () => { zetTab('servicedesk', 'l1'); try { localStorage.setItem('sd.tab', 'l1'); } catch { /* geen opslag */ } setEerste('servicedesk'); setFase('klanten'); };
@@ -600,6 +610,8 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     setFase('klanten');
     if (x.go === 'voorraad' && !x.ticketId) { setEerste('voorraad'); return; }
     if (x.go === 'siem' || x.go === 'darkweb' || x.go === 'baselines') { setEerste(x.go); return; }
+    if (x.go === 'afwijkingen' || x.go === 'periodiek') { zetTab('controle', x.go); setEerste('controle'); setTimeout(() => window.dispatchEvent(new CustomEvent('jd-controle', { detail: x.go })), 0); return; }
+    if (x.go === 'facturatie') { zetTab('facturatie', 'maand'); setEerste('facturatie'); return; }
     if (x.go === 'draytek' || x.go === 'orbi' || x.go === 'pfsense') { localStorage.setItem('net.soort', x.go); window.dispatchEvent(new CustomEvent('jd-net', { detail: x.go })); setEerste('unifi'); return; }
     if (x.go === 'offertes') { doorgeven.offerte = x.offerId || null; }
     if (x.go === 'bedrijf' && x.companyId != null) { openBedrijf(x.companyId, 'contracten'); return; }
@@ -621,6 +633,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
       setFase('klanten');
       if (x.sd) { zetTab('servicedesk', x.sd); try { localStorage.setItem('sd.tab', x.sd); } catch { /* geen opslag */ } }
       if (x.project) { doorgeven.project = x.project; setProjectGen((g) => g + 1); }
+      if (x.deel) zetTab(x.tab, x.deel);   // bijv. Controle > Tickets zonder uren, Facturatie > Maand afsluiten
       setEerste(x.tab);
       if (x.sd) setTimeout(() => window.dispatchEvent(new CustomEvent('jd-naar', { detail: { tab: x.sd } })), 0);
     };
@@ -635,7 +648,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     ...(info ? MENU.flatMap(([g, items]) => items.map(([k, l, I]) => ({ key: k, label: l, group: `${g} · ${info.tenant}`, icon: I, run: () => { setView(k); setFase('app'); } }))) : []),
   ];
   // Alle functies uit functies.js: startscherm-onderdelen alleen als je ze mag zien; functies bij een klant vragen eerst om een klant
-  const startMag = { timesheet: justdata, rmm: justdata, dashboard: justdata, technisch: true, servicedesk: justdata, bedrijven: justdata, projecten: justdata, documentatie: justdata, voorraad: justdata, sales: justdata && sales, backup: justdata, dmarc: justdata, edr: justdata, unifi: justdata, siem: justdata, darkweb: justdata, bullphish: justdata, baselines: justdata, management: justdata && directie, facturatie: justdata && billing, instellingen: justdata && directie, declaraties: justdata && (administratie || directie) };
+  const startMag = { timesheet: justdata, rmm: justdata, dashboard: justdata, technisch: true, servicedesk: justdata, bedrijven: justdata, projecten: justdata, documentatie: justdata, voorraad: justdata, sales: justdata && sales, backup: justdata, dmarc: justdata, edr: justdata, unifi: justdata, siem: justdata, darkweb: justdata, bullphish: justdata, baselines: justdata, management: justdata && directie, facturatie: justdata && billing, instellingen: justdata && directie, controle: justdata, declaraties: justdata && (administratie || directie) };
   const menuIcoon = Object.fromEntries(MENU.flatMap(([, items]) => items.map(([k, , I]) => [k, I])));
   const menuNaam = Object.fromEntries(MENU.flatMap(([g, items]) => items.map(([k, l]) => [k, `${g} › ${l}`])));
   const functies = FUNCTIES.filter((f) => !f.v.startsWith('start:') || startMag[f.v.slice(6)]).map((f, i) => {
@@ -661,14 +674,14 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
   );
 
   // Zijbalk: menugroepen met alleen de onderdelen waarvoor je rechten hebt (zelfde voorwaarden als de schermen hieronder)
-  const groepen = alleenAdm ? [['Administratie', [['facturatie', 'Facturatie', Receipt], ['voorraad', 'Voorraad', Package], ['declaraties', 'Declaraties', Receipt]]]] : [
+  const groepen = alleenAdm ? [['Administratie', [['facturatie', 'Facturatie', Receipt], ['voorraad', 'Voorraad', Package], ['declaraties', 'Declaraties', Receipt], ['controle', 'Controle', ClipboardCheck]]]] : [
     // v2.157: ingedeeld naar wat je komt doen (mijn werk, een klant, gezondheid van omgevingen, dreigingen, geld), niet naar koppeling of leverancier
     ['Mijn werk', [...(justdata ? [['dashboard', 'Mijn dag', CalendarCheck], ['servicedesk', 'Servicedesk', ServicedeskIcon], ['projecten', 'Projecten', BriefcaseBusiness], ['timesheet', 'Timesheet', CalendarClock]] : [])]],
     ['Klanten', [...(justdata ? [['bedrijven', 'Bedrijven', Building2]] : []), ['technisch', 'Microsoft 365 beheer', Wrench], ...(justdata ? [['rmm', 'Computers (Datto RMM)', MonitorSmartphone], ['documentatie', 'Documentatie', BookOpen], ['wachtwoord', 'Wachtwoordmanager', LockKeyhole]] : [])]],
-    ['Bewaking', justdata ? [['backup', 'Back-up', DatabaseBackup], ['winupdates', 'Windows-updates', MonitorUp], ['unifi', 'Netwerk', Network]] : []],
+    ['Bewaking', justdata ? [['backup', 'Back-up', DatabaseBackup], ['winupdates', 'Patchbeheer', MonitorUp], ['unifi', 'Netwerk', Network]] : []],
     ['Beveiliging', justdata ? [['baselines', 'Baselines', ShieldCheck], ['edr', 'Datto EDR', ShieldAlert], ['dmarc', 'E-mailbeveiliging', MailCheck], ['siem', 'Kaseya SIEM', ShieldHalf], ['darkweb', 'Dark Web ID', KeyRound], ['bullphish', 'BullPhish ID', GraduationCap]] : []],
     ['Commercieel', [...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata && pax8Inkoop ? [['pax8', 'Pax8', KeyRound]] : []), ...(justdata ? [['voorraad', 'Voorraad', Package]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(justdata && (administratie || directie) ? [['declaraties', 'Declaraties', Receipt]] : [])]],
-    ['Beheer', [...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && appBeheer ? [['instellingen', 'Instellingen', Settings]] : [])]],
+    ['Beheer', [...(justdata ? [['controle', 'Controle', ClipboardCheck]] : []), ...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && appBeheer ? [['instellingen', 'Instellingen', Settings]] : [])]],
   ];
   const labelVan = Object.fromEntries(groepen.flatMap(([g, t]) => t.map(([k, l]) => [k, [g, l]])));
   const naarStart = (k) => { setEerste(k); setFase('klanten'); };
@@ -704,8 +717,9 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
           {balk && <div className="klanten" style={{ paddingBottom: 0 }}>{balk}</div>}
           <Foutgrens sleutel={`start:${eerste}:${ververst}`}>
           <Suspense fallback={<Loading text="Openen..." />}>
-          {alleenAdm ? (eerste === 'facturatie' ? <Facturatie /> : eerste === 'voorraad' ? <Voorraad /> : <Declaraties />)
+          {alleenAdm ? (eerste === 'facturatie' ? <Facturatie zonderProjecten /> : eerste === 'voorraad' ? <Voorraad /> : eerste === 'controle' ? <Controle /> : <Declaraties />)
             : eerste === 'declaraties' && justdata && (administratie || directie) ? <Declaraties />
+            : eerste === 'controle' && justdata ? <Controle />
             : !klanten ? <Loading text="Klanten ophalen..." />
             : eerste === 'servicedesk' && justdata ? <Servicedesk />
             : eerste === 'dashboard' && justdata ? <Dashboard />

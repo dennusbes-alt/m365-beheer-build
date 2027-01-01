@@ -73,6 +73,27 @@ def _post_kind(at, ouder: str, oid: int, kind: str, los: str, body: dict) -> dic
         return at.req('POST', los, body)
 
 
+def eis_klant(at, company: int) -> None:
+    """Autotask maakt alleen contracten voor een actief bedrijf van het type Customer. Vooraf controleren, met een duidelijke melding;
+    de app wijzigt het bedrijfstype hier nooit zelf. Niet te lezen = doorgaan (Autotask beslist)."""
+    try:
+        x = (at.req('GET', f'Companies/{int(company)}') or {}).get('item') or {}
+        soorten = {str(p.get('value')): str(p.get('label') or '') for p in at.picklists('Companies').get('companyType', [])}
+    except ApiFout as e:
+        log.info('Bedrijf %s controleren voor een contract: %s', company, str(e)[:120])
+        return
+    naam, soort_ = x.get('companyName') or 'Dit bedrijf', soorten.get(str(x.get('companyType')), '')
+    if x and x.get('isActive') in (False, 0):
+        raise ApiFout(f'{naam} staat in Autotask op inactief. Maak het bedrijf eerst actief; er is nog niets aangemaakt.')
+    if int(company) and soort_ and not re.search(r'customer|klant', soort_, re.I):   # bedrijf 0 = Justdata zelf
+        raise ApiFout(f"{naam} is in Autotask nog geen klant ({soort_}), en dan kan er geen contract komen. "
+                      + ('Maak de prospect eerst klant (Sales, bij de kans).' if re.search(r'prospect|lead', soort_, re.I) else 'Zet het bedrijfstype eerst op Customer.')
+                      + ' Er is nog niets aangemaakt.')
+
+
+_LOS: dict = {}   # vaste prijs-contracten waarvan het ticket niet lukte: bij opnieuw proberen hergebruiken, nooit een tweede
+
+
 def vast_contract(at, company: int, naam: str, bedrag: float, uren: float, start: datetime | None = None, maanden: int = 3,
                   omschrijving: str = '', kans: int | None = None, drager: tuple | None = None) -> dict:
     """Fixed Price-contract met één mijlpaal (de vaste prijs). Nooit het standaardcontract.
@@ -80,6 +101,7 @@ def vast_contract(at, company: int, naam: str, bedrag: float, uren: float, start
     Facturatie de vaste prijs pas na afronden toont, ook als dat ticket of project zelf op Time & Materials staat (audit C1)."""
     if bedrag <= 0:
         raise ApiFout('Vul de vaste prijs in.')
+    eis_klant(at, company)
     start = start or datetime.now(timezone.utc)
     body = {'companyID': int(company), 'contractName': naam[:100], 'contractType': soort(at, 'fixed'), 'status': _actief(at),
             'startDate': _iso(start), 'endDate': _iso(start + timedelta(days=31 * max(1, maanden))), 'isDefaultContract': False,
@@ -96,9 +118,11 @@ def vast_contract(at, company: int, naam: str, bedrag: float, uren: float, start
     if not cid:
         raise ApiFout('Autotask gaf geen contractnummer terug.')
     if kans:
-        k = _koppelingen(True)
-        k[str(int(kans))] = {'contractId': cid, 'at': datetime.now().isoformat(timespec='minutes')}
-        GEDEELD.schrijf_raw('sales-contracten', json.dumps(k, separators=(',', ':')))
+        from .h_afwijkingen import muteer
+        try:
+            muteer('sales-contracten', lambda k: k.update({str(int(kans)): {'contractId': cid, 'at': datetime.now().isoformat(timespec='minutes')}}))
+        except ApiFout as e:   # het contract is er al: de app vindt het ook terug via de kans of de titel (vast_van_kans)
+            log.info('Vaste prijs-contract %s bij kans %s niet onthouden: %s', cid, kans, e)
     from .h_prijzen import tarieven_op_contract
     tarieven_op_contract(at, int(cid))   # tarief per rol (L2 127,50, overige 75), zoals op elk contract waar Autotask dat toestaat
     mijl = {'contractID': cid, 'title': naam[:100], 'amount': round(float(bedrag), 2), 'dateDue': _iso(start), 'isInitialPayment': True,
@@ -262,6 +286,8 @@ def sa_contract_vast(c: Ctx, b: dict) -> dict:
     if not company:
         raise ApiFout('Kies de klant.')
     naam = str(b.get('name') or 'Vaste prijs').strip()
+    from .h_bedrijf import _bedrag
+    b.update(amount=_bedrag(b.get('amount'), 'Vaste prijs'), hours=_bedrag(b.get('hours'), 'Geschatte uren'))
     if b.get('opportunityId'):
         al = vast_van_kans(at, int(b['opportunityId']))['linked']
         if al:
@@ -269,16 +295,21 @@ def sa_contract_vast(c: Ctx, b: dict) -> dict:
     con = vast_contract(at, company, naam, float(b.get('amount') or 0), float(b.get('hours') or 0),
                         datetime.fromisoformat(str(b['start'])[:10]).replace(tzinfo=timezone.utc) if b.get('start') else None,
                         int(b.get('months') or 3), str(b.get('description') or ''), kans=int(b['opportunityId']) if b.get('opportunityId') else None)
-    project = None
+    project, fouten = None, []
+    if con.get('milestoneError'):   # zonder mijlpaal komt de vaste prijs nooit in Facturatie
+        fouten.append(f"de mijlpaal met de vaste prijs staat er nog niet op (voeg die toe in Autotask): {con['milestoneError']}")
     if b.get('opportunityId'):
         kid = int(b['opportunityId'])
-        p = at.query('Projects', [{'op': 'eq', 'field': 'opportunityID', 'value': kid}], ['id', 'projectName'], 1)
-        if p:
-            at.req('PATCH', 'Projects', {'id': p[0]['id'], 'contractID': con['id']})
-            project = p[0].get('projectName')
+        try:
+            p = at.query('Projects', [{'op': 'eq', 'field': 'opportunityID', 'value': kid}], ['id', 'projectName'], 1)
+            if p:
+                at.req('PATCH', 'Projects', {'id': p[0]['id'], 'contractID': con['id']})
+                project = p[0].get('projectName')
+        except ApiFout as e:   # het contract is er al: geen fout die tot een tweede contract leidt
+            fouten.append(f'het project is nog niet aan dit contract gekoppeld: {str(e)[:160]}')
     c.L(f"Vaste prijs-contract '{naam}' aangemaakt (€ {float(b.get('amount') or 0):.2f})" + (f", gekoppeld aan project {project}" if project else
                                                                                                 ', wordt gekoppeld aan het project van de kans' if b.get('opportunityId') else '') + '.')
-    return {'contract': con, 'project': project}
+    return {'contract': con, 'project': project, 'errors': fouten}
 
 
 @api('sa.vasteprijs')
@@ -297,6 +328,9 @@ def sa_vasteprijs(c: Ctx, b: dict) -> dict:
     titel = str(b.get('title') or '').strip()
     if not company or not titel:
         raise ApiFout('Kies de klant en vul het onderwerp in (bijv. Nieuwe computer).')
+    bedrag = float(b.get('amount') or 0)
+    if bedrag > 0:
+        eis_klant(at, company)   # vóór het aanmaken van producten
     regels = [x for x in (b.get('products') or []) if x.get('productId') or x.get('new') or x.get('orderId')]
     for x in regels:   # nieuwe producten eerst aanmaken
         if x.get('new') and not x.get('productId'):
@@ -314,7 +348,6 @@ def sa_vasteprijs(c: Ctx, b: dict) -> dict:
             raise ApiFout('Een gekozen bestelling staat niet meer op de lijst (ververs).')
         if x.get('productId') and int(x['productId']) not in prods:
             raise ApiFout('Een gekozen product bestaat niet meer (ververs de lijst).')
-    bedrag = float(b.get('amount') or 0)
     bestaand = None
     if b.get('ticketId'):   # v2.126.9: een binnengekomen ticket (verzoek) wordt alsnog een vaste prijs-ticket
         bestaand = (at.req('GET', f"Tickets/{int(b['ticketId'])}").get('item') or {})
@@ -333,8 +366,12 @@ def sa_vasteprijs(c: Ctx, b: dict) -> dict:
             except ApiFout as e:
                 if 'vaste prijs-contract' in str(e):
                     raise
-    con = vast_contract(at, company, f'Vaste prijs - {titel}'[:100], bedrag, float(b.get('hours') or 0), omschrijving=str(b.get('description') or '')) if bedrag > 0 else None
     ik, inst = A._ik(at), A._instellingen()
+    sleutel = (company, titel, bedrag, float(b.get('hours') or 0), str(b.get('ticketId') or ''))
+    con = _LOS.get(sleutel) or (vast_contract(at, company, f'Vaste prijs - {titel}'[:100], bedrag, float(b.get('hours') or 0), omschrijving=str(b.get('description') or ''))
+                                if bedrag > 0 else None)
+    if con:
+        _LOS[sleutel] = con   # tot het ticket er is
     niv = {'l1': ', Level 1-tarief', 'l2': ', Level 2-tarief'}.get(str(b.get('level') or ''), '')
     oms = (str(b.get('description') or '').strip() or titel) + (f"\n\nVaste prijs: € {bedrag:.2f} ({float(b.get('hours') or 0):g} uur{niv})" if con else '')
     if bestaand:
@@ -350,6 +387,7 @@ def sa_vasteprijs(c: Ctx, b: dict) -> dict:
     else:
         t = A._nieuw_ticket(at, company, titel[:250], oms, ik, inst, int(b['contactId']) if b.get('contactId') else None,
                             contract=con['id'] if con else None, zelf=b.get('assign') == 'me')
+    _LOS.pop(sleutel, None)
     besteld, onderweg, gekoppeld, fouten = [], [], [], []
     wachten = False
     for x in regels:
@@ -357,9 +395,10 @@ def sa_vasteprijs(c: Ctx, b: dict) -> dict:
         o = orders.get(x.get('orderId')) if x.get('orderId') else None
         pid = int(x['productId']) if x.get('productId') else (o or {}).get('productId')
         p = prods.get(int(pid)) if pid else None
+        regel_id = None
         if p:
             try:
-                V.ticket_product(at, t['id'], p, n, voorraad=(x.get('status') or 'voorraad') == 'voorraad' and not o)
+                regel_id = V.ticket_product(at, t['id'], p, n, voorraad=(x.get('status') or 'voorraad') == 'voorraad' and not o).get('id')
             except ApiFout as e:
                 fouten.append(f"{p['name']}: {str(e)[:120]}")
                 continue
@@ -368,7 +407,7 @@ def sa_vasteprijs(c: Ctx, b: dict) -> dict:
                 st = V._stand(True)
                 oo = next((y for y in st['orders'] if y['id'] == o['id']), None)
                 if oo:
-                    oo.update(ticketId=t['id'], ticketNumber=t['number'], ticketTitle=titel, charged=bool(p) or oo.get('charged'))
+                    oo.update(ticketId=t['id'], ticketNumber=t['number'], ticketTitle=titel, charged=bool(p) or oo.get('charged'), **({'chargeId': regel_id} if regel_id else {}))
                     if x.get('contactId'):
                         oo['contactId'] = int(x['contactId'])
                     V._bewaar(st)
@@ -385,7 +424,7 @@ def sa_vasteprijs(c: Ctx, b: dict) -> dict:
         if not tekort:
             continue
         V.vr_bestellen(c, {'productId': p['id'], 'qty': tekort, 'ticketId': t['id'], 'ticketNumber': t['number'], 'contactId': x.get('contactId'),
-                           'note': 'Voor vaste prijs-ticket (product staat al op het ticket)', 'charged': True,
+                           'note': 'Voor vaste prijs-ticket (product staat al op het ticket)', 'charged': True, 'chargeId': regel_id,
                            'status': 'besteld' if status == 'besteld' else None, 'supplier': x.get('supplier')})
         wachten = True
         if status == 'besteld':   # sales heeft het al besteld: meteen 'onderweg' (zonder bestelaanvraag)
@@ -421,6 +460,7 @@ def _vp_diensten(c: Ctx, at, company: int, b: dict, t: dict, fouten: list) -> li
     """Licenties/diensten (bijv. 2x tabletbeheer) en pakketten maandelijks op het contract van de klant (nooit op de vaste prijs).
     contractId: gekozen contract, 'nieuw-tm' (klant heeft er geen) of leeg = het standaardcontract. Weigert een Time & Materials-contract
     een dienst, dan op 'Diensten - klant' (zoals bij licenties en Kaseya). Notitie op het ticket met wat er is bijgekomen."""
+    from .h_autotask import MogelijkVerwerkt
     from .h_licenties import contract_aanpassen
     from .h_prijzen import diensten_contract, tm_contract
     items = [x for x in (b.get('services') or []) if x.get('id') and int(x.get('qty') or 0)]
@@ -462,7 +502,7 @@ def _vp_diensten(c: Ctx, at, company: int, b: dict, t: dict, fouten: list) -> li
                 try:
                     wat = contract_aanpassen(at, cid if dc is None else dc, soort, int(x['id']), n)
                 except ApiFout as e:
-                    if dc is not None or soort == 'bundle':
+                    if dc is not None or soort == 'bundle' or isinstance(e, MogelijkVerwerkt):   # geen antwoord: kan al gelukt zijn
                         raise
                     con = at.req('GET', f'Contracts/{cid}').get('item') or {}
                     typ = next((str(q.get('label') or '') for q in at.picklists('Contracts').get('contractType', []) if str(q['value']) == str(con.get('contractType'))), '')
@@ -548,12 +588,9 @@ def bd_fullservice_nieuw(c: Ctx, b: dict) -> dict:
                 _post_kind(at, 'Contracts', cid, 'ExclusionBillingCodes', 'ContractExclusionBillingCodes', {'contractID': cid, 'billingCodeID': code['id']})
             except ApiFout as e:
                 log.info('Uitsluiting %s op contract %s: %s', code['name'], cid, e)
-        try:   # Autotask zet het standaard-vinkje meestal zelf om; zo niet, dan alleen dat vinkje van de oude contracten (verder niets)
-            k = (at.req('GET', f'Contracts/{cid}') or {}).get('item') or {}
-            if not k.get('isDefaultContract'):
-                enig_standaard(at, r['id'], cid)
-        except ApiFout as e:
-            log.info('Standaardcontract %s: %s', r['name'], e)
+        let_op: list = []
+        enig_standaard(at, r['id'], cid, let_op)   # Autotask zet het vinkje meestal zelf om; zo niet, dan alleen dat vinkje van de oude contracten (verder niets)
+        fouten += [f"{r['name']}: {x}" for x in let_op]
         klaar.append({'id': r['id'], 'name': r['name'], 'contractId': cid, 'contract': naam})
     from . import h_tarieven
     h_tarieven._SC.clear()

@@ -8,7 +8,7 @@ import { Msg, askType, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading } from './ui.jsx';
 import { openTicket } from './store.jsx';
 
-const open = (url) => url && act('open.url', { url }, { nobusy: true, quiet: true });
+const open = (url) => url && act('open.url', { url }, { nobusy: true });
 const datum = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') : '');
 const kleur = (s) => (s >= 80 ? 'g' : s >= 55 ? 'o' : 'r');
 
@@ -62,7 +62,7 @@ function Verkenner({ org, Lezer, vers, onNieuwInMap, onBulk }) {
   const ontbreekt = d.folders.filter((f) => f.key && !f.present).length;
   const weg = async (actie, ids) => { if (await onBulk(actie, ids, alleDocs.filter((x) => ids.includes(x.id)).map((x) => x.title))) { setSel([]); if (ids.includes(doc)) setDoc(null); laad(true); } };
   const alleMapKnopen = d.folders.flatMap(function v(m) { return [m, ...(m.children || []).flatMap(v)]; });
-  const uitkomst = (r, wat) => { if (!r) return; const n = (r.made || r.done || []).length; if (n) toast(`${n} map${n === 1 ? '' : 'pen'} ${wat}.`, 'g'); if (r.errors?.length) toast(r.errors.join(' · '), 'r'); };
+  const uitkomst = (r, wat) => { if (!r) return; const n = (r.made || r.done || []).length; if (n) toast(`${n} map${n === 1 ? '' : 'pen'} ${wat}.`, 'g'); if (r.errors?.length) toast(r.errors.join(' · '), 'e'); };
   const nieuweMap = async () => {
     const ouder = huidig && huidig.id ? huidig : null;
     const namen = await openModal((close) => <NieuweMap ouder={ouder} close={close} />);
@@ -78,17 +78,12 @@ function Verkenner({ org, Lezer, vers, onNieuwInMap, onBulk }) {
     uitkomst(r, 'hernoemd'); if (r) { setMapSel([]); laad(true); }
   };
   const mapWeg = async () => {
-    const namen = alleMapKnopen.filter((m) => mapSel.includes(m.id)).map((m) => m.name);
-    let r = await act('doc.map.weg', { org, ids: mapSel }, { msg: 'Controleren...' });
-    if (r?.needForce) {
-      if (!await askType(`In ${namen.length === 1 ? `de map '${namen[0]}'` : `deze ${namen.length} mappen`} (met submappen, ${r.folders} in totaal) staan ${r.documents} document${r.documents === 1 ? '' : 'en'}. Die worden in IT Glue mee verwijderd. Typ VERWIJDER om door te gaan.`, 'VERWIJDER', 'Verwijderen')) return;
-      r = await act('doc.map.weg', { org, ids: mapSel, force: true }, { msg: 'Mappen verwijderen in IT Glue...' });
-    } else if (r && !(r.done || []).length && !(r.errors || []).length) return;
+    const r = await act('doc.map.weg', { org, ids: mapSel }, { msg: 'Mappen verwijderen in IT Glue...' });   // met documenten erin weigert de app
     uitkomst(r, 'verwijderd'); if (r) { setMapSel([]); if (mapSel.includes(map)) setMap(null); laad(true); }
   };
   const mapWegVraag = async () => {
     const namen = alleMapKnopen.filter((m) => mapSel.includes(m.id)).map((m) => m.name);
-    if (await askType(`${namen.length === 1 ? `Map '${namen[0]}'` : `${namen.length} mappen (${namen.slice(0, 5).join(', ')}${namen.length > 5 ? ', ...' : ''})`} met hun submappen verwijderen uit IT Glue? Dit kan niet ongedaan worden gemaakt. Typ VERWIJDER.`, 'VERWIJDER', 'Verwijderen')) await mapWeg();
+    if (await askType(`${namen.length === 1 ? `Map '${namen[0]}'` : `${namen.length} mappen (${namen.slice(0, 5).join(', ')}${namen.length > 5 ? ', ...' : ''})`} met hun submappen verwijderen uit IT Glue? Dit kan alleen als er geen documenten meer in staan, en het kan niet ongedaan worden gemaakt. Typ VERWIJDER.`, 'VERWIJDER', 'Verwijderen')) await mapWeg();
   };
   const aanmaken = async () => {
     const r = await act('doc.structuur', { org, apply: true }, { msg: 'Mappen aanmaken in IT Glue...' });
@@ -366,7 +361,7 @@ export function Vraag({ org, onLees }) {
           <div className="dt-antwoord-kop"><Sparkles size={15} /> {r.found ? 'Antwoord uit de documentatie' : 'Niet gevonden in de documentatie'}
             <span style={{ flex: 1 }} /><button type="button" className="linkknop" onClick={() => { navigator.clipboard?.writeText(r.answer); toast('Gekopieerd.', 'g'); }}><Copy size={13} /> Kopiëren</button></div>
           <div className="dt-antwoord-t">{r.answer}</div>
-        </div>) : <Msg kind="info">{r.sources.length ? (r.ai ? '' : 'De AI is niet beschikbaar: dit zijn de best passende documenten.') : 'Geen passende documenten gevonden. Probeer andere woorden.'}</Msg>)}
+        </div>) : <Msg kind="info">{r.loading ? 'De documentatie uit IT Glue wordt nog geladen. Stel je vraag over een minuut nog eens.' : r.sources.length ? (r.ai ? '' : 'De AI is niet beschikbaar: dit zijn de best passende documenten.') : 'Geen passende documenten gevonden. Probeer andere woorden.'}</Msg>)}
       {r?.sources?.length > 0 && <><h4 className="dt-h"><FileText size={15} /> Bronnen</h4>{r.sources.map((x) => <Bron key={x.id} x={x} />)}</>}
       {r?.other?.length > 0 && <><h4 className="dt-h" style={{ color: 'var(--mu)' }}>Ook bekeken</h4>{r.other.map((x) => <Bron key={x.id} x={x} />)}</>}
     </div>);

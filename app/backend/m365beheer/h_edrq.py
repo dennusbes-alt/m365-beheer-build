@@ -209,7 +209,7 @@ def registreer(d: dict, x: dict) -> None:
                       'by': x.get('by') or '', 'at': x.get('at') or '', 'staat': 'bezig', 'sha': '', 'opslag': '', 'plaats': '', 'uit': '', 'fout': ''})
     elif x.get('extension') == Q_UIT:
         for i in lijst:
-            if E._host(i.get('host')) == E._host(x.get('host')) and str(i.get('path')).lower() == pad.lower() and i.get('staat') in ('bezig', 'in', 'onbekend', 'terug'):
+            if E._host(i.get('host')) == E._host(x.get('host')) and (i.get('agentId') or '') in ('', x.get('agentId') or i.get('agentId') or '') and str(i.get('path')).lower() == pad.lower() and i.get('staat') in ('bezig', 'in', 'onbekend', 'terug'):
                 i['staat'], i['uit'], i['fout'] = 'terug', x['id'], ''
 
 
@@ -266,16 +266,18 @@ STAND = {'bezig': 'wordt in quarantaine gezet (wacht op de agent)', 'in': 'in qu
          'onbekend': 'niet bevestigd: controleer het apparaat'}
 
 
-def lijst_van(host: str, a: dict | None = None) -> list[dict]:
-    """De zelf opgesloten bestanden van een apparaat, in de vorm van de quarantainelijst van Datto EDR."""
+def lijst_van(host: str, a: dict | None = None, agent_id: str = '') -> list[dict]:
+    """De zelf opgesloten bestanden van een apparaat, in de vorm van de quarantainelijst van Datto EDR. Met agent_id: niet die van een
+    andere computer met dezelfde naam."""
     try:
         eigen = E._dossier().get('quarantaine') or []
+        ander = {g['id'] for g in E._agents()} - {agent_id} if agent_id and eigen else set()
     except ApiFout:
         return []
     pad = str((a or {}).get('path') or '').lower()
     uit = []
     for i in eigen:
-        if i.get('staat') not in STAND or E._host(i.get('host')) != E._host(host):
+        if i.get('staat') not in STAND or E._host(i.get('host')) != E._host(host) or i.get('agentId') in ander:
             continue
         uit.append({'id': 'jd:' + i['id'], 'path': i['path'], 'name': re.split(r'[\\/]', i['path'])[-1], 'threat': '', 'sha': i.get('sha') or '', 'at': i.get('at') or '',
                     'state': STAND[i['staat']] + (f". Vorige poging: {i['fout']}" if i.get('fout') else ''), 'alertId': '', 'alertName': '', 'agentId': i.get('agentId') or '',
@@ -290,15 +292,15 @@ def terug(c: Ctx, ids: list[str], alert_ids: list[str] | None = None) -> tuple[i
     e = E._extensie(Q_UIT)
     if not e:
         return 0, [GEEN]
-    agents = {E._host(g['hostname']): g for g in E._agents()}
+    zoek = E.Agenten(E._agents())
     n, fouten = 0, []
     for i in (per.get(str(x).removeprefix('jd:')) for x in dict.fromkeys(ids)):
         if not i:
             fouten.append('dit bestand staat niet meer in de lijst')
             continue
-        agent = agents.get(E._host(i['host']))
+        agent, reden = zoek.strikt(i['host'], i.get('agentId'))
         if i.get('staat') not in ('in', 'onbekend') or not agent:
-            fouten.append(f"{i['path']}: " + ('geen agent in Datto EDR' if not agent else 'er loopt al een actie voor dit bestand'))
+            fouten.append(f"{i['path']}: " + (reden if not agent else 'er loopt al een actie voor dit bestand'))
             continue
         args = {k: w for k, w in {'path': i['path'], 'opslag': i.get('opslag'), 'sha': i.get('sha'), 'plaats': i.get('plaats')}.items() if w}
         aids = list(dict.fromkeys((i.get('alertIds') or []) + list(alert_ids or [])))

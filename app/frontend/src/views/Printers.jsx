@@ -3,15 +3,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Cloud, Info, Laptop, MapPin, Monitor, Pencil, Plus, Printer, RefreshCw, Send, Server, Tag, Trash2, Users, Wrench, XCircle } from 'lucide-react';
 import { act, api } from '../api.js';
-import { Msg, ask, openModal, toast } from '../overlays.jsx';
+import { Msg, ask, openModal, toast, vraagTekst } from '../overlays.jsx';
 import { Btn, CheckList, Chip, Loading, Tabs, dt } from '../ui.jsx';
 import { startTab, useApp } from '../store.jsx';
 import { KlantLogin } from './Printen.jsx';
 import Bewerkprinter from './Bewerkprinter.jsx';
+import { MAX_MASSA, meldJob, uitleesTekst, volgJob, volgJobs } from '../printjob.js';
 
 const SOORT = { 'up-direct': ['Universal Print (direct)', Cloud], 'up-connector': ['Universal Print via printserver', Cloud], server: ['Printserver', Server], lokaal: ['Uitgelezen bij de computers (Datto)', Monitor] };
 const NIV = { err: [XCircle, 'r', 'Fout'], warn: [AlertTriangle, 'o', 'Aandacht'], info: [Info, 'b', 'Info'], ok: [CheckCircle2, 'g', 'In orde'] };
-const wacht = (ms) => new Promise((r) => setTimeout(r, ms));
 // v2.161: rustige badge met de uitrolweg (Intune of Datto RMM)
 const ViaBadge = ({ via, title }) => (via ? <span className={`prb-via ${via}`} title={title}>{via === 'intune' ? 'Intune' : 'Datto RMM'}</span> : null);
 
@@ -42,11 +42,7 @@ export default function Printers() {
       if (!r) return;
       if (r.text && !r.job) toast(r.text, 'g');
       if (r.job) {
-        for (let i = 0; i < 60; i += 1) {
-          await wacht(3000);
-          const j = await api('prt.job', { job: r.job, device: r.device }, { quiet: true }).catch(() => null);
-          if (j?.done) { toast(j.text || (j.ok ? 'Gelukt.' : 'Niet gelukt.'), j.ok ? 'g' : 'e'); break; }
-        }
+        meldJob(await volgJob(r));
         await api('prt.server.controle', {}, { quiet: true }).catch(() => null);   // meteen opnieuw kijken
       }
       laad(true);
@@ -183,20 +179,9 @@ function AppGroepen() {
   if (d.error) return <Msg kind="err">Printergroepen zijn niet te lezen: {d.error}</Msg>;
   const volg = async (naam, jobs) => {
     setBezig(`${naam}: ${jobs.length} computer(s) krijgen de printers via Datto RMM...`);
-    let open = [...jobs];
-    const goed = []; const fout = [];
-    for (let i = 0; i < 60 && open.length; i += 1) {
-      await wacht(5000);
-      const res = await Promise.all(open.map((j) => api('prt.job', { job: j.job, device: j.device }, { quiet: true }).catch(() => null)));
-      open = open.filter((j, n) => {
-        const x = res[n];
-        if (!x?.done) return true;
-        if (x.ok) goed.push(j.name); else fout.push(`${j.name}: ${x.text || 'niet gelukt'}`);
-        return false;
-      });
-    }
+    const { goed, fout, open } = await volgJobs(jobs);
     setBezig('');
-    toast(`${naam}: op ${goed.length} computer(s) gelukt${fout.length ? `; niet gelukt: ${fout.join('; ')}` : ''}${open.length ? `; ${open.length} nog geen antwoord` : ''}.`, fout.length ? 'e' : 'g');
+    toast(`${naam}: op ${goed.length} computer(s) gelukt${fout.length ? `; niet gelukt: ${fout.join('; ')}` : ''}${open.length ? `; ${open.length} nog geen antwoord` : ''}.`, fout.length ? 'e' : open.length ? 'o' : 'g');
   };
   const uitrol = async (g, vragen = true) => {
     if (vragen && !await ask(`Printers van '${g.name}' uitrollen naar ${tel(g)}?\n\n${[g.defaultName && `Standaardprinter: ${g.defaultName}`, g.printerNames.length && `Extra: ${g.printerNames.join(', ')}`].filter(Boolean).join('\n')}`, 'Uitrollen')) return;
@@ -490,11 +475,7 @@ function OpComputer({ p, close }) {
     if (!r) return;
     if (!r.job) { toast(r.text, 'g'); close(true); return; }
     setBezig(r.text);
-    for (let i = 0; i < 60; i += 1) {
-      await wacht(3000);
-      const j = await api('prt.job', { job: r.job, device: r.device }, { quiet: true }).catch(() => null);
-      if (j?.done) { toast(j.text || (j.ok ? 'Gelukt.' : 'Niet gelukt.'), j.ok ? 'g' : 'e'); break; }
-    }
+    meldJob(await volgJob(r));
     close(true);
   };
   return (<>
@@ -566,7 +547,7 @@ function BijComputers() {
   const siteKiezen = () => api('prt.sites', {}, { quiet: true }).then((r) => setSites(r.sites)).catch((e) => toast(e.message, 'e'));
   const opnieuwBewaren = async (naam) => { const r = await act('prt.driver.bewaren', { driver: naam }, { msg: 'Driver opnieuw bewaren via Datto...' }); if (r) { toast(r.text, 'g'); laad(); } };
   const kiesSite = async (s) => { if (await act('prt.site.kies', { uid: s.uid, name: s.name }, { msg: 'Opslaan...' })) { setSites(null); laad(); } };
-  const uitlezen = async (devices) => { const r = await act('prt.inventaris.start', devices ? { devices } : {}, { msg: 'Printers uitlezen via Datto...' }); if (r) { toast(`${r.started} computer(s) worden uitgelezen${r.offline ? `; ${r.offline} staan offline` : ''}.`, 'g'); laad(); } };
+  const uitlezen = async (devices) => { const r = await act('prt.inventaris.start', devices ? { devices } : {}, { msg: 'Printers uitlezen via Datto...' }); if (r) { toast(uitleesTekst(r), r.errors?.length ? 'e' : r.rest ? 'o' : 'g'); laad(); } };
   if (!d.site) {
     return (<div className="prb-server">
       <div className="hint" style={{ marginTop: 0 }}>De app leest via Datto RMM uit welke printers en drivers op de computers van deze klant staan. Kies de Datto-site van deze klant (eenmalig).</div>
@@ -583,25 +564,21 @@ function BijComputers() {
     if (!r) return;
     setBezig(r.text);
     try {
-      for (let i = 0; i < 80; i += 1) {
-        await wacht(3000);
-        const j = await api('prt.job', { job: r.job, device: r.device }, { quiet: true }).catch(() => null);
-        if (j?.done) { toast(j.text || (j.ok ? 'Gelukt.' : 'Niet gelukt.'), j.ok ? 'g' : 'e'); break; }
-      }
+      meldJob(await volgJob(r, 80));
       await api('prt.inventaris.start', { devices: [doel] }, { quiet: true }).catch(() => null);
       laad();
     } finally { setBezig(''); }
   };
   const massa = (keys) => openModal((close) => <Massa d={d} keys={keys} close={close} />).then((r) => { if (r) laad(); });
   const linkZetten = async (driver, huidig) => {
-    const url = window.prompt(`Downloadlink (https, zip met .inf) voor de driver '${driver}'.\nNodig als een nieuwe computer deze driver nog niet heeft. Leeg = weghalen.`, huidig || '');
+    const url = await vraagTekst(`Downloadlink (https, zip met .inf) voor de driver '${driver}'.\nNodig als een nieuwe computer deze driver nog niet heeft. Leeg = weghalen.`, { start: huidig || '', title: 'Downloadlink van de driver', plek: 'https://' });
     if (url === null) return;
     if (await act('prt.driverlink', { driver, url }, { msg: 'Opslaan...' })) laad();
   };
   const nieuw = d.devices.filter((x) => x.read && !x.printers);
   const status = async (p, st) => {
     let replacedBy;
-    if (st === 'vervangen') { replacedBy = window.prompt(`Door welke printer is ${p.name} vervangen? (optioneel)`, '') ?? ''; }
+    if (st === 'vervangen') { replacedBy = await vraagTekst(`Door welke printer is ${p.name} vervangen? (mag leeg blijven)`, { title: 'Printer vervangen' }); if (replacedBy === null) return; }
     if (await act('prt.klant.zet', { key: p.key, name: p.name, status: st, ...(replacedBy !== undefined ? { replacedBy } : {}) }, { msg: 'Opslaan...' })) laad();
   };
   const weg = async (p) => { if (await ask(`${p.name} uit de printerlijst van de klant halen? Op de computers verandert niets.`, 'Weghalen', true) && await act('prt.klant.weg', { key: p.key, name: p.name })) laad(); };
@@ -692,19 +669,11 @@ function Massa({ d, keys, close }) {
     if (!r) return;
     const st = { totaal: r.jobs.length, klaar: [], fout: [...(r.errors || [])], offline: r.offline || [] };
     setStand({ ...st });
-    let open = [...r.jobs];
-    for (let i = 0; i < 60 && open.length; i += 1) {
-      await wacht(5000);
-      const res = await Promise.all(open.map((j) => api('prt.job', { job: j.job, device: j.device }, { quiet: true }).catch(() => null)));
-      open = open.filter((j, n) => {
-        const x = res[n];
-        if (!x?.done) return true;
-        if (x.ok) st.klaar.push(j.name); else st.fout.push(`${j.name}: ${x.text || 'niet gelukt'}`);
-        return false;
-      });
-      setStand({ ...st, bezig: open.length });
-    }
-    st.fout.push(...open.map((j) => `${j.name}: nog geen antwoord (kijk later bij de computer)`));
+    const nietGestart = st.fout;
+    const u = await volgJobs(r.jobs, (x) => setStand({ ...st, klaar: [...x.goed], fout: [...nietGestart, ...x.fout], bezig: x.open.length }));
+    st.klaar = u.goed;
+    st.fout = [...nietGestart, ...u.fout];
+    st.fout.push(...u.open.map((j) => `${j.name}: nog geen antwoord (kijk later bij de computer)`));
     setStand({ ...st, bezig: 0, klaarAlles: true });
     if (r.jobs.length) api('prt.inventaris.start', { devices: r.jobs.map((j) => j.device) }, { quiet: true }).catch(() => null);
   };
@@ -717,13 +686,14 @@ function Massa({ d, keys, close }) {
       <div className="prb-keuze" style={{ maxHeight: 320, overflow: 'auto' }}>{d.devices.map((x) => <label key={x.uid} className="chk">
         <input type="checkbox" disabled={!x.online || !mist(x)} checked={kies.includes(x.uid)} onChange={(e) => setKies(e.target.checked ? [...kies, x.uid] : kies.filter((u) => u !== x.uid))} />
         <span>{x.name}{x.user ? <small> ({x.user})</small> : ''}{!mist(x) ? <small> - heeft hem al</small> : !x.online ? <small> - offline</small> : !x.read ? <small> - nog niet uitgelezen</small> : ''}</span></label>)}</div>
+      {kies.length > MAX_MASSA && <Msg kind="warn">Kies hooguit {MAX_MASSA} computers per keer (nu {kies.length}); doe de rest daarna.</Msg>}
     </>}
     {stand && <Msg kind={stand.klaarAlles ? (stand.fout.length ? 'warn' : 'ok') : 'info'}>
       {stand.klaarAlles ? 'Klaar.' : `Bezig: ${stand.totaal - (stand.bezig ?? stand.totaal)} van ${stand.totaal} computer(s) klaar...`} Gelukt: {stand.klaar.length}{stand.klaar.length ? ` (${stand.klaar.join(', ')})` : ''}.
       {stand.fout.length > 0 && <div>Niet gelukt: {stand.fout.join('; ')}</div>}
       {stand.offline.length > 0 && <div>Offline (niet gedaan): {stand.offline.join(', ')}</div>}
     </Msg>}
-    <div className="foot">{!stand ? <><Btn onClick={() => close()}>Annuleren</Btn><Btn v="p" icon={Users} disabled={!kies.length} onClick={start}>Op {kies.length} computer(s) zetten</Btn></>
+    <div className="foot">{!stand ? <><Btn onClick={() => close()}>Annuleren</Btn><Btn v="p" icon={Users} disabled={!kies.length || kies.length > MAX_MASSA} onClick={start}>Op {kies.length} computer(s) zetten</Btn></>
       : <Btn v="p" disabled={!stand.klaarAlles} onClick={() => close(true)}>Sluiten</Btn>}</div>
   </>);
 }

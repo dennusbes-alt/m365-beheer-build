@@ -23,6 +23,7 @@ Werkwijze (bron: Autotask REST-documentatie ExpenseReports / ExpenseItems / Expe
 from __future__ import annotations
 
 import base64
+import json
 import logging
 import re
 import threading
@@ -299,6 +300,9 @@ def status_labels(at) -> dict:
     return {str(p['value']): p['label'] for p in _keuze(at, 'ExpenseReports', 'status')}
 
 
+INGEDIEND = re.compile(r'await|approv|submit|paid|transfer|goedgekeurd|ingediend|betaald', re.I)
+
+
 def naar_autotask(did: str, ex: dict | None = None, wie: str = '') -> dict:
     """Declaratie als onkostenpost in Autotask (zie bovenaan). Geeft de bijgewerkte declaratie; fout = ApiFout (en de fout staat bij
     de declaratie, zodat iedereen ziet wat er mis is)."""
@@ -335,19 +339,36 @@ def naar_autotask(did: str, ex: dict | None = None, wie: str = '') -> dict:
     try:
         at = A._at()
         post = bouw_post(at, d, ex)   # eerst alles controleren: niets aanmaken als de post toch niet zou lukken
+        vinger = json.dumps(post, sort_keys=True, default=str)   # zo is te zien of de post na een eerdere poging is aangepast
         res = _medewerker(at, d.get('by') or '')
         rid = st.get('reportId')
         if rid:   # eerdere poging: hetzelfde rapport hergebruiken (rapporten zijn niet te verwijderen)
             r = at.req('GET', f'ExpenseReports/{int(rid)}').get('item') or {}
             label = status_labels(at).get(str(r.get('status')), '')
+            if r and st.get('itemId') and INGEDIEND.search(label):   # al ingediend of goedgekeurd (bijv. in Autotask zelf): klaar, geen tweede rapport
+                bewaar(submitted=True, submitError=None, status=str(r.get('status') or ''), statusLabel=label, claim=None, error=None)
+                return next((x for x in _lees(True) if x.get('id') == did), d)
             if not r or not re.search(r'progress|process|reject', label, re.I):
                 rid = None
+                st.update(itemId=None, attachmentsDone=False)   # nieuw rapport: ook de post en de bijlagen opnieuw
         if not rid:
             rid = _rapport(at, d, res, d.get('byName') or '')
             bewaar(reportId=rid, error=None)
         if not st.get('itemId'):
             iid = _post(at, ['ExpenseItems', f'ExpenseReports/{rid}/Items'], {**post, 'expenseReportID': rid})
-            bewaar(itemId=iid)
+            bewaar(itemId=iid, post=vinger)
+        elif st.get('post') != vinger:   # de post staat er al, maar het bedrag of de soort is intussen aangepast
+            wijz = {'id': int(st['itemId']), **{k: v for k, v in post.items() if v is not None}}
+            try:
+                try:
+                    at.req('PATCH', 'ExpenseItems', wijz)
+                except ApiFout as e:
+                    if e.status not in (404, 405):
+                        raise
+                    at.req('PATCH', f'ExpenseReports/{rid}/Items', wijz)
+            except ApiFout as e:
+                raise ApiFout(f'De onkostenpost staat al in Autotask, maar de wijziging is niet overgenomen: {str(e)[:200]} Pas hem daar aan (rapport {rid}).', e.status) from None
+            bewaar(post=vinger)
         if not st.get('attachmentsDone'):
             n, over = _bijlagen(at, rid, d)
             bewaar(attachments=n, skipped=over, attachmentsDone=True)

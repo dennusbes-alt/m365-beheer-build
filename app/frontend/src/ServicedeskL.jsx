@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, Fragment } from 'react';
 import { Activity, AlertTriangle, ArrowDownToLine, ArrowUpFromLine, BarChart3, CalendarPlus, Check, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Gauge, Hand, Hourglass, KeyRound, ListChecks, MonitorPlay, PackagePlus, Phone, ShieldCheck, Target, ThumbsDown, ThumbsUp, Ticket as TicketIcoon, UserCheck, Users, X, Filter, PartyPopper, PauseCircle } from 'lucide-react';
 import { act, api, lees, opWijziging, rust } from './api.js';
+import { metOverdracht } from './Overdracht.jsx';
 import { naast, openTicket } from './store.jsx';
 import { SorteerKeuze, TicketZoekAlles, sorteerTickets, useSortering } from './sorteren.jsx';
 import { LEEG, TicketFilterBalk, behKey, filterTickets, useTicketFilter } from './TicketFilter.jsx';
@@ -65,7 +66,7 @@ export function Queue({ level, rol, me, onAfronden }) {
   const [verborgen, verberg] = useVerborgen(d);
   const c = useQueueCijfers(level, d || LEGE_QUEUE, verborgen, ander);
   if (!d) return <Loading text={level === 'l1' ? 'Servicedeskqueue ophalen...' : 'Escalaties ophalen...'} />;
-  if (d.needSetup) return <Msg kind="info">De app vond in Autotask geen queue voor {level === 'l1' ? 'Level 1' : 'Level 2'} (gezocht op 'Level 1/2 Support', 'L1/L2', 'eerste/tweede lijn'). {rol.monitor ? 'Kies de queue onder Servicedesk > Instellingen > Inrichting servicedesk (bovenaan).' : 'Vraag de app-beheerder dit in te richten.'}</Msg>;
+  if (d.needSetup) return <Msg kind="info">De app vond in Autotask geen queue voor {level === 'l1' ? 'Level 1' : 'Level 2'} (gezocht op 'Level 1/2 Support', 'L1/L2', 'eerste/tweede lijn'). {rol.monitor ? 'Kies de queue onder Beheer > Instellingen > Inrichting servicedesk (bovenaan).' : 'Vraag de app-beheerder dit in te richten.'}</Msg>;
   const mijnId = me && me.id;
   const heeftMon = d.tickets.some((t) => t.monitoring);
   // v2.161: de snelfilters zijn de tellers van de strook (zelfde regels, zonder verborgen bedrijven); 'alle' = alles in de queue
@@ -87,7 +88,7 @@ export function Queue({ level, rol, me, onAfronden }) {
   const klaar = () => { setSel([]); laad(true); };
 
   const triage = async (ids, body, wat) => {
-    const r = await act('sd.triage', { ids, ...body }, { msg: `${wat}...` });
+    const r = await metOverdracht('sd.triage', { ids, ...body }, { msg: `${wat}...` });
     if (r) { toast(r.failed ? `${r.ok} gelukt, ${r.failed} niet: ${r.results.filter((x) => !x.ok).map((x) => x.error).join('; ')}` : `${wat}: ${r.ok} ticket(s).`, r.failed ? 'e' : 'g'); klaar(); }
     return r;
   };
@@ -212,7 +213,8 @@ export async function langlopendZetten(tickets, aan) {
     label="Waarom langlopend? (optioneel, bijv. 'Chromebook op reparatie bij leverancier')" knop="Markeren als langlopend" verplicht={false} close={close} />) : '';
   if (reden === null) return false;
   const x = await act('sd.langlopend', { ids: tickets.map((t) => t.id), on: aan, reason: reden }, { msg: aan ? 'Markeren als langlopend (buiten SLA)...' : 'Terugzetten...' });
-  if (x) toast(aan ? `Gemarkeerd als langlopend: geen incident, buiten de SLA.` : 'Ticket telt weer mee in de cijfers.', 'g');
+  if (x?.errors?.length) toast(`${x.ok} bijgewerkt, ${x.errors.length} niet: ${x.errors.slice(0, 3).join('; ')}`, 'e');
+  else if (x) toast(aan ? `Gemarkeerd als langlopend: geen incident, buiten de SLA.` : 'Ticket telt weer mee in de cijfers.', 'g');
   return !!x;
 }
 

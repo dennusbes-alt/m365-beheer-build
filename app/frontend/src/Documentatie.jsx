@@ -7,13 +7,14 @@ import { act, api } from './api.js';
 import { Msg, askType, openModal, toast } from './overlays.jsx';
 import { BulkBalk, Hero, Kpi, relatief } from './Rijk.jsx';
 import { AutoAlle, Dossier, Verloopt, Vraag } from './DocTools.jsx';
+import { metOrganisatie } from './OrgKiezen.jsx';
 import { DocFormulier, FORMULIEREN, structHtml, structTekst, telIngevuld } from './DocFormulier.jsx';
 import { AllesVink, Avatar, Btn, Chip, Loading, SearchBox, csv, Vernieuw } from './ui.jsx';
 
 const LABEL = { titel: 'Titel', 'vraag-of-probleem': 'Vraag of probleem', oplossing: 'Oplossing', ticket: 'Ticket', trefwoorden: 'Trefwoorden',
   project: 'Project', soort: 'Soort', inhoud: 'Inhoud', bijgewerkt: 'Bijgewerkt', medewerker: 'Medewerker', status: 'Status', afvinklijst: 'Afvinklijst', 'gekoppeld-aan': 'Gekoppeld aan' };
 const LANG = new Set(['vraag-of-probleem', 'oplossing', 'inhoud', 'afvinklijst']);
-const openUrl = (url) => act('open.url', { url }, { nobusy: true, quiet: true });
+const openUrl = (url) => act('open.url', { url }, { nobusy: true });
 const datumNl = (s) => (s ? s.slice(0, 10).split('-').reverse().join('-') : '');
 
 // Soort document -> icoon en kleur
@@ -269,7 +270,7 @@ function Bewerken({ doc, org, orgs, close }) {
         <div key={k}><label className="f">{label(k)}</label>
           {lang.has(k) ? <textarea rows={k === 'inhoud' ? 14 : 6} value={v[k] || ''} onChange={(e) => setV({ ...v, [k]: e.target.value })} />
             : <input value={v[k] || ''} onChange={(e) => setV({ ...v, [k]: e.target.value })} style={{ width: '100%' }} />}</div>))}
-      {doc?.docEdit && !doc.docEdit.content && <Msg kind="info">De inhoud van dit document bevat afbeeldingen of tabellen; die pas je aan in IT Glue. Hier wijzig je de titel.</Msg>}
+      {doc?.docEdit && !doc.docEdit.content && <Msg kind="info">De inhoud van dit document pas je aan in IT Glue (er staan afbeeldingen of tabellen in, of het bestaat uit meer blokken). Hier wijzig je de titel.</Msg>}
       {doc?.locked?.length > 0 && <div className="hint"><Lock size={12} /> Niet hier te bewerken (gekoppelde items of afbeeldingen): {doc.locked.join(', ')}. Die blijven zoals ze zijn.</div>}
       <div className="hint">Opmaak: <b># </b>kop, <b>- </b>opsomming, <b>1. </b>genummerde stap.{werkinstructie ? ' Werkinstructies worden voor het opslaan nagelezen op inhoud, duidelijkheid en spelling.' : ''}</div>
       <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
@@ -283,7 +284,7 @@ export function ProjectDocumentatie({ projectId }) {
   const laad = () => api('doc.project.stand', { projectId }, { quiet: true }).then(setS).catch(() => setS({}));
   useEffect(() => { laad(); }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
   const nu = async () => {
-    const x = await act('doc.project', { projectId }, { msg: 'Projectdocumentatie opbouwen in IT Glue (kan een minuut duren)...' });
+    const x = await metOrganisatie('doc.project', { projectId }, { msg: 'Projectdocumentatie opbouwen in IT Glue (kan een minuut duren)...' });
     if (x) toast(`Projectdocumentatie bijgewerkt in IT Glue: ${x.docs.map((d) => d.soort).join(', ')}.`, 'g');
     laad();
   };
@@ -364,6 +365,7 @@ Waarvoor is deze handleiding?
 3.
 # Als het niet lukt
 - `,
+  Procedure: '# Doel\n- \n# Proceseigenaar\n- \n# Wie doet wat\n- \n# Stappen\n1. \n2. \n3. \n# Vastleggen en controleren\n- \n# Als het anders loopt\n- \n# Versie en akkoord\n- ',
   Overig: '',
 };
 
@@ -385,7 +387,7 @@ function voorbeeldHtml(t) {
 const MAPPEN = [['m365', '1. Microsoft 365-omgeving'], ['werkplekken', '2. Werkplekken en servers'], ['backup', '3. Back-up en herstel'],
   ['contacten', '4. Contactpersonen en escalatie'], ['netwerk', '5. Netwerk'], ['toegang', '6. Beheeraccounts en toegang'], ['procedures', '7. Afspraken en procedures'],
   ['project', '8. Projectdocumentatie'], ['servicedesk', '9. Servicedesk']];
-const SOORT_MAP = { Netwerkdocumentatie: 'netwerk', Opleverdocument: 'project', Configuratie: 'm365', Handleiding: 'procedures', Overig: 'procedures' };
+const SOORT_MAP = { Netwerkdocumentatie: 'netwerk', Opleverdocument: 'project', Configuratie: 'm365', Handleiding: 'procedures', Procedure: 'procedures', Overig: 'procedures' };
 const mapVoor = (soort, titel = '') => {
   const t = titel.toLowerCase();
   if (/beheer.?account|toegang/.test(t)) return 'toegang';
@@ -416,12 +418,13 @@ function NieuwDocument({ org, orgs, close, soort0 = 'Netwerkdocumentatie', titel
     const leeg = !inhoud.trim() || Object.values(SJABLOON).includes(inhoud);
     setSoort(s);
     setVrij(!FORMULIEREN[s]);
-    if (!map0 && !mapVast) setMap(mapVoor(s, titel));
+    const eigen = !!titel.trim() && !/^(Netwerkdocumentatie|Opleverdocument|Configuratie|Handleiding|Procedure)/.test(titel);   // zelf getypte titel telt mee voor de map
+    if (!map0 && !mapVast) setMap(mapVoor(s, eigen ? titel : ''));
     if (leeg) setInhoud(SJABLOON[s]);
-    if (!titel.trim() || /^(Netwerkdocumentatie|Opleverdocument|Configuratie|Handleiding)/.test(titel)) setTitel(s === 'Overig' ? '' : `${s}${klant ? ` ${klant}` : ''}`);
+    if (!eigen) setTitel(s === 'Overig' ? '' : `${s}${klant ? ` ${klant}` : ''}`);
   };
   const opslaan = async () => {
-    const r = await act('doc.nieuw', { org: klant, kind: soort, title: titel, content: formulier ? structTekst(soort, w) : inhoud, html: formulier ? html : undefined, link: koppel, folder: map, folderId: mapVast?.id, folderName: mapVast?.name }, { msg: 'Opslaan in IT Glue...' });
+    const r = await metOrganisatie('doc.nieuw', { org: klant, kind: soort, title: titel, content: formulier ? structTekst(soort, w) : inhoud, html: formulier ? html : undefined, link: koppel, folder: map, folderId: mapVast?.id, folderName: mapVast?.name }, { msg: 'Opslaan in IT Glue...' });
     if (r) {
       toast(`Opgeslagen in IT Glue bij ${r.org}${r.folder ? ` (map ${r.folder})` : ''}${r.note && !r.note.startsWith('niet') ? `; notitie op ${r.note}` : ''}.`, 'g');
       if (r.note?.startsWith('niet')) toast(`Notitie op het ticket/de taak ${r.note}.`, 'e');

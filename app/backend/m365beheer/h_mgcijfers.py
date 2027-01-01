@@ -53,17 +53,21 @@ def mg_instellingen(c: Ctx, b: dict) -> dict:
 
 @api('mg.instellingen.set')
 def mg_instellingen_set(c: Ctx, b: dict) -> dict:
-    from .h_backup import GEDEELD
-    oud = instellingen(True)
+    from .h_afwijkingen import muteer
     getal = lambda v: None if v in (None, '') else round(float(str(v).replace(',', '.')), 2)  # noqa: E731
+
+    def doe(oud: dict) -> dict:   # wat het scherm niet meestuurt blijft staan
+        nieuw = {'kostUur': getal(b['kostUur'] if 'kostUur' in b else oud.get('kostUur')),
+                 'kostPer': {str(k): getal(v) for k, v in (b.get('kostPer', oud.get('kostPer')) or {}).items() if getal(v) is not None},
+                 'normPer': {str(k): getal(v) for k, v in (b.get('normPer', oud.get('normPer')) or {}).items() if getal(v) is not None},
+                 'doelFact': getal(b.get('doelFact', oud.get('doelFact'))) or 70}
+        oud.clear()
+        oud.update(nieuw)
+        return nieuw
     try:
-        nieuw = {'kostUur': getal(b['kostUur']) if 'kostUur' in b else oud['kostUur'],
-                 'kostPer': {str(k): getal(v) for k, v in (b.get('kostPer', oud['kostPer']) or {}).items() if getal(v) is not None},
-                 'normPer': {str(k): getal(v) for k, v in (b.get('normPer', oud['normPer']) or {}).items() if getal(v) is not None},
-                 'doelFact': getal(b.get('doelFact', oud['doelFact'])) or 70}
+        nieuw = muteer('management-instellingen', doe)
     except ValueError:
-        raise ApiFout('Vul bedragen en uren als getal in.')
-    GEDEELD.schrijf_raw('management-instellingen', json.dumps(nieuw))
+        raise ApiFout('Vul bedragen en uren als getal in.') from None
     with _LOCK:
         _JOBS.clear()   # opnieuw rekenen met de nieuwe kostprijzen
     c.L('Management-instellingen (kostprijzen, contracturen) bijgewerkt.')
@@ -255,7 +259,7 @@ def ophalen(van0: date, tot: date) -> dict:
         log.info('Management cijfers: rollen: %s', e)
     pl = at.picklists('Contracts')
     i = inrichting()
-    extra_ = veilig(_extra, at, r_ := {'charges': tch + pch, 'eenheden': su + bu, 'kansen': kansen}, standaard={}) or {}
+    extra_ = veilig(_extra, at, {'charges': tch + pch, 'eenheden': su + bu, 'kansen': kansen}, standaard={}) or {}
     return {'tijd': tijd, 'tickets': tickets, 'open': [t['id'] for t in open_], 'taken': taken, 'projecten': projecten, 'takenAf': taf,
             'charges': [{**x, 'kind': 'ticket'} for x in tch] + [{**x, 'kind': 'project'} for x in pch], 'mijlpalen': mp, 'blokken': blk,
             'contracten': kontrakt, 'eenheden': su + bu, 'billing': bi, 'kansen': kansen, 'bedrijven': bedrijven, 'res': res,
@@ -745,7 +749,7 @@ def stand(van: date, tot: date, vers: bool = False) -> dict:
     if nodig:
         _start(van, tot)
     with _LOCK:
-        job = _JOBS[sleutel]
+        job = _JOBS.get(sleutel) or {'bezig': True, 'fout': '', 'data': None}   # net gewist door nieuwe instellingen: de volgende keer opnieuw
         return {'configured': True, 'busy': job['bezig'], 'error': job['fout'], 'data': job['data']}
 
 
@@ -762,9 +766,12 @@ def mg_cijfers_pdf(c: Ctx, b: dict) -> dict:
     from .h_mgcijfers_pdf import maak
     from .h_rapport import _openen
     van, tot = periode(b)
-    s = stand(van, tot)
+    s, einde = stand(van, tot), time.monotonic() + 120
+    while not s.get('data') and s.get('busy') and time.monotonic() < einde:   # nog aan het ophalen: even wachten in plaats van een fout
+        time.sleep(0.5)
+        s = stand(van, tot)
     if not s.get('data'):
-        raise ApiFout('De cijfers worden nog opgehaald; probeer het zo opnieuw.' if s.get('busy') else (s.get('error') or 'Geen cijfers.'))
+        raise ApiFout('De cijfers ophalen duurt langer dan twee minuten. Wacht tot ze op het scherm staan en maak dan het rapport.' if s.get('busy') else (s.get('error') or 'Geen cijfers.'))
     deel = b.get('part') if b.get('part') in ('financieel', 'medewerkers', 'klanten') else 'alles'
     overzicht = None
     if deel == 'alles':

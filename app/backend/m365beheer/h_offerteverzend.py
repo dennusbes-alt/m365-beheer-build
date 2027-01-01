@@ -215,7 +215,7 @@ def oa_versturen(c: Ctx, b: dict) -> dict:
                                         inst, tekst, str(o.get('company') or ''))
             status = r.get('documentStatus') or 'SHARED'
             if status == 'DRAFT':
-                r = S._req('share-document', {'documentId': did})
+                r = S._delen(did)
                 status = r.get('documentStatus') or 'SHARED'
         except ApiFout as e:
             fout = str(e)[:400]
@@ -223,20 +223,23 @@ def oa_versturen(c: Ctx, b: dict) -> dict:
             raise
         ontv = [{'id': x.get('id'), 'name': x.get('name'), 'email': x.get('email'), 'role': x.get('role'), 'status': x.get('status'), 'order': x.get('orderNumber')}
                 for x in (r.get('recipients') or [])]
-        S._bijwerken(did, lambda x: S._gebeurtenis({**(x or rec), 'status': status, 'recipients': ontv, 'error': '', 'notes': opmerkingen,
-                                                    'checkedAt': datetime.now().isoformat(timespec='seconds')},
-                                                   f"Verstuurd ter ondertekening naar {klant['name']}" + (f" en {justdata['name']}" if justdata else '')))
+        try:   # de envelop is verstuurd: een fout bij bewaren mag niet op 'niet verstuurd' lijken
+            S._bijwerken(did, lambda x: S._gebeurtenis({**(x or rec), 'status': status, 'recipients': ontv, 'error': '', 'notes': opmerkingen,
+                                                        'checkedAt': datetime.now().isoformat(timespec='seconds')},
+                                                       f"Verstuurd ter ondertekening naar {klant['name']}" + (f" en {justdata['name']}" if justdata else '')))
+        except ApiFout as e:
+            log.info('Offerte %s: envelop %s verstuurd, stand niet bewaard: %s', o.get('nr'), did, e)
         send.update(documentId=did, status=status, file=naam, justdata=(justdata or {}).get('name') or '')
     # vervangen: oude verzending intrekken / laten vervallen
     vervangen = None
     if b.get('replaces'):
         try:
             oud = _vind_send(o, b['replaces'])
-            vervangen = oud
             if oud.get('documentId') and (S._alle(vers=True).get(str(oud['documentId'])) or {}).get('status') == 'SHARED':
-                S._req('recall-document', {'documentId': int(oud['documentId']), 'message': 'Vervangen door een nieuwe versie van de offerte die u net heeft ontvangen.'})
+                S._trek_in(int(oud['documentId']), 'Vervangen door een nieuwe versie van de offerte die u net heeft ontvangen.')
                 S._bijwerken(oud['documentId'], lambda r: S._gebeurtenis({**r, 'status': 'CANCELED', 'replacedBy': send.get('documentId')},
                                                                          f"Vervangen door een nieuwe verzending ({ik['name']})") if r else None)
+            vervangen = oud   # pas als intrekken echt lukte: anders loopt de oude nog en moet je hem zelf kunnen intrekken
         except ApiFout as e:
             opmerkingen.append(f'De vorige verzending kon niet worden ingetrokken: {e}. Trek die zelf in.')
     if aan.get('saveContact') and o.get('companyId') not in (None, ''):
@@ -245,24 +248,28 @@ def oa_versturen(c: Ctx, b: dict) -> dict:
         except ApiFout as e:
             log.info('Offerte versturen: contactpersoon bijwerken: %s', e)
     eerste = False
-    with OA._lock:
-        lijst = OA._stand(True)
-        x = OA._zoek(lijst, o['id'])
-        if vervangen:
-            for s in x.get('sends') or []:
-                if s.get('id') == vervangen['id'] and _actief(s):
-                    s['status'] = 'vervangen' if s.get('via') == 'mail' else 'CANCELED'
-                    s['replacedBy'] = send['id']
-        x.setdefault('sends', []).append(send)
-        x.pop('signRejected', None)
-        eerste = x['status'] != 'verstuurd'
-        x['sent'] = {'at': OA._nu(), 'by': ik['name'], 'to': f"{klant['name']} <{klant['email']}>", 'via': via}
-        if klant.get('contactId') and not x.get('contactId'):
-            x['contactId'], x['contactName'] = klant['contactId'], klant['name']
-        OA._historie(x, ik, 'verstuurd', f"{'Opnieuw naar' if vervangen else 'Naar'} de klant gestuurd {VIA_NL[via]}: {klant['name']} <{klant['email']}>"
-                                         + (' (ter ondertekening)' if via == 'signify' else ''))
-        OA._bewaar(lijst)
-        o = x
+    try:
+        with OA._lock:
+            lijst = OA._stand(True)
+            x = OA._zoek(lijst, o['id'])
+            if vervangen:
+                for s in x.get('sends') or []:
+                    if s.get('id') == vervangen['id'] and _actief(s):
+                        s['status'] = 'vervangen' if s.get('via') == 'mail' else 'CANCELED'
+                        s['replacedBy'] = send['id']
+            x.setdefault('sends', []).append(send)
+            x.pop('signRejected', None)
+            eerste = x['status'] != 'verstuurd'
+            x['sent'] = {'at': OA._nu(), 'by': ik['name'], 'to': f"{klant['name']} <{klant['email']}>", 'via': via}
+            if klant.get('contactId') and not x.get('contactId'):
+                x['contactId'], x['contactName'] = klant['contactId'], klant['name']
+            OA._historie(x, ik, 'verstuurd', f"{'Opnieuw naar' if vervangen else 'Naar'} de klant gestuurd {VIA_NL[via]}: {klant['name']} <{klant['email']}>"
+                                             + (' (ter ondertekening)' if via == 'signify' else ''))
+            OA._bewaar(lijst)
+            o = x
+    except ApiFout as e:
+        raise ApiFout(f"De offerte is {VIA_NL[via]} naar {klant['name']} gestuurd, maar de app kon dat niet vastleggen: {str(e)[:160]} "
+                      'Verstuur hem niet nog eens; ververs het venster.', e.status) from e
     _bijlage_autotask(o, f"Offerte {o['nr']} verstuurd {datetime.now():%Y-%m-%d}.pdf", data)
     OA._notitie(o, f"Offerte {o['nr']} naar de klant", f"Offerte {VIA_NL[via]} naar {klant['name']} ({klant['email']}) gestuurd door {ik['name']}"
                 + ('; de klant kan digitaal ondertekenen.' if via == 'signify' else '; wacht op akkoord van de klant.'))
@@ -319,14 +326,17 @@ def oa_verzend_herinneren(c: Ctx, b: dict) -> dict:
                    M.opmaak(f"Offerte {o['nr']}", 'Herinnering', tekst=str(b.get('message') or '').strip() or _mailtekst(o, s['to']['name'], van, ik['name'], True)),
                    bijlagen=[{'name': naam, 'type': 'application/pdf', 'data': base64.b64encode(data).decode()}])
         hoe, aan = 'per e-mail (met de offerte)', s['to']['name']
-    with OA._lock:
-        lijst = OA._stand(True)
-        x = OA._zoek(lijst, o['id'])
-        y = _vind_send(x, s['id'])
-        y.setdefault('reminders', []).append({'at': datetime.now().isoformat(timespec='seconds'), 'by': ik['name'], 'how': hoe})
-        OA._historie(x, ik, x['status'], f"Herinnering aan {aan} {hoe}")
-        OA._bewaar(lijst)
-        o = x
+    try:
+        with OA._lock:
+            lijst = OA._stand(True)
+            x = OA._zoek(lijst, o['id'])
+            y = _vind_send(x, s['id'])
+            y.setdefault('reminders', []).append({'at': datetime.now().isoformat(timespec='seconds'), 'by': ik['name'], 'how': hoe})
+            OA._historie(x, ik, x['status'], f"Herinnering aan {aan} {hoe}")
+            OA._bewaar(lijst)
+            o = x
+    except ApiFout as e:   # de herinnering is de deur uit
+        raise ApiFout(f'De herinnering aan {aan} is verstuurd, maar de app kon dat niet vastleggen: {str(e)[:160]} Stuur hem niet nog eens.', e.status) from e
     c.L(f"Offerte {o['nr']}: herinnering aan {aan} {hoe}.")
     return {'request': OA._vorm(c, o, ik['mail']), 'sends': _sends(o), 'to': aan, 'how': hoe}
 
@@ -345,7 +355,11 @@ def oa_verzend_intrekken(c: Ctx, b: dict) -> dict:
     reden = str(b.get('message') or '').strip() or 'Ingetrokken door Justdata.'
     if s.get('documentId'):   # direct (niet via sa.sign.intrekken), anders zet signify_bijgewerkt de offerte ook nog eens terug
         did = int(s['documentId'])
-        S._req('recall-document', {'documentId': did, 'message': reden[:500]})
+        stand = (S._alle(vers=True).get(str(did)) or {}).get('status')
+        if stand == 'FINISHED':
+            raise ApiFout('De klant heeft deze offerte al getekend; intrekken kan niet meer. Ververs het venster.')
+        if stand != 'CANCELED':   # al ingetrokken, maar toen niet bij de offerte bewaard: alleen dat nog
+            S._trek_in(did, reden)
         S._bijwerken(did, lambda r: S._gebeurtenis({**r, 'status': 'CANCELED', 'canceledBy': ik['name'], 'cancelReason': reden,
                                                     'checkedAt': datetime.now().isoformat(timespec='seconds')}, f"Ingetrokken door {ik['name']}: {reden}") if r else None)
     with OA._lock:

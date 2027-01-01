@@ -312,7 +312,14 @@ def _labels_ophalen(c: Ctx) -> tuple[list[dict], list[dict], str]:
 
     def werk():
         try:
-            res.set_result(_ipps_lezen(c))
+            try:
+                res.set_result(_ipps_lezen(c))
+            except ApiFout as e:
+                if e.status not in (404, 500, 502, 504):
+                    raise
+                log.info('Security & Compliance (Get-Label) bij %s: HTTP %s, nog een keer', c.t.id, e.status)   # de eerste keer na het openen hapert dit soms
+                time.sleep(3)
+                res.set_result(_ipps_lezen(c))
         except BaseException as e:  # noqa: BLE001
             res.set_exception(e)
     threading.Thread(target=werk, daemon=True, name='labels-ipps').start()
@@ -580,7 +587,7 @@ def label_maken(cp: Compliance, x: dict, dom: list[str], containers: bool, oud: 
                     continue
                 except ApiFout:
                     pass
-            mis.append(f'{titel}: {str(e4)[:150]}')
+            mis.append(f"{titel}: {str(e4)[:300 if titel == 'versleuteling' else 150]}")
     tekst = ('aangemaakt' if g else 'bijgewerkt') + (f" ({', '.join(goed)} gezet)" if goed else '')
     return afronden(g or str(oud.get('Guid') or ''), tekst, mis)
 
@@ -627,6 +634,11 @@ def stand_label(cp: Compliance, ident: str) -> dict | None:
     lab = next((x for x in r if ident in (str(x.get('Guid') or ''), str(x.get('ImmutableId') or ''), _naam(x), str(x.get('Name') or ''))), r[0] if len(r) == 1 else None)
     if not lab:
         return None
+    return stand_van(lab)
+
+
+def stand_van(lab: dict) -> dict | None:
+    """Zelfde, uit een al opgehaald label van Get-Label."""
     acties = _acties(lab)
     if acties is None:
         log.info('Label nalezen: geen LabelActions; velden %s', sorted(lab.keys())[:60])
@@ -637,6 +649,15 @@ def stand_label(cp: Compliance, ident: str) -> dict | None:
             'sites': 'site' in str(lab.get('ContentType') or '').lower()}
 
 
+_ONDERDEEL = {'versleuteling': 'versleuteld', 'voettekst': 'voet', 'koptekst': 'kop', 'Teams en sites': 'sites'}
+
+
+def nog_mis(lab: dict, mis: list[str]) -> list[str]:
+    """Van wat Microsoft bij het toepassen niet overnam: wat ontbreekt nu nog echt? (Is het intussen hersteld, dan telt het niet meer.)"""
+    st = stand_van(lab) if mis else None
+    return [m for m in mis if st is not None and m.split(':')[0] in _ONDERDEEL and not st[_ONDERDEEL[m.split(':')[0]]]]
+
+
 def nalopen(cp: Compliance, x: dict, p: dict, ident: str, uit: dict, vooraf: list[str] | None = None) -> dict:
     """v2.161.9: Microsoft nam bij een klant de voettekst van 'Intern' niet over terwijl het label wel 'gelukt' was. Nu wordt elk label
     na het opslaan nagelezen; ontbreekt de markering of versleuteling, dan nog een keer los (eerst eenvoudig, dan volledig) en
@@ -645,7 +666,7 @@ def nalopen(cp: Compliance, x: dict, p: dict, ident: str, uit: dict, vooraf: lis
     st = stand_label(cp, ident)
     if st is None:
         if vooraf:
-            return {**uit, 'partial': True, 'text': uit['text'] + '; niet gelukt: ' + '; '.join(vooraf)}
+            return {**uit, 'partial': True, 'mis': vooraf, 'text': uit['text'] + '; niet gelukt: ' + '; '.join(vooraf)}
         return uit
     # markering en versleuteling worden hieronder nagelezen: een eerdere fout daarover telt alleen als het echt ontbreekt
     mis = [m for m in vooraf if not m.startswith(('markering:', 'versleuteling:'))]
@@ -677,12 +698,12 @@ def nalopen(cp: Compliance, x: dict, p: dict, ident: str, uit: dict, vooraf: lis
             if st3 and not st3['versleuteld']:
                 mis.append('versleuteling: Microsoft nam het niet over')
         except ApiFout as e:
-            mis.append(f'versleuteling: {str(e)[:150]}')
+            mis.append(f'versleuteling: {str(e)[:300]}')   # heel: hierin staat wat je moet doen (bijv. Rights Management aanzetten)
     if p.get('SiteAndGroupProtectionEnabled') and not st['sites'] and not any(m.startswith('Teams en sites') for m in mis):
         mis.append('Teams en sites: niet overgenomen (staan labels voor Teams, groepen en sites aan in de tenant? Entra-instelling EnableMIPLabels)')
     if mis:
         log.info("Label '%s' nagelezen, niet overgenomen: %s", x.get('name'), '; '.join(mis))
-        uit = {**uit, 'partial': True, 'text': uit['text'] + (f" ({', '.join(hersteld)} opnieuw gezet)" if hersteld else '') + '; niet gelukt: ' + '; '.join(mis)}
+        uit = {**uit, 'partial': True, 'mis': mis, 'text': uit['text'] + (f" ({', '.join(hersteld)} opnieuw gezet)" if hersteld else '') + '; niet gelukt: ' + '; '.join(mis)}
     else:
         uit = {**uit, 'text': uit['text'] + (f" (nagelezen: klopt; {', '.join(hersteld)} opnieuw gezet)" if hersteld else ' (nagelezen: klopt)')}
     return uit
@@ -736,10 +757,12 @@ def lab_toepassen(c: Ctx, b: dict) -> dict:
         raise ApiFout(f'Security & Compliance PowerShell van deze klant is niet bereikbaar: {e}. Controleer of de GDAP-relatie de rol Compliance Administrator '
                       'bevat; anders de labels in Microsoft Purview aanmaken volgens het labelplan.') from e
     dom = _domeinen(c)
-    uit, guids = [], {}
+    uit, guids, mis = [], {}, {}
     for x in pl.get('labels') or []:
         r_ = label_maken(cp, x, dom, containers, bestaand.get(x['name'].lower()), c)
         guids[x['name'].lower()] = r_['guid']
+        if r_.get('mis') and r_['guid']:
+            mis[str(r_['guid']).lower()] = r_['mis']
         uit.append({'title': f"Label '{x['name']}'", 'ok': r_['ok'], 'text': r_['text'], 'partial': bool(r_.get('partial'))})
     namen = [x['name'] for x in pl.get('labels') or [] if guids.get(x['name'].lower()) is not None and any(u['ok'] and u['title'] == f"Label '{x['name']}'" for u in uit)]
     keuze = {str(k).lower(): str(v) for k, v in (b.get('others') or {}).items()} if isinstance(b.get('others'), dict) else {}
@@ -770,13 +793,14 @@ def lab_toepassen(c: Ctx, b: dict) -> dict:
         _KLAAR.pop(c.t.id, None)   # daarna de echte stand tonen
     if any(u['ok'] for u in uit):   # v2.154: voor de uitleg en handleiding aan de medewerkers; v2.161.12: zoals het echt in Microsoft 365 staat
         from .h_labeluitleg import bewaar
-        bewaar(c.t.id, pl)   # direct (voorbeelden en uitrol), daarna gelijkgezet met Microsoft 365
+        bewaar(c.t.id, pl, mis)   # direct (voorbeelden en uitrol), daarna gelijkgezet met Microsoft 365
         sync_uitleg(c, wacht=True)
-    goed = sum(1 for u in uit if u['ok'])
-    c.L(f"Gevoeligheidslabels toegepast{f' (project {pnaam or pid})' if pid else ''}: " + '; '.join(f"{u['title']} {'ok' if u['ok'] else 'NIET gelukt'}" for u in uit))
+    goed = sum(1 for u in uit if u['ok'] and not u.get('partial'))
+    c.L(f"Gevoeligheidslabels toegepast{f' (project {pnaam or pid})' if pid else ''}: " + '; '.join(
+        f"{u['title']} {'NIET gelukt' if not u['ok'] else 'deels gelukt' if u.get('partial') else 'ok'}" for u in uit))
     if pid:
         _na_project(c, pid, uit)
-    return {'results': uit, 'ok': goed, 'failed': sum(1 for u in uit if not u['ok'] and not u.get('manual')),
+    return {'results': uit, 'ok': goed, 'partial': sum(1 for u in uit if u['ok'] and u.get('partial')), 'failed': sum(1 for u in uit if not u['ok'] and not u.get('manual')),
             'plan': {k: pl.get(k) for k in ('labels', 'settings', 'rollout') if pl.get(k) is not None}}
 
 
@@ -784,7 +808,7 @@ def _na_project(c: Ctx, pid: int, uit: list[dict]) -> None:
     """Plan krijgt 'applied' (kompas), projecttaak voor de labels afgerond + notitie (alleen als alles gelukt is)."""
     from .h_projectklant import _ik
     from .h_projectwerk import _bewaar, _lock, lees
-    alles = all(u['ok'] or u.get('manual') for u in uit)
+    alles = all((u['ok'] and not u.get('partial')) or u.get('manual') for u in uit)   # deels gelukt (bijv. zonder versleuteling) is niet klaar
     try:
         door = (_ik(c) or {}).get('name') or ''
     except Exception:  # noqa: BLE001
@@ -793,7 +817,7 @@ def _na_project(c: Ctx, pid: int, uit: list[dict]) -> None:
         st = lees(pid, True)
         if st.get('labels'):
             st['labels']['applied'] = {'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'by': door, 'ok': alles, 'tenant': str(getattr(c.t, 'id', '') or ''),
-                                       'results': [{k: u.get(k) for k in ('title', 'ok', 'text')} for u in uit]}
+                                       'results': [{k: u.get(k) for k in ('title', 'ok', 'text', 'partial')} for u in uit]}
             _bewaar(pid, st)
     try:
         from . import h_autotask as A
@@ -801,7 +825,7 @@ def _na_project(c: Ctx, pid: int, uit: list[dict]) -> None:
         d = API['pr.project'](c, {'id': pid})
         taak = next((t for t in d.get('tasks') or [] if re.search(TAAK_RE, str(t.get('title') or ''), re.I) and not t.get('done')), None)
         if taak:
-            tekst = 'Gevoeligheidslabels in Microsoft 365 gezet door de app:\n' + '\n'.join(f"- {u['title']}: {u['text'] if u['ok'] else 'NIET gelukt: ' + u['text']}" for u in uit)
+            tekst = 'Gevoeligheidslabels in Microsoft 365 gezet door de app:\n' + '\n'.join(f"- {u['title']}: {'NIET gelukt: ' if not u['ok'] else 'DEELS gelukt: ' if u.get('partial') else ''}{u['text']}" for u in uit)
             try:
                 A._notitie(A._at(), int(taak['id']), 'Gevoeligheidslabels in Microsoft 365', tekst[:3000], A._instellingen(), soort='taak')
             except ApiFout as e:
@@ -997,6 +1021,9 @@ def lab_label_opslaan(c: Ctx, b: dict) -> dict:
                 tekst += f"; niet in labelbeleid '{b['policy']}' gezet: {str(e)[:150]}"
     _vergeet(c)
     c.L(f"Gevoeligheidslabel '{x['name']}' {'gewijzigd' if oud else 'aangemaakt'}: {tekst}")
+    if r['ok']:
+        from .h_labeluitleg import zet_niet_overgenomen
+        zet_niet_overgenomen(c.t.id, r.get('guid') or '', r.get('mis') or [])
     sync_uitleg(c)
     return {**r, 'text': tekst, 'title': f"Label '{x['name']}'"}
 
@@ -1007,7 +1034,7 @@ def _later_weghalen(c: Ctx, ident: str, naam: str) -> None:
         for wacht in (60, 180, 300, 600, 900):
             time.sleep(wacht)
             try:
-                _ipps(c).run('Remove-Label', Identity=ident)
+                _ipps(c).run('Remove-Label', Identity=ident, Confirm=False)
                 log.info("Label '%s' alsnog verwijderd", naam)
                 _vergeet(c)
                 return
@@ -1047,7 +1074,7 @@ def label_weghalen(c: Ctx, cp: Compliance, lab: dict, ook_label: bool) -> tuple[
         return (', '.join(stappen) + '; het label blijft bestaan (medewerkers kunnen het niet meer kiezen, bestaande documenten houden het)'
                 if stappen else 'blijft bestaan; stond in geen labelbeleid'), False
     try:
-        cp.run('Remove-Label', Identity=ident)
+        cp.run('Remove-Label', Identity=ident, Confirm=False)
         stappen.append('verwijderd (Microsoft ruimt het de komende uren op; de app toont het niet meer)')
         _onthoud_weg(c.t.id, [lab.get('Guid'), lab.get('ImmutableId')])
         tekst, later = ', '.join(stappen), False
@@ -1144,9 +1171,11 @@ def lab_beleid_opslaan(c: Ctx, b: dict) -> dict:
 @api('lab.beleid.weg')
 def lab_beleid_weg(c: Ctx, b: dict) -> dict:
     naam = str(b.get('name') or '').strip()
+    if not naam:
+        raise ApiFout('Kies eerst een labelbeleid.')
     cp = _ipps(c)
     try:
-        cp.run('Remove-LabelPolicy', Identity=naam)
+        cp.run('Remove-LabelPolicy', Identity=naam, Confirm=False)
     except ApiFout as e:
         if not re.search(r'not found|couldn.t be found|ManagementObjectNotFound', str(e), re.I):
             raise

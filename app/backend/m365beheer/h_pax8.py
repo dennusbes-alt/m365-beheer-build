@@ -45,6 +45,10 @@ KORT = {'month': 'maand-maand', 'year': 'maand-jaar', 'yearUpfront': 'jaar-jaar'
 STANDAARD = {'autoServices': True, 'autoContracts': False, 'verkoop': 'srp', 'marge': 25}
 
 
+class GeenAntwoord(ApiFout):
+    """Pax8 gaf geen antwoord op een bestelling of een nieuw bedrijf: misschien is het wel verwerkt. Nooit vanzelf herhalen (dubbele bestelling)."""
+
+
 # ---------------------------------------------------------------- koppeling en verzoeken
 def _sleutels() -> dict | None:
     w = GEDEELD.lees_raw('pax8', 300)
@@ -81,6 +85,7 @@ def _req(methode: str, pad: str, params: dict | None = None, body=None, sl: dict
     sl = sl or _sleutels()
     if not sl:
         raise ApiFout('Pax8 is nog niet gekoppeld (Instellingen > Pax8).')
+    eenmalig = methode == 'POST' and (params or {}).get('isMock') != 'true'   # bestellen en bedrijf aanmaken: nooit twee keer versturen
     vorige = 0
     for poging in range(4):
         try:
@@ -88,6 +93,9 @@ def _req(methode: str, pad: str, params: dict | None = None, body=None, sl: dict
                            headers={'Authorization': 'Bearer ' + _token(sl, vers=vorige == 401), 'Accept': 'application/json', 'Content-Type': 'application/json'})
             vorige = r.status_code
         except requests.RequestException as e:
+            from .h_autotask import _nooit_verstuurd
+            if eenmalig and not _nooit_verstuurd(e):
+                raise GeenAntwoord(f'Pax8 gaf geen antwoord ({type(e).__name__}). Misschien is het wel verwerkt: kijk dit eerst na in Pax8 voordat je het opnieuw doet.') from e
             if poging < 3:
                 time.sleep(1 + poging)
                 continue
@@ -98,6 +106,8 @@ def _req(methode: str, pad: str, params: dict | None = None, body=None, sl: dict
             time.sleep(3 + poging * 3)
             continue
         break
+    if eenmalig and r.status_code in (502, 503, 504):
+        raise GeenAntwoord(f'Pax8 gaf geen antwoord ({r.status_code}). Misschien is het wel verwerkt: kijk dit eerst na in Pax8 voordat je het opnieuw doet.', r.status_code)
     if r.status_code >= 400:
         raise ApiFout(f'Pax8 {r.status_code}: {r.text[:1500]}', r.status_code)
     try:
@@ -141,6 +151,33 @@ def _koppeling(vers: bool = False) -> dict:
 
 def _bewaar(d: dict) -> None:
     GEDEELD.schrijf_raw('pax8-koppeling', json.dumps(d, separators=(',', ':')))
+
+
+def _wijzig(fn) -> dict:
+    """Koppelingen vers lezen, met fn(k) aanpassen en wegschrijven; was een collega net eerder, dan opnieuw. Geeft de nieuwe stand."""
+    from .h_afwijkingen import muteer
+
+    def doe(k: dict) -> dict:
+        k.setdefault('services', {})
+        k.setdefault('companies', {})
+        k['settings'] = {**STANDAARD, **(k.get('settings') or {})}
+        fn(k)
+        return k
+    with _lock:
+        return muteer('pax8-koppeling', doe)
+
+
+def koppel_bedrijf(at_id, pax8_id) -> None:
+    """Autotask-bedrijf <-> Pax8-bedrijf (pax8_id leeg = ontkoppelen). Een Pax8-bedrijf hoort bij een Autotask-bedrijf: een oudere koppeling
+    gaat eraf, anders komen licenties van deze klant op het contract van het andere bedrijf."""
+    a = str(int(at_id))
+
+    def doe(k: dict) -> None:
+        for oud in [x for x, p in k['companies'].items() if x == a or (pax8_id and p == str(pax8_id))]:
+            k['companies'].pop(oud)
+        if pax8_id:
+            k['companies'][a] = str(pax8_id)
+    _wijzig(doe)
 
 
 @api('px.status')
@@ -197,11 +234,27 @@ def _catalogus() -> list[dict]:
 _JAAR = re.compile(r'(1|one|een)[- ]?(year|yr|jaar)|annual|yearly|12[- ]?(month|maand|m\b)|\bp1y\b|\b1y\b|jaar', re.I)
 
 
+_MEERJARIG = re.compile(r'\b([2-9])[- ]?(?:year|yr|jaar|y\b)|\bp([2-9])y\b|\b(24|36|48|60)[- ]?(?:month|maand|m\b)', re.I)
+
+
+def _jaren(tekst) -> int:
+    """Aantal jaren van een meerjarig contract in een termijntekst ('3-Year', 'monthly:3-year', '36 month'), anders 0."""
+    m = _MEERJARIG.search(str(tekst or ''))
+    return (int(m[1] or m[2]) if m[1] or m[2] else int(m[3]) // 12) if m else 0
+
+
 def _termijn(p: dict) -> str:
-    """Termijn van een prijs of abonnement: 'month' (maand-maand), 'year' (maand-jaar), 'yearUpfront' (jaar-jaar)."""
+    """Termijn van een prijs of abonnement: 'month' (maand-maand), 'year' (maand-jaar), 'yearUpfront' (jaar-jaar). Alles daarbuiten
+    (proef, eenmalig, activatie, 2- en 3-jarig) als 'betaalperiode:verbintenis': daar bestaat geen Autotask-dienst voor."""
     bt = str(p.get('billingTerm') or '').strip().lower()
     ct = str(p.get('commitmentTerm') or '').strip().lower()
     mnd = p.get('commitmentTermInMonths')
+    try:
+        jaren = _jaren(ct) or (int(mnd) // 12 if mnd is not None and int(mnd) >= 24 else 0)
+    except (TypeError, ValueError):
+        jaren = 0
+    if jaren:
+        return f'{bt}:{jaren}-year'
     if bt in ('annual', 'annually', 'yearly', '1-year', 'year'):
         return 'yearUpfront'
     if bt in ('monthly', 'month'):
@@ -214,6 +267,23 @@ def _termijn(p: dict) -> str:
             return 'year'
         return 'month'
     return f'{bt}:{ct}'
+
+
+def termijn_soort(term: str) -> str:
+    """'gewoon' (maand-maand, maand-jaar, jaar-jaar: eigen Autotask-dienst), 'proef', 'eenmalig' (ook activatie) of 'lang' (2-/3-jarig of onbekend:
+    die zet de app niet zelf op een contract)."""
+    if term in TERMEN:
+        return 'gewoon'
+    bt = str(term or '').split(':')[0].strip().lower()
+    return 'proef' if bt == 'trial' else 'eenmalig' if bt in ('one-time', 'onetime', 'activation') else 'lang'
+
+
+def termijn_naam(term: str) -> str:
+    """Korte Nederlandse naam van elke termijn, ook proef, eenmalig en meerjarig."""
+    if term in KORT:
+        return KORT[term]
+    s = termijn_soort(term)
+    return s if s != 'lang' else f'{_jaren(term)}-jarig contract' if _jaren(term) else 'onbekende termijn'
 
 
 _SUB_GELOGD: dict = {}
@@ -310,6 +380,8 @@ def _maanden_termijn(x: dict) -> int:
         return 36
     if bt == '2-Year':
         return 24
+    if _jaren(t):
+        return 12 * _jaren(t)
     return 12 if t in ('year', 'yearUpfront') else 1
 
 
@@ -321,6 +393,8 @@ def termijn_einde(x: dict) -> tuple[str, bool]:
     ct = x.get('commitmentTerm') if isinstance(x.get('commitmentTerm'), dict) else None
     ct = ct or (x.get('commitment') if isinstance(x.get('commitment'), dict) else None) or {}
     vandaag = _d.today()
+    if str(x.get('billingTerm') or '') == 'Trial' and x.get('endDate'):   # een proef verlengt niet: gewoon de einddatum uit Pax8
+        return str(x['endDate'])[:10], False
     n = _maanden_termijn(x)
     e = str(ct.get('endDate') or x.get('commitmentEndDate') or '')[:10]
     berekend = False
@@ -423,8 +497,9 @@ def px_producten(c: Ctx, b: dict) -> dict:
     if len(q) < 2:
         return {'products': []}
     j = _req('GET', '/products', params={'search': q, 'page': 0, 'size': 50})
-    return {'products': [{'id': x.get('id'), 'name': x.get('name') or '', 'vendor': x.get('vendorName') or '', 'sku': x.get('vendorSku') or x.get('sku') or ''}
-                         for x in (j.get('content') or [])]}
+    from .h_pax8inkoop import _sku
+    return {'products': [{'id': x.get('id'), 'name': x.get('name') or '', 'vendor': x.get('vendorName') or '', 'sku': _sku(x)}
+                         for x in ((j.get('content') or []) if isinstance(j, dict) else [])]}
 
 
 # ---------------------------------------------------------------- diensten koppelen
@@ -636,22 +711,22 @@ def px_dienst_nieuw(c: Ctx, b: dict) -> dict:
 def dienst_aanmaken(at, product_id: str, product_naam: str, term: str) -> dict:
     """Autotask-dienst '<product> (maand-maand|maand-jaar|jaar-jaar)' met de Pax8-prijzen, en koppelen."""
     from .h_prijzen import _dienst
+    if term not in TERMEN:   # nooit een proef, eenmalig of meerjarig product als maand-jaar aanmaken
+        raise ApiFout(f'Voor {termijn_naam(term)} maakt de app geen Autotask-dienst; kies maand-maand, maand-jaar of jaar-jaar.')
     b = {'productId': product_id, 'productName': product_naam}
-    term = term if term in TERMEN else 'year'
     naam = f"{str(b.get('productName') or '').strip()} ({KORT[term]})"[:150]
     pr = prijzen(str(b['productId'])).get(term) or {}
     k0 = _koppeling()
     inkoop, verkoop = at_prijzen(pr, term, k0['settings'])
+    if verkoop is None:   # anders komt de licentie voor EUR 0 op een contract
+        raise ApiFout(f'Pax8 geeft geen verkoopprijs voor {product_naam or product_id} ({KORT[term]}); maak deze dienst zelf aan in Autotask en koppel hem.')
     sid = _dienst(at, {'name': naam, 'price': verkoop or 0, 'unit': 'licentie', 'period': 'year' if per_jaar(term) else 'month'}, {})
     if inkoop is not None:
         try:
             at.req('PATCH', 'Services', {'id': sid, 'unitCost': inkoop, **({'unitPrice': verkoop} if verkoop else {})})
         except ApiFout as e:
             log.info('Inkoop nieuwe dienst %s: %s', naam, e)
-    with _lock:
-        k = _koppeling(True)
-        k['services'][str(sid)] = {'productId': str(b['productId']), 'productName': str(b.get('productName') or '')[:200], 'term': term}
-        _bewaar(k)
+    _wijzig(lambda k: k['services'].update({str(sid): {'productId': str(b['productId']), 'productName': str(b.get('productName') or '')[:200], 'term': term}}))
     _AT_DIENSTEN.clear()
     log.info('Pax8: Autotask-dienst %s aangemaakt en gekoppeld', naam)
     return {'id': sid, 'name': naam}
@@ -761,14 +836,14 @@ def px_product_toevoegen(c: Ctx, b: dict) -> dict:
     """{id, name, remove?}: Pax8-product in de lijst zetten (ook zonder lopende abonnementen), of eruit halen."""
     _zet_auth(c)
     _eis_directie(c)
-    with _lock:
-        k = _koppeling(True)
+
+    def zet(k: dict) -> None:
         lijst = [x for x in k.get('extraProducts') or [] if x['id'] != str(b['id'])]
         if not b.get('remove'):
             lijst.append({'id': str(b['id']), 'name': str(b.get('name') or '')[:200]})
         k['extraProducts'] = lijst
-        _bewaar(k)
-    gemaakt = []
+    _wijzig(zet)
+    gemaakt, fouten = [], []
     if not b.get('remove'):   # meteen per termijn een Autotask-dienst, zodat hij overal te kiezen is
         from . import h_autotask as A
         at = A._at()
@@ -778,7 +853,8 @@ def px_product_toevoegen(c: Ctx, b: dict) -> dict:
                 gemaakt.append(dienst_aanmaken(at, str(b['id']), str(b.get('name') or ''), t)['name'])
             except ApiFout as e:
                 log.info('Pax8-product toevoegen, dienst %s: %s', t, e)
-    return {'created': gemaakt}
+                fouten.append(f'{KORT[t]}: {str(e)[:120]}')
+    return {'created': gemaakt, 'errors': fouten}
 
 
 def _eis_directie(c: Ctx) -> None:
@@ -791,9 +867,11 @@ def px_koppel(c: Ctx, b: dict) -> dict:
     """{items: [{serviceId, productId|null, productName, term}]}: dienst aan een Pax8-product + termijn koppelen (null = ontkoppelen)."""
     _zet_auth(c)
     _eis_directie(c)
-    with _lock:
-        k = _koppeling(True)
+
+    def zet(k: dict) -> None:
         for x in b.get('items') or []:
+            if x.get('productId') and x.get('term') not in TERMEN:
+                raise ApiFout(f"{termijn_naam(x.get('term') or '')} hoort niet bij een Autotask-dienst; kies maand-maand, maand-jaar of jaar-jaar.")
             sid = str(int(x['serviceId']))
             if not x.get('productId'):
                 k['services'].pop(sid, None)
@@ -802,8 +880,8 @@ def px_koppel(c: Ctx, b: dict) -> dict:
                     if oud != sid and m['productId'] == str(x['productId']) and m['term'] == x.get('term'):
                         k['services'].pop(oud, None)
                 k['services'][sid] = {'productId': str(x['productId']), 'productName': str(x.get('productName') or '')[:200],
-                                      'term': x.get('term') if x.get('term') in TERMEN else 'year'}
-        _bewaar(k)
+                                      'term': x['term']}
+    k = _wijzig(zet)
     c.L(f"Pax8: {len(b.get('items') or [])} dienst(en) gekoppeld/bijgewerkt.")
     return {'mapped': len(k['services'])}
 
@@ -812,27 +890,42 @@ def px_koppel(c: Ctx, b: dict) -> dict:
 def px_instellingen(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     _eis_directie(c)
-    with _lock:
-        k = _koppeling(True)
-        s = b.get('settings') or {}
-        k['settings'] = {'autoServices': bool(s.get('autoServices', True)), 'autoContracts': bool(s.get('autoContracts', False)),
-                         'verkoop': 'marge' if s.get('verkoop') == 'marge' else 'srp', 'marge': max(0.0, float(s.get('marge') or 0))}
-        _bewaar(k)
+    s = b.get('settings') or {}
+    try:
+        marge = max(0.0, float(str(s.get('marge') or 0).replace(',', '.')))
+    except ValueError as e:
+        raise ApiFout('Vul bij de marge een getal in (procenten).') from e
+    nieuw = {'autoServices': bool(s.get('autoServices', True)), 'autoContracts': bool(s.get('autoContracts', False)),
+             'verkoop': 'marge' if s.get('verkoop') == 'marge' else 'srp', 'marge': marge}
+    k = _wijzig(lambda k: k.update(settings=nieuw))
     c.L('Pax8-instellingen opgeslagen.')
     return {'settings': k['settings']}
 
 
-def bijwerken(at, contracten: bool = False, ids: list | None = None) -> dict:
-    """Inkoop- en verkoopprijs van de gekoppelde Autotask-diensten gelijk aan Pax8; optioneel ook de prijs op lopende contracten."""
+_PERIODE_GEMELD: set = set()
+GEZET = 'pax8-contractprijs'   # {contractregel: [prijs die de app zette, prijs die Autotask toen liet lezen]}
+
+
+def _gezet(vers: bool = False) -> dict:
+    try:
+        return json.loads(GEDEELD.lees_raw(GEZET, 0 if vers else 300) or '{}')
+    except ValueError:
+        return {}
+
+
+def bijwerken(at, contracten: bool = False, ids: list | None = None, vanzelf: bool = False) -> dict:
+    """Inkoop- en verkoopprijs van de gekoppelde Autotask-diensten gelijk aan Pax8; optioneel ook de prijs op lopende contracten.
+    vanzelf = de dagelijkse ronde: een contractprijs die de app al zo zette, zet hij niet elke dag opnieuw (Autotask geeft de
+    aangepaste prijs van een contractregel niet terug, dus dat is niet na te lezen)."""
     k = _koppeling()
     inst = k['settings']
     doel = {sid: m for sid, m in k['services'].items() if not ids or int(sid) in {int(i) for i in ids}}
     if not doel:
-        return {'services': 0, 'contracts': 0, 'errors': []}
+        return {'services': 0, 'contracts': 0, 'errors': [], 'notes': []}
     srv = {str(s['id']): s for s in at.query('Services', [{'op': 'in', 'field': 'id', 'value': [int(i) for i in doel][:500]}], ['id', 'name', 'unitCost', 'unitPrice', 'periodType'], 500)}
     from .h_contracten import _label
     jaarlijks = _label(at, 'Services', 'periodType', r'year|annual|jaar')
-    fouten, n_srv, n_con = [], 0, 0
+    fouten, let_op, n_srv, n_con = [], [], 0, 0
     nieuw: dict = {}
     for sid, m in doel.items():
         try:
@@ -844,23 +937,19 @@ def bijwerken(at, contracten: bool = False, ids: list | None = None) -> dict:
             fouten.append(f"{m.get('productName')}: geen Pax8-prijs voor {TERMEN.get(m['term'], m['term'])}")
             continue
         inkoop, verkoop = at_prijzen(pr, m['term'], inst)   # jaar-jaar: jaarprijs
-        inkoop = inkoop or 0
         nieuw[int(sid)] = verkoop
         s = srv.get(sid) or {}
-        periode = {'periodType': jaarlijks} if per_jaar(m['term']) and jaarlijks is not None and str(s.get('periodType')) != str(jaarlijks) else {}
-        if periode or abs(float(s.get('unitCost') or 0) - inkoop) > 0.005 or (verkoop is not None and abs(float(s.get('unitPrice') or 0) - verkoop) > 0.005):
+        if s and per_jaar(m['term']) and jaarlijks is not None and str(s.get('periodType')) != str(jaarlijks):
+            # de periode van een bestaande dienst is in Autotask niet te wijzigen: melden, niet elke dag opnieuw proberen
+            let_op.append(f"{s.get('name') or sid}: jaarprijs, maar de periode in Autotask is niet Yearly (alleen in Autotask te herstellen met een nieuwe dienst)")
+            if sid not in _PERIODE_GEMELD:
+                _PERIODE_GEMELD.add(sid)
+                log.info('Pax8-prijzen, let op: %s', let_op[-1])
+        if (inkoop is not None and abs(float(s.get('unitCost') or 0) - inkoop) > 0.005) or (verkoop is not None and abs(float(s.get('unitPrice') or 0) - verkoop) > 0.005):
             try:
-                at.req('PATCH', 'Services', {'id': int(sid), 'unitCost': inkoop, **({'unitPrice': verkoop} if verkoop is not None else {}), **periode})
+                at.req('PATCH', 'Services', {'id': int(sid), **({'unitCost': inkoop} if inkoop is not None else {}), **({'unitPrice': verkoop} if verkoop is not None else {})})
                 n_srv += 1
             except ApiFout as e:
-                if periode:   # periode mag Autotask soms niet meer wijzigen: dan in elk geval de jaarprijs
-                    try:
-                        at.req('PATCH', 'Services', {'id': int(sid), 'unitCost': inkoop, **({'unitPrice': verkoop} if verkoop is not None else {})})
-                        n_srv += 1
-                        fouten.append(f"{s.get('name') or sid}: jaarprijs gezet, maar de periode (Yearly) kon niet worden aangepast: {str(e)[:80]}")
-                        continue
-                    except ApiFout as e2:
-                        e = e2
                 fouten.append(f"{s.get('name') or sid}: {str(e)[:100]}")
     if contracten and nieuw:
         from .h_contracten import _actief
@@ -870,22 +959,35 @@ def bijwerken(at, contracten: bool = False, ids: list | None = None) -> dict:
         except ApiFout as e:
             cs, actief = [], set()
             fouten.append(f'contracten: {str(e)[:100]}')
+        al, gezet = _gezet(), {}
         for x in cs:
             prijs = nieuw.get(x.get('serviceID'))
-            if prijs is None or x.get('contractID') not in actief or abs(float(x.get('adjustedPrice') if x.get('adjustedPrice') is not None else (x.get('unitPrice') or 0)) - prijs) <= 0.005:
+            gelezen = float(x.get('adjustedPrice') if x.get('adjustedPrice') is not None else (x.get('unitPrice') or 0))
+            if prijs is None or x.get('contractID') not in actief or abs(gelezen - prijs) <= 0.005:
+                continue
+            if vanzelf and al.get(str(x['id'])) == [round(prijs, 2), round(gelezen, 2)]:   # al zo gezet, en sindsdien is er niets veranderd
                 continue
             try:
                 try:
                     at.req('PATCH', f"Contracts/{x['contractID']}/Services", {'id': x['id'], 'adjustedPrice': prijs})
-                except ApiFout:
-                    at.req('PATCH', 'ContractServices', {'id': x['id'], 'adjustedPrice': prijs})
+                except ApiFout as e:
+                    try:
+                        at.req('PATCH', 'ContractServices', {'id': x['id'], 'adjustedPrice': prijs})
+                    except ApiFout:
+                        raise e from None   # de eerste melding zegt wat er echt mis is
+                gezet[str(x['id'])] = [round(prijs, 2), round(gelezen, 2)]
                 n_con += 1
             except ApiFout as e:
-                fouten.append(f"contract {x['contractID']}: {str(e)[:100]}")
+                fouten.append(f"contractregel {x['id']} (contract {x['contractID']}): {str(e)[:100]}")
+        if gezet:
+            with _lock:
+                GEDEELD.schrijf_raw(GEZET, json.dumps({**_gezet(True), **gezet}))
     if not ids:   # alleen een volledige update telt als de dagelijkse Pax8-sync (de jaar-jaar-controle werkt een deel bij)
         GEDEELD.schrijf_raw('pax8-sync', datetime.now().strftime('%d-%m-%Y %H:%M'))
     log.info('Pax8 prijzen bijgewerkt: %d dienst(en), %d contractregel(s), %d fout(en)', n_srv, n_con, len(fouten))
-    return {'services': n_srv, 'contracts': n_con, 'errors': fouten[:30]}
+    for f in fouten[:30]:   # product of contractnummer met de reden; geen klantnamen
+        log.warning('Pax8 prijzen bijwerken: %s', f)
+    return {'services': n_srv, 'contracts': n_con, 'errors': fouten[:30], 'notes': let_op}
 
 
 @api('px.bijwerken')
@@ -911,7 +1013,7 @@ def auto_bijwerken() -> None:
         # contracten (ook als 'contracten bijwerken' uit staat). Zo worden ook contracten rechtgezet die eerder (of door een oudere
         # app-versie van een collega) met de maandprijs zijn aangemaakt of gesynchroniseerd. Alleen verschillen worden aangepast.
         try:
-            r = bijwerken(A._at(), True, jaar)
+            r = bijwerken(A._at(), True, jaar, vanzelf=True)
             GEDEELD.schrijf_raw('pax8-jaarprijs', datetime.now().strftime('%d-%m-%Y %H:%M'))
             log.info('Pax8 jaar-jaar naar jaarprijs: %s', r)
         except Exception as e:  # noqa: BLE001 - volgende keer opnieuw
@@ -927,7 +1029,7 @@ def auto_bijwerken() -> None:
     try:
         at = A._at()
         nieuw_aanmaken(at)
-        bijwerken(at, bool(k['settings'].get('autoContracts')))
+        bijwerken(at, bool(k['settings'].get('autoContracts')), vanzelf=True)
     except Exception as e:  # noqa: BLE001
         log.info('Pax8 automatisch bijwerken: %s', e)
 
@@ -946,10 +1048,7 @@ def nieuw_aanmaken(at) -> int:
         gedaan.add(sleutel)
         if f"{x['product']} ({KORT[x['term']]})"[:150] in namen:   # bestaat al (zelfde naam): alleen koppelen
             sid = next(d['id'] for d in _at_diensten(at) if d.get('name') == f"{x['product']} ({KORT[x['term']]})"[:150])
-            with _lock:
-                kk = _koppeling(True)
-                kk['services'][str(sid)] = {'productId': x['productId'], 'productName': x['product'], 'term': x['term']}
-                _bewaar(kk)
+            _wijzig(lambda kk, sid=sid, x=x: kk['services'].update({str(sid): {'productId': x['productId'], 'productName': x['product'], 'term': x['term']}}))
         else:
             try:
                 dienst_aanmaken(at, x['productId'], x['product'], x['term'])
@@ -1000,7 +1099,7 @@ def abonnementen(pax8_id: str, vers: bool = False) -> list[dict]:
             continue
         t = sub_termijn(x)
         uit.append({'id': x.get('id'), 'vendorId': str(x.get('vendorSubscriptionId') or ''), 'productId': x.get('productId'), 'product': x.get('productName') or '', 'qty': int(x.get('quantity') or 0),
-                    'term': t, 'termLabel': TERMEN.get(t, t), 'price': x.get('price'), 'cost': x.get('partnerCost'), 'status': x.get('status') or '',
+                    'term': t, 'termLabel': TERMEN.get(t) or termijn_naam(t), 'price': x.get('price'), 'cost': x.get('partnerCost'), 'status': x.get('status') or '',
                     'end': termijn_einde(x)[0], 'ending': loopt_af(x)})
     _CACHE[sleutel] = (time.time(), uit)
     return uit
@@ -1019,7 +1118,8 @@ def px_klant(c: Ctx, b: dict) -> dict:
     cid_at = int(b['companyId'])
     p8 = pax8_bedrijf(cid_at, str(b.get('companyName') or ''))
     if not p8:
-        return {'configured': True, 'company': None, 'candidates': [x for x in _bedrijven() if _woorden(x['name']) & _woorden(str(b.get('companyName') or ''))][:10]}
+        return {'configured': True, 'company': None, 'candidates': [x for x in _bedrijven() if _woorden(x['name']) & _woorden(str(b.get('companyName') or ''))][:10],
+                'canEdit': is_directie(c.staat)}
     subs = abonnementen(p8['id'])
     k = _koppeling()
     per_product: dict = {}
@@ -1029,20 +1129,26 @@ def px_klant(c: Ctx, b: dict) -> dict:
                           ['id', 'contractName', 'isDefaultContract'], 50)
     contracten.sort(key=lambda x: not x.get('isDefaultContract'))
     kid = int(b['contractId']) if b.get('contractId') else (contracten[0]['id'] if contracten else None)
-    eenh = _eenheden(at, kid) if kid else {}
+    eenh = _eenheden(at, kid, True) if kid else {}
     namen = {int(sid): m.get('productName') for sid, m in k['services'].items()}
     rijen = []
     gezien = set()
+    lang = {s['productId'] for s in subs if termijn_soort(s['term']) == 'lang'}   # 2-/3-jarig: de app weet niet welke regel daarbij hoort, dus nooit gelijkzetten
     for s in subs:
         sids = per_product.get((s['productId'], s['term']), [])
         sid = next((x for x in sids if ('s', x) in eenh), sids[0] if sids else None)
         op = eenh.get(('s', sid)) if sid else None
+        eerste = sid not in gezien   # meer abonnementen van dezelfde licentie: samen naast de contractregel, het verschil een keer
         gezien.add(sid)
-        rijen.append({**s, 'serviceId': sid, 'contractQty': op or 0, 'delta': s['qty'] - (op or 0) if sid else None, 'mapped': bool(sid)})
+        samen = sum(y['qty'] for y in subs if (y['productId'], y['term']) == (s['productId'], s['term']))
+        rijen.append({**s, 'serviceId': sid, 'contractQty': op or 0, 'mapped': bool(sid),
+                      'delta': None if not sid or s['productId'] in lang else samen - (op or 0) if eerste else 0, 'together': samen,
+                      'kind': termijn_soort(s['term'])})
     for (s_, sid), units in eenh.items():   # op het contract, gekoppeld aan Pax8, maar geen abonnement in Pax8
         if s_ == 's' and sid in namen and sid not in gezien and units:
             rijen.append({'id': f'c{sid}', 'product': namen[sid], 'qty': 0, 'term': k['services'][str(sid)]['term'], 'termLabel': TERMEN.get(k['services'][str(sid)]['term'], ''),
-                          'serviceId': sid, 'contractQty': units, 'delta': -units, 'mapped': True, 'status': 'niet in Pax8'})
+                          'serviceId': sid, 'contractQty': units, 'delta': None if k['services'][str(sid)]['productId'] in lang else -units, 'mapped': True,
+                          'status': 'meerjarig in Pax8: zelf controleren' if k['services'][str(sid)]['productId'] in lang else 'niet in Pax8'})
     return {'configured': True, 'company': p8, 'subscriptions': rijen, 'contracts': [{'id': x['id'], 'name': x.get('contractName') or '', 'default': bool(x.get('isDefaultContract'))} for x in contracten],
             'contractId': kid, 'differences': sum(1 for r in rijen if r.get('delta')), 'canEdit': is_directie(c.staat)}
 
@@ -1052,28 +1158,31 @@ def px_klant_koppel(c: Ctx, b: dict) -> dict:
     """{companyId (Autotask), pax8Id}: klant handmatig aan het Pax8-bedrijf koppelen."""
     _zet_auth(c)
     _eis_directie(c)
-    with _lock:
-        k = _koppeling(True)
-        if b.get('pax8Id'):
-            k['companies'][str(int(b['companyId']))] = str(b['pax8Id'])
-        else:
-            k['companies'].pop(str(int(b['companyId'])), None)
-        _bewaar(k)
+    koppel_bedrijf(b['companyId'], b.get('pax8Id'))
     return {}
 
 
 @api('px.gelijkzetten')
 def px_gelijkzetten(c: Ctx, b: dict) -> dict:
-    """{contractId, items: [{serviceId, delta}]}: aantallen op het Autotask-contract gelijk aan Pax8 (directie)."""
+    """{contractId, items: [{serviceId, delta, from}]}: aantallen op het Autotask-contract gelijk aan Pax8 (directie). from = het aantal dat het
+    scherm toonde: staat er intussen iets anders op het contract (tweede klik, collega), dan telt het verschil niet nog eens mee."""
     from . import h_autotask as A
+    from .h_bedrijf import _eenheden
     from .h_licenties import contract_aanpassen
     from .h_wijzigingen import ticket_context
     _zet_auth(c)
     _eis_directie(c)
+    if not b.get('contractId'):
+        raise ApiFout('Deze klant heeft geen lopend contract in Autotask.')
     at = A._at()
+    nu = _eenheden(at, int(b['contractId']), True)
     ok, fouten = 0, []
     for x in b.get('items') or []:
         if not x.get('serviceId') or not int(x.get('delta') or 0):
+            continue
+        staat = int(nu.get(('s', int(x['serviceId']))) or 0)
+        if x.get('from') is not None and staat != int(x['from']):
+            fouten.append(f"{x.get('name') or x['serviceId']}: staat intussen op {staat} in plaats van {int(x['from'])}; kijk het opnieuw na")
             continue
         try:
             with ticket_context(uit=True, source='pax8-gelijkzetten'):   # historische correctie: staat al in Exact, nooit naar Exact/Ready to Invoice

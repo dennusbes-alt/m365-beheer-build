@@ -21,12 +21,13 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
+import requests
 from cryptography.fernet import Fernet, InvalidToken
 
 from . import draytek_cli as CLI, draytek_fw as FW, draytek_oud as OUD, draytek_web as WEB
 from .clients import ApiFout, achtergrond
 from .context import Ctx, api
-from .h_backup import GEDEELD, _zet_auth
+from .h_backup import GEDEELD, _zet_auth, wijzig_vers
 from .h_pfsense import _check_adres, _sp, _wie
 from .rechten import is_directie
 
@@ -54,18 +55,19 @@ def _doc(vers: bool = False) -> dict:
         d = json.loads(w) if w else {}
     except ValueError:
         d = {}
+    return _heel(d)
+
+
+def _heel(d: dict) -> dict:
     for k, v in (('routers', []), ('taken', []), ('modellen', {})):
         d.setdefault(k, v)
     return d
 
 
 def _wijzig(fn):
-    """Vers lezen, aanpassen, opslaan (nooit op een oude kopie verder bouwen)."""
+    """Vers lezen, aanpassen, opslaan; schreef een collega tegelijk, dan opnieuw (fn kan dus vaker dan een keer draaien)."""
     with _lock:
-        d = _doc(True)
-        uit = fn(d)
-        GEDEELD.schrijf_raw('draytek', json.dumps(d))
-        return uit
+        return wijzig_vers('draytek', lambda d: fn(_heel(d)), g=GEDEELD)
 
 
 def _r(rid, vers: bool = False) -> dict:
@@ -387,17 +389,23 @@ def _mac(v) -> str:
     return '-'.join(h[i:i + 2] for i in range(0, 12, 2)).lower()
 
 
-def _bind_doen(r: dict, regels: list[str]) -> dict:
-    """Uitvoeren, in het vaste geheugen zetten en nalezen wat er echt staat."""
+def _bind_doen(r: dict, regels: list[str], stand: str = '') -> dict:
+    """Uitvoeren, in het vaste geheugen zetten en nalezen wat er echt staat. stand: die moet de router daarna melden."""
     with _Bezig(r['id'], 'binden', 'IP aan MAC vastleggen...', 20):
         uit = _ssh(r, [*regels, 'sys commit', CLI.LEES['bind']])
         if any(CLI.onbekend(x) for x in uit[:len(regels)]) or CLI.onbekend(uit[-1]):
             raise ApiFout('Deze router kent de opdracht voor IP aan MAC binden niet. Doe het via de beheerpagina (LAN > Bind IP to MAC).')
+        if not re.search(r'bind\s*mac', uit[-1], re.I):   # verbinding weg of te traag: een lege lijst is hier geen bewijs dat het gelukt is
+            raise ApiFout('De router gaf de lijst na de wijziging niet terug. Het is niet zeker of het is gelukt: lees de router opnieuw uit en controleer het.')
         bind = CLI.bind_lees(uit[-1])
+    mis = stand and ((re.search(r'turned\s+(ON|OFF)', uit[-1], re.I) and bind['on'] != (stand != 'uit')) or
+                     (re.search(r'strict[^\n]{0,40}\b(ON|OFF)\b', uit[-1], re.I) and bind['strict'] != (stand == 'strikt')))
     st = _STAND.get(r['id'])
     if st:
         st['bind'] = bind
         _zet(r['id'], sum=_samenvatting(st) | {'ts': st['ts'], 'at': st['at']})
+    if mis:
+        raise ApiFout(f"De router heeft de stand niet overgenomen: IP aan MAC binden staat nu op {'strikt' if bind['strict'] else 'aan' if bind['on'] else 'uit'}.")
     return bind
 
 
@@ -458,7 +466,7 @@ def dt_bind_stand(c: Ctx, b: dict) -> dict:
             raise ApiFout('Er is nog geen enkel apparaat gebonden. Met strikt zou niemand meer netwerk hebben.')
         if los and not b.get('akkoord'):
             return {'los': los}
-    bind = _bind_doen(r, regels)
+    bind = _bind_doen(r, regels, b['stand'])
     c.L(f"DrayTek '{r['name']}' van {r['companyName']}: IP aan MAC binden staat op {b['stand']}.")
     return {'bind': bind}
 
@@ -512,7 +520,10 @@ def dt_backup_download(c: Ctx, b: dict) -> dict:
     if not re.fullmatch(r'config-\d{8}-\d{4}\.cfg', naam):
         raise ApiFout('Ongeldige naam.')
     g, site = _sp()
-    x = g.s.get(f"{GB}/sites/{site}/drive/root:/{quote(f'{MAP}/{r['id']}/backups/{naam}.bin')}:/content", headers={'Authorization': 'Bearer ' + g._token()}, timeout=60)
+    try:
+        x = g.s.get(f"{GB}/sites/{site}/drive/root:/{quote(f'{MAP}/{r['id']}/backups/{naam}.bin')}:/content", headers={'Authorization': 'Bearer ' + g._token()}, timeout=60)
+    except requests.RequestException as e:
+        raise ApiFout('SharePoint is niet bereikbaar; de back-up is niet opgehaald. Probeer het opnieuw.') from e
     if x.status_code >= 400:
         raise ApiFout(f'De back-up is niet op te halen uit SharePoint ({x.status_code}).')
     try:

@@ -101,7 +101,10 @@ def brand_image(c: Ctx, b: dict) -> dict:
         if r.status_code == 405:   # sommige tenants: leeg bestand plaatsen
             r = _verstuur(_sessie(), 'PUT', url, data=b'', headers={**h, 'Content-Type': 'image/png'}, timeout=60)
     else:
-        data = base64.b64decode(str(b.get('data') or '').split(',')[-1])
+        try:
+            data = base64.b64decode(str(b.get('data') or '').split(',')[-1])
+        except ValueError:
+            data = b''
         if not data:
             raise ApiFout('Geen afbeelding ontvangen.')
         ctype = 'image/jpeg' if data[:3] == b'\xff\xd8\xff' else 'image/png'

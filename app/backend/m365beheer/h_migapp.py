@@ -40,11 +40,11 @@ def _graph_rollen(c: Ctx) -> tuple[str, dict]:
     return g['id'], {r.get('value'): r['id'] for r in g.get('appRoles') or []}
 
 
-def sp_maak(g, app_id: str) -> str:
+def sp_maak(g, app_id: str, pogingen: int = 12) -> str:
     """Service principal (Enterprise-app) voor een app-ID; bestaat hij al, dan die. Een net aangemaakte app is pas na een paar seconden
     overal bekend ('does not reference a valid application object'): dan even wachten en opnieuw (getest met een echte tenant)."""
     laatste = None
-    for poging in range(12):
+    for poging in range(pogingen):
         l = g.all(f"/servicePrincipals?$filter=appId eq '{app_id}'&$select=id")
         if l:
             return l[0]['id']
@@ -55,7 +55,8 @@ def sp_maak(g, app_id: str) -> str:
             t = str(e).lower()
             if 'valid application' not in t and 'does not exist' not in t and 'not found' not in t and e.status not in (400, 404):
                 raise
-            time.sleep(min(10, 2 + poging * 2))
+            if poging + 1 < pogingen:
+                time.sleep(min(10, 2 + poging * 2))
     raise laatste or ApiFout('De Enterprise-app kon niet worden aangemaakt.')
 
 
@@ -164,10 +165,16 @@ class AppToken:
         with self._lk:
             if time.time() < self._tot - 300:
                 return self._tok
-            r = S.post(f'https://login.microsoftonline.com/{self.tid}/oauth2/v2.0/token',
-                       data={'grant_type': 'client_credentials', 'client_id': self.app_id, 'client_secret': self._geheim, 'scope': 'https://graph.microsoft.com/.default'}, timeout=30)
+            try:
+                r = S.post(f'https://login.microsoftonline.com/{self.tid}/oauth2/v2.0/token',
+                           data={'grant_type': 'client_credentials', 'client_id': self.app_id, 'client_secret': self._geheim, 'scope': 'https://graph.microsoft.com/.default'}, timeout=30)
+            except requests.RequestException as e:
+                raise ApiFout('Microsoft is even niet te bereiken om de migratie-app aan te melden.') from e
             if r.status_code != 200:
-                fout = (r.json() if r.content else {}).get('error_description', r.text)[:220]
+                try:
+                    fout = str(r.json().get('error_description') or r.text)[:220]
+                except (ValueError, AttributeError):   # geen JSON (storingspagina)
+                    fout = r.text[:220]
                 if 'AADSTS7000229' in fout or 'AADSTS650051' in fout or 'consent' in fout.lower() or 'AADSTS700016' in fout:
                     raise ApiFout('De migratie-app heeft in deze tenant (nog) geen toestemming. Laat een globale beheerder de toestemmingslink openen.')
                 raise ApiFout(f'Aanmelden met de migratie-app lukte niet: {fout}')
@@ -213,12 +220,19 @@ def token_klaar(tid: str, app_id: str, geheim: str, nodig: tuple = ()) -> AppTok
 
 # ---------------------------------------------------------------- Graph met een app-token
 def graph(tok, methode: str, url: str, **kw) -> requests.Response:
-    """Graph-aanroep met app-token, met wachten bij 429/503 (Retry-After)."""
+    """Graph-aanroep met app-token, met wachten bij 429/503 (Retry-After). Valt de verbinding weg, dan lezen en vervangen opnieuw proberen;
+    aanmaken (POST) niet: het kan al gelukt zijn en zou dan dubbel komen."""
     h = dict(kw.pop('headers', None) or {})
     r = None
     for poging in range(8):
         h['Authorization'] = 'Bearer ' + tok()
-        r = S.request(methode, url if url.startswith('http') else 'https://graph.microsoft.com/v1.0' + url, headers=h, timeout=(20, 300), **kw)
+        try:
+            r = S.request(methode, url if url.startswith('http') else 'https://graph.microsoft.com/v1.0' + url, headers=h, timeout=(20, 300), **kw)
+        except requests.RequestException as e:
+            if methode == 'POST' or poging >= 4:
+                raise ApiFout('De verbinding met Microsoft viel weg.') from e
+            time.sleep(2 ** poging)
+            continue
         if r.status_code in (429, 500, 502, 503, 504):
             time.sleep(min(90, int(r.headers.get('Retry-After') or 0) or 2 ** poging))
             continue

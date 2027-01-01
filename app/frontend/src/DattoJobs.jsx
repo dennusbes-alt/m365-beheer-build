@@ -2,35 +2,73 @@
 // nieuwe computer), en computers hernoemen (component 'Computer hernoemen', zonder herstart). Vanuit een ticket en vanuit
 // Servicedesk > Apparaten (meerdere apparaten tegelijk, per klant).
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Copy, Eye, EyeOff, HardDrive, KeyRound, Loader2, Pencil, Play, RefreshCw, Search, UserPlus, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Copy, Eye, EyeOff, HardDrive, KeyRound, Loader2, Pencil, Play, RefreshCw, Search, UserPlus, XCircle } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, askType, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading } from './ui.jsx';
 import { ApparaatKiezer } from './Apparaatkiezer.jsx';
 
-export function JobStatus({ jobs }) {
+// De stand van Datto-jobs volgen: {uid: stand}. Alleen wat nog loopt, in blokken van 60 (meer neemt de server niet per keer aan).
+export function useJobs(jobs, elke = 8000) {
   const [st, setSt] = useState({});
-  const t = useRef(null);
   useEffect(() => {
+    let t = null; let weg = false;
+    const klaar = new Set();
     const vraag = async () => {
-      try {
-        const r = await api('omg.job', { jobs: jobs.map((j) => ({ uid: j.uid, device: j.device })) }, { quiet: true });
-        setSt(Object.fromEntries(r.jobs.map((x) => [x.uid, x])));
-        if (r.jobs.some((x) => !x.done)) t.current = setTimeout(vraag, 8000);
-      } catch { t.current = setTimeout(vraag, 15000); }
+      let pauze = elke;
+      const open = jobs.filter((j) => !klaar.has(j.uid));
+      for (let i = 0; i < open.length && !weg; i += 60) {
+        try {
+          const r = await api('omg.job', { jobs: open.slice(i, i + 60).map((j) => ({ uid: j.uid, device: j.device })) }, { quiet: true });   // eslint-disable-line no-await-in-loop
+          r.jobs.forEach((x) => { if (x.done) klaar.add(x.uid); });
+          if (!weg) setSt((oud) => ({ ...oud, ...Object.fromEntries(r.jobs.map((x) => [x.uid, x])) }));
+        } catch { pauze = 15000; }
+      }
+      if (!weg && jobs.some((j) => !klaar.has(j.uid))) t = setTimeout(vraag, pauze);
     };
-    vraag();
-    return () => clearTimeout(t.current);
-  }, [jobs]);
+    if (jobs.length) vraag();
+    return () => { weg = true; clearTimeout(t); };
+  }, [jobs]); // eslint-disable-line react-hooks/exhaustive-deps
+  return st;
+}
+
+// Stand van een job in beeld: kleur van de chip, tekst en icoon. Onbekend (Datto gaf geen uitslag) is nooit 'gelukt'.
+export function jobStand(s) {
+  if (!s || !s.done) return { k: 'mu', tekst: !s ? 'gestart' : s.status || 'bezig', icoon: <Loader2 size={15} className="draai" /> };
+  if (s.ok === false && !s.unknown) return { k: 'r', tekst: 'mislukt', icoon: <XCircle size={15} color="#c0392b" /> };
+  if (s.unknown || s.ok !== true) return { k: 'o', tekst: 'onbekend, kijk in Datto RMM', icoon: <AlertTriangle size={15} color="#a86400" /> };
+  return { k: 'g', tekst: 'gelukt', icoon: <CheckCircle2 size={15} color="#1b8a55" /> };
+}
+
+// Bestaat het Datto-component wel? '' = ja of (nog) niet na te gaan, anders de uitleg die vooraf in het venster staat
+function useComponentMist(patroon, naam, script) {
+  const [mist, setMist] = useState('');
+  useEffect(() => {
+    api('rmm.componenten.lijst', {}, { quiet: true }).then((r) => {
+      if (!(r.components || []).some((c) => patroon.test(c.name))) setMist(`Het Datto-component '${naam}' bestaat nog niet, daarom werkt dit nu niet. Maak het eenmalig aan in Datto RMM (Automation > Components) met het script ${script}.`);
+    }).catch(() => {});
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return mist;
+}
+
+const isWindows = (d) => !d.os || /windows/i.test(d.os);
+const MAX_PC = 100; const MAX_COMP = 10; const MAX_JOBS = 200;   // per keer, zelfde grenzen als de server
+const naStart = (r, setJobs) => {
+  if (r.errors.length) toast(`Niet gestart: ${r.errors.slice(0, 5).join('; ')}${r.errors.length > 5 ? ` en nog ${r.errors.length - 5}` : ''}`, 'e');
+  if (r.jobs.length) setJobs(r.jobs);   // niets gestart: het venster blijft staan om het opnieuw te proberen
+};
+
+export function JobStatus({ jobs }) {
+  const st = useJobs(jobs);
   return (
     <div style={{ display: 'grid', gap: 6, marginTop: 8, maxHeight: 360, overflow: 'auto' }}>
       {jobs.map((j) => {
         const s = st[j.uid];
-        const icoon = !s || !s.done ? <Loader2 size={15} className="draai" /> : s.ok === false ? <XCircle size={15} color="#c0392b" /> : <CheckCircle2 size={15} color="#1b8a55" />;
+        const { k, tekst, icoon } = jobStand(s);
         return (
           <div key={j.uid} className="card" style={{ padding: 8 }}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>{icoon}<b>{j.component || j.name}</b>
-              <Chip k={!s || !s.done ? 'mu' : s.ok === false ? 'r' : 'g'}>{!s ? 'gestart' : !s.done ? (s.status || 'bezig') : s.ok === false ? 'mislukt' : 'gelukt'}</Chip></div>
+              <Chip k={k}>{tekst}</Chip></div>
             {s?.output && <details style={{ marginTop: 4 }}><summary className="hint" style={{ cursor: 'pointer', margin: 0 }}>Uitvoer</summary>
               <pre style={{ whiteSpace: 'pre-wrap', fontSize: 11.5, maxHeight: 180, overflow: 'auto', margin: '4px 0 0' }}>{s.output}</pre></details>}
           </div>);
@@ -59,11 +97,13 @@ function ComponentUitvoeren({ t, vooraf, preset, label, close }) {
     }).catch((e) => { toast(e.message, 'e'); setComps([]); });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const variabelen = [...new Set(kies.flatMap((c) => c.variables || []))];
+  const teVeel = devs.length > MAX_PC ? `Kies hooguit ${MAX_PC} computers per keer (nu ${devs.length}).` : kies.length > MAX_COMP ? `Kies hooguit ${MAX_COMP} componenten per keer (nu ${kies.length}).`
+    : devs.length * kies.length > MAX_JOBS ? `Dit zijn ${devs.length * kies.length} jobs (computers x componenten); hooguit ${MAX_JOBS} per keer.` : '';
   const gevonden = (comps || []).filter((c) => cq && `${c.name} ${c.description}`.toLowerCase().includes(cq.toLowerCase()) && !kies.some((k) => k.uid === c.uid)).slice(0, 10);
   const start = async () => {
     const r = await act('rmm.job.start', { devices: devs.map((d) => ({ uid: d.uid, name: d.name })), components: kies.map((c) => ({ uid: c.uid, name: c.name })), variables: var_,
       ticketId: t?.id, ticketNumber: t?.number }, { msg: 'Datto-jobs starten...' });
-    if (r) { setJobs(r.jobs); if (r.errors.length) toast(`Niet gestart: ${r.errors.join('; ')}`, 'e'); }
+    if (r) naStart(r, setJobs);
   };
   return (
     <>
@@ -86,8 +126,9 @@ function ComponentUitvoeren({ t, vooraf, preset, label, close }) {
             <div key={n}><label className="f">{n}</label><input value={var_[n] || ''} onChange={(e) => setVar({ ...var_, [n]: e.target.value })} style={{ width: '100%' }} placeholder="leeg = standaardwaarde van het component" /></div>))}</div>
         </>}
         {devs.some((d) => d.online === false) && <Msg kind="warn">Niet alle gekozen computers zijn online. Datto voert de jobs uit zodra ze online komen.</Msg>}
+        {teVeel && <Msg kind="warn">{teVeel}</Msg>}
         <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
-          <button className="btn p" disabled={!devs.length || !kies.length} onClick={start}><Play size={14} /> Uitvoeren op {devs.length} computer(s)</button></div>
+          <button className="btn p" disabled={!devs.length || !kies.length || !!teVeel} onClick={start}><Play size={14} /> Uitvoeren op {devs.length} computer(s)</button></div>
       </>}
     </>);
 }
@@ -95,7 +136,10 @@ function ComponentUitvoeren({ t, vooraf, preset, label, close }) {
 // ---------------------------------------------------------------- hernoemen (een of meer computers)
 export const hernoemen = (apparaten, t = null) => openModal((close) => <Hernoemen apparaten={apparaten} t={t} close={close} />, { wide: true });
 
-function Hernoemen({ apparaten, t, close }) {
+function Hernoemen({ apparaten: alle, t, close }) {
+  const apparaten = alle.filter(isWindows);
+  const overig = alle.filter((d) => !isWindows(d));
+  const mist = useComponentMist(/computer\s*hernoem|rename\s*computer/i, 'Computer hernoemen', 'Computer-hernoemen.ps1');
   const [namen, setNamen] = useState(() => Object.fromEntries(apparaten.map((d) => [d.uid, ''])));
   const [dom, setDom] = useState({ open: false, user: '', pw: '' });
   const [jobs, setJobs] = useState(null);
@@ -105,12 +149,14 @@ function Hernoemen({ apparaten, t, close }) {
   const start = async () => {
     const r = await act('rmm.hernoemen', { items: ingevuld.map((d) => ({ uid: d.uid, name: d.name, newName: namen[d.uid].trim() })), ticketId: t?.id,
       domainUser: dom.user.trim() || undefined, domainPassword: dom.pw || undefined }, { msg: 'Hernoemen starten in Datto...' });
-    if (r) { setJobs(r.jobs); if (r.errors.length) toast(`Niet gestart: ${r.errors.join('; ')}`, 'e'); }
+    if (r) naStart(r, setJobs);
   };
   return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Pencil size={18} />{apparaten.length === 1 ? 'Computer hernoemen' : `${apparaten.length} computers hernoemen`}</h3>
       <div className="hint" style={{ marginTop: 0 }}>Via het Datto-component <b>Computer hernoemen</b>. De computer wordt <b>niet</b> herstart: de nieuwe naam werkt na de volgende herstart, die de gebruiker zelf doet.</div>
+      {mist && <Msg kind="warn">{mist}</Msg>}
+      {overig.length > 0 && <Msg kind="info">Niet voor {overig.map((d) => d.name).join(', ')}: dit werkt alleen op Windows.</Msg>}
       {jobs ? <><JobStatus jobs={jobs} /><div className="foot"><button className="btn p" onClick={() => close(true)}>Sluiten</button></div></> : <>
         <table style={{ width: '100%' }}><thead><tr><th>Klant</th><th>Huidige naam</th><th>Nieuwe naam (max. 15 tekens)</th></tr></thead>
           <tbody>{[...apparaten].sort((a, b) => `${a.site}${a.name}`.localeCompare(`${b.site}${b.name}`, 'nl')).map((d) => {
@@ -124,8 +170,10 @@ function Hernoemen({ apparaten, t, close }) {
         {dom.open && <div className="row" style={{ gap: 10 }}>
           <div><label className="f">Domeinaccount</label><input value={dom.user} onChange={(e) => setDom({ ...dom, user: e.target.value })} placeholder="DOMEIN\beheerder" /></div>
           <div><label className="f">Wachtwoord</label><input type="password" value={dom.pw} onChange={(e) => setDom({ ...dom, pw: e.target.value })} autoComplete="off" /></div></div>}
+        {dom.open && dom.user.trim() && !dom.pw && <Msg kind="warn">Vul ook het wachtwoord van het domeinaccount in.</Msg>}
+        {ingevuld.length > MAX_PC && <Msg kind="warn">Hernoem hooguit {MAX_PC} computers per keer (nu {ingevuld.length}).</Msg>}
         <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
-          <button className="btn p" disabled={!ingevuld.length || fout} onClick={start}><Pencil size={14} /> {ingevuld.length} computer(s) hernoemen</button></div>
+          <button className="btn p" disabled={!ingevuld.length || fout || !!mist || ingevuld.length > MAX_PC || (!!dom.user.trim() && !dom.pw)} onClick={start}><Pencil size={14} /> {ingevuld.length} computer(s) hernoemen</button></div>
       </>}
     </>);
 }
@@ -148,25 +196,12 @@ function JustdataAccount({ apparaten, t, close }) {
   const [pw, setPw] = useState(() => maakWachtwoord());
   const [zie, setZie] = useState(true);
   const [jobs, setJobs] = useState([]);   // [{uid, device, deviceName, create}]
-  const [st, setSt] = useState({});
+  const st = useJobs(jobs, 6000);
   const [bezig, setBezig] = useState(false);
-  const tm = useRef(null);
-  const windows = apparaten.filter((d) => !d.os || /windows/i.test(d.os));
-  const overig = apparaten.filter((d) => d.os && !/windows/i.test(d.os));
+  const mist = useComponentMist(/lokaal\s*account\s*justdata|justdata\s*(wachtwoord|account|beheeraccount)/i, 'Lokaal account justdata', 'Lokaal-account-justdata.ps1');
+  const windows = apparaten.filter(isWindows);
+  const overig = apparaten.filter((d) => !isWindows(d));
   const sterk = pw.length >= 12 && /[A-Z]/.test(pw) && /[a-z]/.test(pw) && /[0-9]/.test(pw);
-  useEffect(() => {
-    clearTimeout(tm.current);
-    if (!jobs.length) return undefined;
-    const vraag = async () => {
-      try {
-        const r = await api('omg.job', { jobs: jobs.map((j) => ({ uid: j.uid, device: j.device })) }, { quiet: true });
-        setSt((oud) => ({ ...oud, ...Object.fromEntries(r.jobs.map((x) => [x.uid, x])) }));
-        if (r.jobs.some((x) => !x.done)) tm.current = setTimeout(vraag, 6000);
-      } catch { tm.current = setTimeout(vraag, 12000); }
-    };
-    vraag();
-    return () => clearTimeout(tm.current);
-  }, [jobs]);
   const start = async (lijst, create) => {
     setBezig(true);
     const r = await act('rmm.justdata', { items: lijst.map((d) => ({ uid: d.uid, name: d.name })), password: pw, create, ticketId: t?.id },
@@ -194,20 +229,23 @@ function JustdataAccount({ apparaten, t, close }) {
         {!sterk && <Msg kind="warn">Minimaal 12 tekens met hoofdletter, kleine letter en cijfer (anders weigert Windows het vaak).</Msg>}
         <div className="hint">Bewaar het wachtwoord waar jullie het beheeraccount vastleggen (bijv. IT Glue). De app slaat het nergens op; het gaat alleen als variabele naar de Datto-job.</div>
         {overig.length > 0 && <Msg kind="info">Niet voor {overig.map((d) => d.name).join(', ')}: dit werkt alleen op Windows.</Msg>}
+        {mist && <Msg kind="warn">{mist}</Msg>}
+        {windows.length > MAX_PC && <Msg kind="warn">Kies hooguit {MAX_PC} computers per keer (nu {windows.length}).</Msg>}
         <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
-          <button className="btn p" disabled={!windows.length || !sterk || bezig} onClick={() => start(windows, false)}><KeyRound size={14} /> {windows.length === 1 ? 'Wachtwoord resetten' : `Resetten op ${windows.length} computers`}</button></div>
+          <button className="btn p" disabled={!windows.length || !sterk || bezig || !!mist || windows.length > MAX_PC} onClick={() => start(windows, false)}><KeyRound size={14} /> {windows.length === 1 ? 'Wachtwoord resetten' : `Resetten op ${windows.length} computers`}</button></div>
       </> : <>
         <div style={{ display: 'grid', gap: 6, marginTop: 8, maxHeight: 360, overflow: 'auto' }}>
           {jobs.map((j) => {
             const s = st[j.uid];
             const klaar = s?.done;
             const mis = s?.missing && !j.create;
-            const icoon = !klaar ? <Loader2 size={15} className="draai" /> : mis ? <UserPlus size={15} color="#a86400" /> : s.ok === false ? <XCircle size={15} color="#c0392b" /> : <CheckCircle2 size={15} color="#1b8a55" />;
-            const tekst = !s ? 'gestart' : !klaar ? (s.status || 'wacht op de computer') : mis ? 'account bestaat niet' : s.ok === false ? 'mislukt' : j.create ? 'aangemaakt' : 'wachtwoord ingesteld';
+            const js = jobStand(s);
+            const icoon = mis ? <UserPlus size={15} color="#a86400" /> : js.icoon;
+            const tekst = mis ? 'account bestaat niet' : js.k === 'g' ? (j.create ? 'aangemaakt' : 'wachtwoord ingesteld') : js.tekst;
             return (
               <div key={j.uid} className="card" style={{ padding: 8 }}>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>{icoon}<b>{naam(j)}</b><span className="hint" style={{ margin: 0 }}>{j.create ? 'account aanmaken' : 'wachtwoord resetten'}</span>
-                  <Chip k={!klaar ? 'mu' : mis ? 'o' : s.ok === false ? 'r' : 'g'}>{tekst}</Chip></div>
+                  <Chip k={mis ? 'o' : js.k}>{tekst}</Chip></div>
                 {klaar && s.output && <details style={{ marginTop: 4 }} open={s.ok === false}><summary className="hint" style={{ cursor: 'pointer', margin: 0 }}>Uitvoer</summary>
                   <pre style={{ whiteSpace: 'pre-wrap', fontSize: 11.5, maxHeight: 160, overflow: 'auto', margin: '4px 0 0' }}>{s.output.replace(/^KLAAR\s*$/m, '').trim()}</pre></details>}
               </div>);
@@ -231,19 +269,33 @@ export const verplaatsen = (apparaten) => openModal((close) => <Verplaatsen appa
 function Verplaatsen({ apparaten, close }) {
   const [sites, setSites] = useState(null);
   const [q, setQ] = useState('');
-  useEffect(() => { api('rmm.sites', {}, { quiet: true }).then((r) => setSites(r.sites)).catch(() => setSites([])); }, []);
-  const zicht = (sites || []).filter((x) => !q || x.name.toLowerCase().includes(q.toLowerCase())).slice(0, 60);
+  const [fout, setFout] = useState('');
+  const [naar, setNaar] = useState(null);   // gekozen klant: eerst bevestigen (een venster tegelijk, dus in hetzelfde venster)
+  const laad = () => { setFout(''); setSites(null); api('rmm.sites', {}, { quiet: true }).then((r) => setSites(r.sites)).catch((e) => { setFout(e.message); setSites([]); }); };
+  useEffect(laad, []);
+  const passend = (sites || []).filter((x) => !q || x.name.toLowerCase().includes(q.toLowerCase()));
+  const zicht = passend.slice(0, 60);
   const kies = async (st) => {
     const r = await act('rmm.verplaatsen', { uids: apparaten.map((d) => d.uid), siteUid: st.uid }, { msg: 'Verplaatsen in Datto RMM...' });
     if (r) { toast(`${r.ok} apparaat/apparaten naar ${st.name} verplaatst.${r.errors.length ? ` Niet gelukt: ${r.errors.join('; ')}` : ''}`, r.errors.length ? 'e' : 'g'); close(true); }
   };
+  const n = apparaten.length;
+  if (naar) return (
+    <>
+      <h3>Verplaatsen naar {naar.name}?</h3>
+      <p>{n === 1 ? <b>{apparaten[0].name}</b> : <><b>{n} apparaten</b>: {apparaten.slice(0, 15).map((d) => d.name).join(', ')}{n > 15 ? ` en nog ${n - 15}` : ''}</>} {n === 1 ? 'gaat' : 'gaan'} in Datto RMM naar <b>{naar.name}</b>. Daarna gelden het beleid en de instellingen van die klant.</p>
+      <div className="foot"><button type="button" className="btn" onClick={() => setNaar(null)}>Terug</button><button type="button" className="btn p" onClick={() => kies(naar)}>Verplaatsen</button></div>
+    </>);
   return (
     <>
-      <h3>{apparaten.length} apparaat/apparaten naar een andere klant</h3>
+      <h3>{n} apparaat/apparaten naar een andere klant</h3>
       <div className="hint" style={{ marginTop: 0 }}>{apparaten.map((d) => d.name).join(', ')}</div>
       <div className="ts-zoek"><Search size={14} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek de klant (site) in Datto RMM..." /></div>
+      {fout && <Msg kind="err">De klanten (sites) zijn niet opgehaald: {fout} <button type="button" className="linkknop" onClick={laad}>Opnieuw proberen</button></Msg>}
+      {passend.length > zicht.length && <div className="hint">{zicht.length} van {passend.length} klanten in beeld. Typ een deel van de naam om de rest te vinden.</div>}
+      {sites && !fout && !passend.length && <div className="hint">Geen klant gevonden.</div>}
       {!sites ? <Loading text="Sites ophalen..." /> : <div className="list" style={{ maxHeight: 320, marginTop: 6 }}>{zicht.map((x) => (
-        <div key={x.uid} className="li" onClick={() => kies(x)}><span className="m"><b>{x.name}</b>{x.devices != null && <small>{x.devices} apparaten</small>}</span></div>))}</div>}
+        <div key={x.uid} className="li" onClick={() => setNaar(x)}><span className="m"><b>{x.name}</b>{x.devices != null && <small>{x.devices} apparaten</small>}</span></div>))}</div>}
       <div className="foot"><button className="btn" onClick={() => close(false)}>Annuleren</button></div>
     </>);
 }

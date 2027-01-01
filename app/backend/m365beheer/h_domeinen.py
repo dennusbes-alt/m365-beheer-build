@@ -7,6 +7,9 @@ De DNS-controle vraagt de records live op via DNS-over-HTTPS (Cloudflare), dus a
 from __future__ import annotations
 
 import re
+import time
+
+import requests
 
 from .clients import ApiFout, _sessie, parallel
 from .context import Ctx, api
@@ -56,18 +59,26 @@ def _zone(domein: str) -> list[dict]:
         gezien.add(k)
         uit.append(x)
     return uit
-FOUT_ROL = 'Hiervoor heb je bij deze klant de rol Domain Name Administrator nodig. Controleer de GDAP-relatie.'
+FOUT_ROL = ('Microsoft staat het wijzigen van domeinen niet toe. Dat kan aan de app liggen (het recht om domeinen te wijzigen, Domain.ReadWrite.All, '
+            'zit niet in de koppeling) of aan je rol bij deze klant (Domain Name Administrator). Doe het in het beheercentrum van de klant, onder Instellingen > Domeinen.')
 DIENSTEN = {'Email': 'E-mail', 'OfficeCommunicationsOnline': 'Teams/Skype', 'Intune': 'Intune', 'SharePoint': 'SharePoint',
             'OrgIdAuthentication': 'Aanmelden', 'Yammer': 'Viva Engage'}
 
 
+_DNS_WEG = {'tot': 0.0}   # geen verbinding met de DNS-dienst: even niet opnieuw proberen (elke poging wacht ca. 15 s, per domein 5 vragen)
+
+
 def _dns(naam: str, soort: str) -> list[str]:
-    """Live DNS-opvraging (zelfde bron als bij DKIM). Geeft de waarden zonder punt aan het eind."""
+    """Live DNS-opvraging (zelfde bron als bij DKIM). Geeft de waarden zonder punt aan het eind; ['?'] = niet op te vragen (dus NIET 'ontbreekt')."""
+    if time.monotonic() < _DNS_WEG['tot']:
+        return ['?']
     try:
         r = _sessie().get('https://cloudflare-dns.com/dns-query', params={'name': naam, 'type': soort},
                           headers={'Accept': 'application/dns-json'}, timeout=8)
-        uit = []
-        for a in r.json().get('Answer') or []:
+        uit, d = [], r.json()
+        if not r.ok or d.get('Status', 0) not in (0, 3):   # 3 = de naam bestaat niet; al het andere (bijv. 2, SERVFAIL) zegt niets over het record
+            return ['?']
+        for a in d.get('Answer') or []:
             if a.get('type') != DNS_TYPE[soort]:
                 continue
             d = str(a.get('data', ''))
@@ -77,6 +88,9 @@ def _dns(naam: str, soort: str) -> list[str]:
                 d = d.split()[-1]
             uit.append(d.rstrip('.'))
         return uit
+    except requests.ConnectionError:
+        _DNS_WEG['tot'] = time.monotonic() + 30
+        return ['?']
     except Exception:  # noqa: BLE001 - DNS niet bereikbaar: als 'onbekend' tonen
         return ['?']
 
@@ -95,6 +109,13 @@ def _tenant_bijwerken(c: Ctx) -> None:
 
 def _rol(e: ApiFout) -> ApiFout:
     return ApiFout(FOUT_ROL, e.status) if e.status in (401, 403) else e
+
+
+def _beheercentrum(c: Ctx) -> str:
+    """Het domeinenscherm in het beheercentrum van de klant."""
+    initieel = next((d['id'] for d in c.t.domeinen if d.get('initial')), '')
+    return (f'https://admin.microsoft.com/?delegatedOrg={initieel}#/Domains' if initieel
+            else f'https://admin.microsoft.com/Partner/BeginClientSession.aspx?CTID={c.t.id}&CSDEST=o365admincenter')
 
 
 def _domein(d: dict, acc: dict) -> dict:
@@ -128,7 +149,7 @@ def dom_list(c: Ctx, b: dict) -> dict:
     acc = r['a'] if isinstance(r['a'], dict) else {}
     l = [_domein(d, acc) for d in r['d']]
     l.sort(key=lambda d: (not d['default'], d['initial'], d['id']))
-    return {'domains': l, 'exo': bool(acc), 'exoPending': r['a'] is None}
+    return {'domains': l, 'exo': bool(acc), 'exoPending': r['a'] is None, 'portaal': _beheercentrum(c)}
 
 
 def _controle(verwacht: list[dict], domein: str) -> list[dict]:
@@ -243,6 +264,9 @@ def dom_verify(c: Ctx, b: dict) -> dict:
     try:
         c.g.post(f'/domains/{did}/verify')
     except ApiFout as e:
+        if 'already' in str(e).lower() and 'verified' in str(e).lower():   # was al klaar (bijv. na een time-out nog een keer geklikt)
+            _tenant_bijwerken(c)
+            return {}
         if e.status in (400, 404) and 'verif' in str(e).lower():
             raise ApiFout(f'{did} kon nog niet geverifieerd worden: het TXT-record is (nog) niet gevonden. '
                           'DNS-wijzigingen kunnen enkele minuten tot een uur duren.')
@@ -284,7 +308,7 @@ def dom_delete(c: Ctx, b: dict) -> dict:
     try:
         c.g.delete(f'/domains/{did}')
     except ApiFout as e:
-        if e.status in (400, 409) or 'reference' in str(e).lower() or 'in use' in str(e).lower():
+        if e.status == 409 or re.search(r'referenc|in use|being used|still has|dependen', str(e), re.I):
             raise ApiFout(f'{did} is nog in gebruik (gebruikers, groepen of apps met een adres op dit domein). '
                           'Verander die eerst naar een ander domein.')
         raise _rol(e)

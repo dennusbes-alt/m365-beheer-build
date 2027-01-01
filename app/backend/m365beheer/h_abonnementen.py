@@ -84,10 +84,13 @@ def product(key: str) -> dict:
 
 
 def _bewaar_item(key: str, waarden: dict) -> None:
+    from .h_afwijkingen import muteer
+
+    def doe(d: dict) -> None:
+        items = d.setdefault('items', {})
+        items[key] = {**(items.get(key) or {}), **waarden}
     with _lock:
-        d = _stand(True)
-        d['items'][key] = {**(d['items'].get(key) or {}), **waarden}
-        GEDEELD.schrijf_raw(SLEUTEL, json.dumps(d, ensure_ascii=False, separators=(',', ':')))
+        muteer(SLEUTEL, doe)
 
 
 def dienst_voor(at, key: str) -> int:
@@ -165,10 +168,12 @@ def op_standaard(at, company_id: int, kind: str, item: int, qty: int, prijs_vast
     Materials toestaat, gaat naar 'Diensten - klant' ernaast (waar hij dan ook al staat). Geeft een regel tekst."""
     from .h_licenties import contract_aanpassen
     from .h_prijzen import diensten_contract
+    from .h_autotask import MogelijkVerwerkt
     con = standaard_contract(at, company_id, klant)
     voor = f"nieuw Time & Materials-contract '{con['name']}' aangemaakt; " if con.get('new') else ''
     if con.get('tm') and kind != 'bundle':
         # staat de dienst al op 'Diensten - klant', dan daar bijwerken (anders telt een min niet)
+        al = None
         try:
             dc_naam = f"Diensten - {klant or ''}".strip(' -')
             from .h_contracten import _actief
@@ -177,15 +182,18 @@ def op_standaard(at, company_id: int, kind: str, item: int, qty: int, prijs_vast
             for dc in dcs:
                 if str(dc.get('contractName') or '').lower().startswith('diensten -') and at.query(
                         'ContractServices', [{'op': 'eq', 'field': 'contractID', 'value': dc['id']}, {'op': 'eq', 'field': 'serviceID', 'value': int(item)}], ['id'], 1):
-                    wat = contract_aanpassen(at, dc['id'], kind, int(item), int(qty), prijs_vast)
-                    return f"{voor}'{dc.get('contractName') or dc_naam}' ({wat})"
+                    al = dc
+                    break
         except ApiFout as e:
             log.info('Diensten-contract zoeken: %s', e)
+        if al:   # lukt het hier niet, dan de fout melden: niet alsnog op een ander contract zetten (dan kwam het er dubbel op)
+            wat = contract_aanpassen(at, al['id'], kind, int(item), int(qty), prijs_vast)
+            return f"{voor}'{al.get('contractName') or dc_naam}' ({wat})"
     try:
         wat = contract_aanpassen(at, con['id'], kind, int(item), int(qty), prijs_vast)
         return f"{voor}'{con['name']}' ({wat})"
     except ApiFout as e:
-        if not (con.get('tm') and kind != 'bundle'):
+        if not (con.get('tm') and kind != 'bundle') or isinstance(e, MogelijkVerwerkt):   # geen antwoord: kan al gelukt zijn
             raise
         dc = diensten_contract(at, int(company_id), klant or str((at.req('GET', f'Companies/{int(company_id)}').get('item') or {}).get('companyName') or ''))
         wat = contract_aanpassen(at, dc, kind, int(item), int(qty), prijs_vast)
@@ -201,7 +209,7 @@ def huidig_aantal(at, company_id: int, kind: str, item: int) -> int:
     totaal = 0
     for con in at.query('Contracts', [{'op': 'eq', 'field': 'companyID', 'value': int(company_id)}, {'op': 'eq', 'field': 'status', 'value': _actief(at)}], ['id'], 100):
         if at.query(ent, [{'op': 'eq', 'field': 'contractID', 'value': con['id']}, {'op': 'eq', 'field': veld, 'value': int(item)}], ['id'], 1):
-            totaal += int(_eenheden(at, con['id']).get((s, int(item))) or 0)
+            totaal += int(_eenheden(at, con['id'], True).get((s, int(item))) or 0)   # niet te lezen = fout, nooit 0 (dan kwam alles er dubbel op)
     return totaal
 
 
@@ -236,9 +244,12 @@ def abo_product_set(c: Ctx, b: dict) -> dict:
         raise ApiFout('Vul de prijzen in als getal, bijv. 30 of 4,50.') from None
     if prijs < 0 or kost < 0:
         raise ApiFout('Prijzen kunnen niet negatief zijn.')
-    if not key:
+    nieuw = not key
+    if nieuw:
         key = re.sub(r'[^a-z0-9]+', '-', naam.lower()).strip('-')[:30] or 'abonnement'
     oud = next((x for x in lijst(True) if x['key'] == key), {})
+    if nieuw and oud:   # anders kreeg het bestaande abonnement ongemerkt deze naam en prijs
+        raise ApiFout(f"Er is al een abonnement '{oud['name']}'. Pas dat aan, of kies een andere naam.")
     _bewaar_item(key, {'name': naam[:150], 'unit': str(b.get('unit') or 'stuk')[:20], 'cost': round(kost, 2), 'price': round(prijs, 2),
                        'note': str(b.get('note') or '')[:300], 'weg': False})
     fout = ''
@@ -277,6 +288,7 @@ def abo_stand_set(c: Ctx, b: dict) -> dict:
     met wat nu op de contracten staat op het standaardcontract gezet (erbij of eraf). Dit is de historische stand die al in Exact staat
     (eis Justdata): NOOIT naar Facturatie / Ready to Invoice, alleen naar het juiste contract."""
     from . import h_autotask as A
+    from .h_afwijkingen import muteer
     from .h_wijzigingen import ticket_context
     _zet_auth(c)
     if not is_directie(c.staat):
@@ -291,13 +303,14 @@ def abo_stand_set(c: Ctx, b: dict) -> dict:
     for r in rows[:200]:
         cid = int(r['companyId'])
         klant = str(r.get('company') or '')
-        regels = []
+        regels, gezet = [], {}
         for key, n in (r.get('counts') or {}).items():
             if key not in items:
                 continue
             try:
                 doel = max(0, int(n or 0))
             except (TypeError, ValueError):
+                fouten.append(f"{klant or cid} · {items[key]['name']}: '{str(n)[:20]}' is geen aantal")
                 continue
             try:
                 sid = dienst_voor(at, key)
@@ -305,19 +318,27 @@ def abo_stand_set(c: Ctx, b: dict) -> dict:
                 verschil = doel - nu
                 if not verschil:
                     regels.append(f"{items[key]['name']}: {doel} (klopte al)")
+                    gezet[key] = doel
                     continue
                 with ticket_context(uit=True, source='beginstand', by=ik['name'], kind='abonnement'):   # al in Exact: niet registreren
                     wat = op_standaard(at, cid, 'service', sid, verschil, None, klant)
                 regels.append(f"{items[key]['name']}: {nu} -> {doel} op {wat}")
+                gezet[key] = doel
             except ApiFout as e:
                 fouten.append(f"{klant or cid} · {items[key]['name']}: {str(e)[:160]}")
         uit.append({'companyId': cid, 'company': klant, 'result': regels})
-        with _lock:
-            d = _klanten_stand(True)
+        if not gezet:
+            continue
+
+        def noteer(d: dict, cid=cid, klant=klant, gezet=gezet) -> None:   # alleen wat echt op het contract staat
             oud = d.get(str(cid)) or {}
-            d[str(cid)] = {'company': klant or oud.get('company') or '', 'counts': {**(oud.get('counts') or {}), **{k: max(0, int(v or 0)) for k, v in (r.get('counts') or {}).items() if k in items}},
+            d[str(cid)] = {'company': klant or oud.get('company') or '', 'counts': {**(oud.get('counts') or {}), **gezet},
                            'at': datetime.now().strftime('%Y-%m-%d %H:%M'), 'by': ik['name']}
-            GEDEELD.schrijf_raw(STAND, json.dumps(d, ensure_ascii=False, separators=(',', ':')))
+        try:
+            with _lock:
+                muteer(STAND, noteer)
+        except ApiFout as e:   # het contract klopt al; de rest van de klanten gaat door
+            fouten.append(f'{klant or cid}: wel op het contract gezet, maar niet in dit overzicht bewaard ({str(e)[:100]})')
     c.L(f"Abonnementen: aantallen van {len(uit)} klant(en) in Autotask gezet" + (f"; {len(fouten)} niet gelukt" if fouten else '') + '.')
     return {'results': uit, 'errors': fouten}
 
@@ -350,7 +371,11 @@ def abo_wijzig(c: Ctx, b: dict) -> dict:
                         forWho=str(b.get('forWho') or '')[:120], by=ik['name'], source='app',
                         kind='pakket' if k == 'bundle' else 'abonnement' if soort == 'abonnement' else None):
         wat = op_standaard(at, int(b['companyId']), k, item, n, None, str(b.get('company') or ''))
-    naam = (at.req('GET', f"{'ServiceBundles' if k == 'bundle' else 'Services'}/{item}").get('item') or {}).get('name') or str(item)
+    try:   # het contract is al aangepast: een fout hier mag niet lijken alsof het niet gelukt is
+        naam = (at.req('GET', f"{'ServiceBundles' if k == 'bundle' else 'Services'}/{item}").get('item') or {}).get('name') or str(item)
+    except ApiFout as e:
+        log.info('Naam van dienst %s: %s', item, e)
+        naam = str(b.get('name') or b.get('key') or item)
     if b.get('ticketId'):   # v2.110.4: wat er bij of af ging, duidelijk op het ticket (ook zichtbaar bij Ready to Invoice)
         soortnaam = 'Pakket' if k == 'bundle' else 'Abonnement' if soort == 'abonnement' else 'Dienst'
         actie = 'Erbij' if n > 0 else 'Eraf (opgezegd)'

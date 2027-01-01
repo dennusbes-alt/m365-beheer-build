@@ -30,7 +30,7 @@ import requests
 
 from .clients import ApiFout, achtergrond_fn
 from .context import Ctx, api
-from .rechten import eis_autotask, eis_justdata, is_directie, is_justdata
+from .rechten import eis_autotask, is_directie, is_justdata
 from .h_backup import GEDEELD, _zet_auth, _AUTH
 
 log = logging.getLogger('m365beheer')
@@ -43,6 +43,11 @@ MINUTEN: dict[str, tuple[str, int]] = {
     'user.license': ('Licenties gewijzigd', 3), 'users.bulklicense': ('Licenties gewijzigd (bulk)', 5),
     'user.password': ('Wachtwoord opnieuw ingesteld', 3), 'users.bulkpassword': ('Wachtwoorden opnieuw ingesteld (bulk)', 5),
     'user.revoke': ('Sessies afgemeld', 2), 'user.mfareset': ('MFA opnieuw ingesteld', 5), 'user.alias': ('E-mailalias gewijzigd', 3),
+    'user.restore': ('Verwijderde gebruiker teruggehaald', 5), 'user.guest': ('Gast uitgenodigd', 3), 'user.manager.set': ('Leidinggevende gewijzigd', 2),
+    'user.tap': ('Tijdelijke toegangspas gemaakt', 3), 'mbx.mobile.actie': ('Mobiel apparaat van postvak afgehandeld', 3), 'blok.afzender.vrij': ('Geblokkeerde afzender vrijgegeven', 5),
+    'tabl.nieuw': ('Afzender, webadres of bestand geblokkeerd/toegestaan', 3), 'tabl.weg': ('Regel Toestaan/blokkeren verwijderd', 2), 'dev.actie': ('Apparaatactie uitgevoerd (Intune)', 5),
+    'dev.filevault': ('FileVault-herstelsleutel opgevraagd', 2), 'group.owner': ('Eigenaar van groep gewijzigd', 2), 'group.extern': ('E-mail van buiten naar distributielijst ingesteld', 2),
+    'ruimte.nieuw': ('Vergaderruimte of apparatuur aangemaakt', 5), 'ruimte.zet': ('Instellingen vergaderruimte gewijzigd', 3),
     'user.delete': ('Gebruiker verwijderd', 3), 'users.bulkdelete': ('Gebruikers verwijderd (bulk)', 5), 'offboard': ('Medewerker uit dienst gemeld', 20),
     'inactive.delete': ('Inactieve gebruikers opgeruimd', 5), 'user.onedrive': ('OneDrive ingericht', 3), 'users.bulkonedrive': ('OneDrive ingericht (bulk)', 5),
     'group.add': ('Lid/rechten toegevoegd', 2), 'group.remove': ('Lid/rechten verwijderd', 2), 'group.create': ('Groep/postvak aangemaakt', 5), 'group.rename': ('Naam groep/postvak gewijzigd', 2),
@@ -69,6 +74,7 @@ MINUTEN: dict[str, tuple[str, int]] = {
     'in.app.add': ('App toegevoegd aan Intune', 10), 'in.app.assign': ('Intune-app toegewezen', 5), 'in.app.delete': ('Intune-app verwijderd', 3),
     'in.whfb.set': ('Windows Hello for Business ingesteld', 10), 'in.esp.set': ('Inschrijvingsstatuspagina ingesteld', 5),
     'in.restrict.set': ('Inschrijvingsbeperking gewijzigd', 5), 'in.limit.set': ('Apparaatlimiet gewijzigd', 2), 'in.mdm.set': ('Automatische Windows-inschrijving ingesteld', 5),
+    'tablet.app.erbij': ('App uit Google Play toegevoegd aan Intune', 3), 'tablet.zet': ('Android-tablets ingericht', 15), 'tablet.herstel': ('Android-tablets hersteld', 5), 'tablet.weg': ('Set Android-tablets verwijderd', 3),
     'in.android.create': ('Android-inschrijvingsprofiel aangemaakt', 10), 'in.android.token': ('Android-inschrijvingstoken vernieuwd/ingetrokken', 3),
     'in.android.delete': ('Android-inschrijvingsprofiel verwijderd', 3),
     'spm.grant': ('SharePoint-maptoegang gegeven', 3), 'spm.revoke': ('SharePoint-maptoegang weggehaald', 2),
@@ -79,7 +85,7 @@ MINUTEN: dict[str, tuple[str, int]] = {
 }
 STANDAARD = ('Wijziging uitgevoerd', 2)
 # Nooit registreren: app-instellingen, inloggen, koppelingen, administratie, back-up en Autotask zelf
-NIET = re.compile(r'^(bl\.|un\.|wu\.|pf\.|dt\.|ob\.|ik\.|mw\.|ak\.|wm\.|con\.|dc\.|sla\.|auth\.(login|logout|status)|tenant\.|prefs\.|open\.url|customers|gdap\.|adm\.|bk\.|at\.|dm\.|mg\.|sd\.|ig\.|adv\.|fa\.|ts\.|sa\.|pr\.|rmm\.|vr\.|sc\.|kennis\.|doc\.|lijst\.|mail\.|spm\.klant|spm\.app\.(status|start|stop)|lic\.|meld\.|omg\.|tl\.|app\.mail\.|bd\.|dash\.|kd\.|edr\.|siem\.|dw\.|bp\.|px\.|ks\.|abo\.|cap\.|oa\.|koppel\.|zk\.|tel\.|tg\.|mark\.|toegang\.|update\.|job\.|auto\.(opslaan|verwijderen)|ping)')
+NIET = re.compile(r'^(lt\.|afw\.|ctl\.|kwc\.|bl\.|un\.|wu\.|pf\.|dt\.|ob\.|ik\.|mw\.|ak\.|wm\.|con\.|dc\.|sla\.|auth\.(login|logout|status)|tenant\.|prefs\.|open\.url|customers|gdap\.|adm\.|bk\.|at\.|dm\.|mg\.|sd\.|ig\.|adv\.|fa\.|ts\.|sa\.|pr\.|rmm\.|vr\.|sc\.|kennis\.|doc\.|lijst\.|mail\.|spm\.klant|spm\.app\.(status|start|stop)|lic\.|meld\.|omg\.|tl\.|app\.mail\.|bd\.|dash\.|kd\.|edr\.|siem\.|dw\.|bp\.|px\.|ks\.|abo\.|cap\.|oa\.|koppel\.|zk\.|tel\.|tg\.|mark\.|toegang\.|update\.|job\.|auto\.(opslaan|verwijderen)|ping)')
 
 STANDAARD_INSTELLINGEN = {
     'modus': 'vragen',          # vragen | auto | skip: wat de ticketbalk standaard doet bij de eerste actie bij een klant
@@ -129,6 +135,18 @@ def druk_meten(at) -> float:
 TERUGKEREND = re.compile(r'recurring service contract', re.I)
 
 
+class MogelijkVerwerkt(ApiFout):
+    """Autotask gaf na een wijziging geen (bruikbaar) antwoord: die kan dus al zijn doorgevoerd. Nooit vanzelf opnieuw doen."""
+
+
+def _nooit_verstuurd(e: Exception) -> bool:
+    """De verbinding is niet eens tot stand gekomen: er is niets verwerkt, dus opnieuw proberen kan geen kwaad."""
+    if isinstance(e, requests.exceptions.ConnectTimeout):
+        return True
+    oorzaak = getattr(e.args[0], 'reason', None) if e.args else None
+    return type(oorzaak).__name__ in ('NewConnectionError', 'NameResolutionError', 'ConnectTimeoutError')
+
+
 class Autotask:
     def __init__(self, gebruiker: str, geheim: str, code: str) -> None:
         self.h = {'Username': gebruiker, 'Secret': geheim, 'APIIntegrationcode': code, 'Content-Type': 'application/json', 'Accept': 'application/json'}
@@ -150,6 +168,7 @@ class Autotask:
             for haak in VOOR_POST:   # bijv. elk nieuw contract krijgt de standaard-SLA (h_sla)
                 body = haak(self, pad.strip('/'), body)
         url = pad if pad.startswith('http') else self.base + pad.lstrip('/')
+        lezen = methode == 'GET' or (methode == 'POST' and '/query' in url)
         for poging in range(5):
             try:
                 from .clients import is_achtergrond
@@ -164,6 +183,8 @@ class Autotask:
                 if t2 - t0 > 1.5:
                     log.info('Traag: Autotask %s %s %d ms (waarvan %d ms gewacht)%s', methode, pad.split('/v1.0/')[-1][:50], (t2 - t0) * 1000, (t1 - t0) * 1000, ' [achtergrond]' if achter_ else '')
             except requests.exceptions.RequestException as e:
+                if not lezen and not _nooit_verstuurd(e):   # een wijziging kan al verwerkt zijn: nooit herhalen
+                    return self._geen_antwoord(methode, pad, body, type(e).__name__)
                 if poging == 4:
                     raise ApiFout(f'Autotask niet bereikbaar: {type(e).__name__}') from None
                 time.sleep(0.5 * (poging + 1))
@@ -173,7 +194,7 @@ class Autotask:
                 continue
             # v2.110.4: tijdelijke storing van Autotask (bijv. 503 'Service Unavailable - Zero size object' van de voorkant van Autotask):
             # alleen bij lezen (GET of een query) opnieuw proberen; een wijziging nooit, die zou dubbel kunnen worden uitgevoerd
-            if poging < 3 and r.status_code in (502, 503, 504) and (methode == 'GET' or (methode == 'POST' and '/query' in url)):
+            if poging < 3 and r.status_code in (502, 503, 504) and lezen:
                 log.info('Autotask %s %s gaf %s; opnieuw (poging %d)', methode, pad.split('/v1.0/')[-1][:50], r.status_code, poging + 2)
                 time.sleep(1.0 * (poging + 1))
                 continue
@@ -184,6 +205,8 @@ class Autotask:
             j = r.json() if r.content else {}
         except ValueError:
             j = {}
+        if r.status_code in (502, 503, 504) and not lezen:
+            return self._geen_antwoord(methode, pad, body, str(r.status_code), r.status_code)
         if r.status_code >= 400:
             fouten = j.get('errors') if isinstance(j, dict) else None
             tekst = '; '.join(dict.fromkeys(map(str, fouten))) if fouten else f'{r.status_code} {r.text[:200]}'
@@ -197,6 +220,25 @@ class Autotask:
                 except Exception as e:  # noqa: BLE001
                     log.info('Na statuswijziging ticket %s: %s', body.get('id'), e)
         return j
+
+    def _geen_antwoord(self, methode: str, pad: str, body: Any, wat: str, status: int = 0) -> Any:
+        """Na een wijziging zonder antwoord: staat de tijdregel of het ticket er toch, dan is het gewoon gelukt. Anders een duidelijke melding."""
+        log.info('Autotask %s %s: geen antwoord (%s)', methode, pad.split('/v1.0/')[-1][:50], wat)
+        try:
+            if methode == 'POST' and pad.strip('/') == 'TimeEntries' and body.get('startDateTime') and (body.get('ticketID') or body.get('taskID')):
+                velden = ['ticketID' if body.get('ticketID') else 'taskID', 'resourceID', 'startDateTime', 'hoursWorked']
+                al = self.query('TimeEntries', [{'op': 'eq', 'field': v, 'value': body.get(v)} for v in velden], ['id'], 5, 5)
+            elif methode == 'POST' and pad.strip('/') == 'Tickets':
+                al = self.query('Tickets', [{'op': 'eq', 'field': v, 'value': body.get(v)} for v in ('companyID', 'title')]
+                                + [{'op': 'gte', 'field': 'createDate', 'value': _iso(datetime.now(timezone.utc) - timedelta(minutes=3))}], ['id'], 5, 5)
+            else:
+                al = []
+        except ApiFout:
+            al = []
+        if len(al) == 1:
+            log.info('Autotask %s %s: toch verwerkt (%s)', methode, pad, al[0]['id'])
+            return {'itemId': al[0]['id']}
+        raise MogelijkVerwerkt(f'Autotask gaf geen antwoord ({wat}). Misschien is het wel verwerkt: kijk dit eerst na in Autotask voordat je het opnieuw doet.', status)
 
     def _tijd_zonder_contract(self, methode: str, body: dict, tekst: str) -> Any:
         """Autotask weigert contractID op een tijdregel van een terugkerend servicecontract (Full Service) met 'This time entry is for a
@@ -992,6 +1034,9 @@ def _notitie(at: Autotask, ticket_id: int, titel: str, tekst: str, inst: dict, b
         try:
             at.req('PATCH', f'{ouder}/{ticket_id}/Notes', {'id': bestaand, 'title': titel[:250], 'description': tekst})
             return bestaand
+        except MogelijkVerwerkt:   # de notitie is er al: geen tweede maken
+            log.info('Notitie %s bijwerken: geen antwoord van Autotask', bestaand)
+            return bestaand
         except ApiFout as e:
             log.info('Notitie bijwerken niet gelukt (%s), nieuwe notitie', e)
     body = {veld: ticket_id, 'title': titel[:250], 'description': tekst, 'publish': publish or inst.get('publish') or 1,
@@ -1017,7 +1062,9 @@ def _tijdregel(at: Autotask, ticket: dict, ik: dict, minuten: int, samenvatting:
                bestaand: dict | None = None, start: datetime | None = None, niveau: str | None = None, buiten=False, controle: bool = True) -> dict:
     """Tijdregel maken, of de tijdregel van deze werksessie bijwerken (zelfde start, nieuwe duur per kwartier). Geeft {id, start} terug.
     niveau 'l1' / 'l2': boeken met de rol (dus het tarief) Level 1 of Level 2; None = het standaardniveau van de medewerker
-    (Level 2 -> Level 2, anders Level 1; nooit de rol van een collega op het ticket); 'eigen' = de gewone rol (oude werking)."""
+    (Level 2 -> Level 2, anders Level 1; nooit de rol van een collega op het ticket); 'eigen' = de gewone rol (oude werking).
+    Weigert Autotask het bijwerken, dan komt alleen het verschil in minuten in een nieuwe regel ('elders' = wat al in eerdere regels staat).
+    'let' in het antwoord: de tijd staat erin, maar iets daarna lukte niet (dus niet opnieuw boeken)."""
     if controle:   # audit B2: in elke boekroute (ook automatisch) geen tijd in een ingediende of goedgekeurde week
         from .h_tijdgoedkeuring import eis_open_voor
         eis_open_voor(ik, bestaand.get('start') if bestaand and bestaand.get('id') else (start or datetime.now(timezone.utc)))
@@ -1027,13 +1074,24 @@ def _tijdregel(at: Autotask, ticket: dict, ik: dict, minuten: int, samenvatting:
     niet = {l2_rol} if l2_rol and niveau == 'l1' and not _m['l2'] else set()
     if bestaand and bestaand.get('id'):
         start = datetime.fromisoformat(bestaand['start'])
+        elders = int(bestaand.get('elders') or 0)
+        deze = max(1, minuten - elders)
         try:
             extra_ = {'contractID': None} if buiten and ticket.get('soort') != 'taak' else {}
-            at.req('PATCH', 'TimeEntries', {'id': bestaand['id'], 'endDateTime': _iso(start + timedelta(minutes=minuten)),
-                                             'hoursWorked': round(minuten / 60, 2), 'summaryNotes': samenvatting[:31000], **({'roleID': rol} if rol else {}), **extra_})
-            return {**bestaand, 'niveau': niveau}
+            at.req('PATCH', 'TimeEntries', {'id': bestaand['id'], 'endDateTime': _iso(start + timedelta(minutes=deze)),
+                                             'hoursWorked': round(deze / 60, 2), 'summaryNotes': samenvatting[:31000], **({'roleID': rol} if rol else {}), **extra_})
+            return {**bestaand, 'niveau': niveau, 'min': deze}
+        except MogelijkVerwerkt:   # geen antwoord: nooit daarnaast een nieuwe regel maken
+            raise
         except ApiFout as e:
-            log.info('Tijdregel bijwerken niet gelukt (%s), nieuwe tijdregel', e)
+            staat, eind_ = _geboekte_minuten(at, bestaand, start)
+            log.info('Tijdregel %s bijwerken niet gelukt (%s); er staan al %d minuten', bestaand['id'], e, staat)
+            if staat + elders >= minuten:
+                return {**bestaand, 'niveau': niveau}
+            minuten, start = minuten - staat - elders, eind_   # alleen het verschil, aansluitend op de oude regel
+            elders += staat
+    else:
+        elders = 0
     if start is not None:
         eind = start + timedelta(minutes=minuten)
     else:
@@ -1073,13 +1131,34 @@ def _tijdregel(at: Autotask, ticket: dict, ik: dict, minuten: int, samenvatting:
     else:
         r = tijd_post(at, body, ticket, niet)
     nieuw_id = r.get('itemId') if isinstance(r, dict) else None
-    if na_uren and nieuw_id:
-        from .h_tarieven import na_uren_klaar
-        na_uren_klaar(at, int(nieuw_id))
-    elif buiten and nieuw_id and ticket.get('soort') != 'taak':
-        from .h_tarieven import buiten_contract_klaar
-        buiten_contract_klaar(at, int(nieuw_id))
-    return {'id': nieuw_id, 'start': start.isoformat(), 'niveau': niveau}
+    let = ''
+    try:   # de tijd staat er al: een fout hierna is een waarschuwing, anders boekt iemand hem nog een keer
+        if na_uren and nieuw_id:
+            from .h_tarieven import na_uren_klaar
+            na_uren_klaar(at, int(nieuw_id))
+        elif buiten and nieuw_id and ticket.get('soort') != 'taak':
+            from .h_tarieven import buiten_contract_klaar
+            buiten_contract_klaar(at, int(nieuw_id))
+    except ApiFout as e:
+        let = f'de tijd is geboekt, maar buiten het contract zetten lukte niet: {str(e)[:200]}'
+        log.info('Tijdregel %s: %s', nieuw_id, let)
+    return {'id': nieuw_id, 'start': start.isoformat(), 'niveau': niveau, 'min': minuten, **({'elders': elders} if elders else {}), **({'let': let} if let else {})}
+
+
+def _geboekte_minuten(at, bestaand: dict, start: datetime) -> tuple[int, datetime]:
+    """Wat er nu op deze tijdregel staat: (minuten, einde). Is hij weg, dan (0, begin). Niet te lezen en niet bekend: melden, niet gokken."""
+    try:
+        e = (at.req('GET', f"TimeEntries/{bestaand['id']}") or {}).get('item')
+    except ApiFout as f:
+        if f.status == 404:
+            return 0, start
+        if bestaand.get('min') is None:
+            raise ApiFout(f'De bestaande tijdregel in Autotask is niet bij te werken en niet te lezen; er is niets geboekt. Melding: {str(f)[:160]}', f.status) from None
+        return int(bestaand['min']), start + timedelta(minutes=int(bestaand['min']))
+    if not e:
+        return 0, start
+    m = round(float(e.get('hoursWorked') or 0) * 60)
+    return m, start + timedelta(minutes=m)
 
 
 _NIV_UIT: dict = {}
@@ -1111,8 +1190,9 @@ def _at_niveau(at, ik: dict) -> dict:
 
 
 def _nieuw_ticket(at: Autotask, company: int, titel: str, omschrijving: str, ik: dict, inst: dict, contact: int | None = None,
-                 contract: int | None = None, zelf: bool = True) -> dict:
-    """contract: ticket op dat contract (bijv. vaste prijs). zelf=False: niet op jouw naam maar in de queue (L1)."""
+                 contract: int | None = None, zelf: bool = True, soort: str | None = None) -> dict:
+    """contract: ticket op dat contract (bijv. vaste prijs). zelf=False: niet op jouw naam maar in de queue (L1).
+    soort: incident / service / change / problem; gaat meteen mee (zonder soort maakt Autotask er een Service Request van)."""
     lijst_wissen(company, ('t',))
     pl = at.picklists('Tickets')
     def std(veld, verplicht: bool = False, voorkeur: tuple = ()):
@@ -1137,6 +1217,11 @@ def _nieuw_ticket(at: Autotask, company: int, titel: str, omschrijving: str, ik:
             'ticketCategory': inst.get('ticketCategory'), 'dueDateTime': (datetime.now(timezone.utc) + timedelta(days=1)).replace(microsecond=0).isoformat().replace('+00:00', 'Z'),
             'assignedResourceID': ik['id'] if zelf else None, 'assignedResourceroleID': ik['role'] if zelf else None, 'contactID': contact,
             'contractID': contract}
+    if soort:
+        from .h_servicedesk import SOORTEN
+        body['ticketType'] = next((p['value'] for p in pl.get('ticketType', []) if re.search(SOORTEN[soort], str(p.get('label') or ''), re.I)), None)
+        if body['ticketType'] is None:
+            log.info('Nieuw ticket: Autotask kent het tickettype voor %s niet', soort)
     body = {k: v for k, v in body.items() if v is not None}
     try:
         r = at.req('POST', 'Tickets', body)
@@ -1146,7 +1231,11 @@ def _nieuw_ticket(at: Autotask, company: int, titel: str, omschrijving: str, ik:
         r = met_rol(lambda rol: at.req('POST', 'Tickets', {**body, 'assignedResourceroleID': rol}),
                     [x for x in rollen_voor(at, ik['id'], 'ticket', body.get('queueID')) if x != body.get('assignedResourceroleID')])
     tid_ = r.get('itemId') or (r.get('item') or {}).get('id')
-    t = at.req('GET', f'Tickets/{tid_}').get('item') or {'id': tid_}
+    try:
+        t = at.req('GET', f'Tickets/{tid_}').get('item') or {'id': tid_}
+    except ApiFout as e:   # het ticket is er al: nalezen mag niet als 'niet gelukt' tellen (dan volgt een tweede ticket)
+        log.info('Nieuw ticket %s nalezen: %s', tid_, e)
+        t = {'id': tid_}
     return {'id': t['id'], 'number': t.get('ticketNumber', ''), 'title': t.get('title', titel), 'assignedResourceroleID': t.get('assignedResourceroleID')}
 
 
@@ -1179,6 +1268,12 @@ def eindstatussen(at: Autotask, inst: dict | None = None) -> dict:
 def _afsluiten(at: Autotask, s: dict, inst: dict) -> None:
     t = s.get('ticket')
     if not t:
+        return
+    from .h_afsluiten import lijst_open
+    if lijst_open(t['id']):   # v2.170: nieuwe medewerker of uit dienst met open stappen: het ticket blijft open tot de afvinklijst klaar is
+        log.info('Ticket %s blijft open: de afvinklijst is nog niet klaar', t.get('number') or t['id'])
+        with _wl:
+            s['ticket'], s['vorig'], s['licentie'] = None, None, False
         return
     status = inst['statusKlaar']
     if s.get('licentie'):
@@ -1230,9 +1325,12 @@ def boek(tid: str, wie: str = 'handmatig') -> dict:
                 ticket['title'] = nieuw
             except ApiFout as e:
                 log.info('Ticketonderwerp bijwerken niet gelukt: %s', e)
-        noot = _notitie(at, ticket['id'], 'Uitgevoerde acties', tekst, inst, vorig.get('noot') if vorig else None,
+        los_ = s.get('nootLos') or {}   # notitie van een eerdere poging waarbij de tijd niet lukte: bijwerken, geen tweede
+        noot = _notitie(at, ticket['id'], 'Uitgevoerde acties', tekst, inst, vorig.get('noot') if vorig else los_.get('id') if los_.get('ticket') == ticket['id'] else None,
                         ticket.get('soort') or 'ticket')
+        s['nootLos'] = {'ticket': ticket['id'], 'id': noot}
         tijd = _tijdregel(at, ticket, ik, minuten, tekst, inst, bestaand=vorig.get('tijd') if vorig else None)
+        s.pop('nootLos', None)
         with _wl:
             s['vorig'] = {'ticket_id': ticket['id'], 'items': alle, 'noot': noot, 'tijd': tijd, 't': time.time(), 'minuten': minuten}
         if s['mode'] == 'auto' and inst.get('sluitAuto') and inst.get('statusKlaar') and wie.startswith('automatisch'):
@@ -1247,7 +1345,7 @@ def boek(tid: str, wie: str = 'handmatig') -> dict:
             del _GEBOEKT[50:]
             s['fout'] = ''
         log.info('Autotask: %d actie(s) geboekt op %s (%d min, %s)', len(items), regel['ticket'], minuten, wie)
-        return {'booked': len(items), 'minutes': minuten, 'ticket': regel['ticket']}
+        return {'booked': len(items), 'minutes': minuten, 'ticket': regel['ticket'], **({'let': tijd['let']} if tijd.get('let') else {})}
     except Exception as e:
         with _wl:   # niets kwijt: terugzetten
             s['items'] = items + s['items']
@@ -1397,7 +1495,10 @@ def at_bk_stop(c: Ctx, b: dict) -> dict:
         return {'booked': 0}
     tekst = _bk_notitie(s, ik, eind)
     minuten = _afgerond((eind - s['start']) / 60)
-    _notitie(at, ticket['id'], f"Back-upcontrole: {len(s['items'])} klant(en)", tekst, inst)
+    noot = _notitie(at, ticket['id'], f"Back-upcontrole: {len(s['items'])} klant(en)", tekst, inst, s.get('noot'))
+    with _bk_lock:
+        if _BK:
+            _BK['noot'] = noot   # lukt de tijd niet, dan werkt een tweede poging deze notitie bij
     _tijdregel(at, ticket, ik, minuten, tekst, inst, inst.get('backupBillingCodeID'), start=datetime.fromtimestamp(s['start'], timezone.utc).replace(microsecond=0))
     try:
         at.req('PATCH', 'Tickets', {'id': ticket['id'], 'description': tekst[:7900], 'status': inst.get('statusKlaar') or min(_klaar(at, 'Tickets'))})
@@ -1490,7 +1591,8 @@ def at_settings_save(c: Ctx, b: dict) -> dict:
     eis_autotask(c)
     _zet_auth(c)
     inst = {k: b['settings'].get(k) for k in STANDAARD_INSTELLINGEN if k in (b.get('settings') or {})}
-    GEDEELD.schrijf_raw('autotask-instellingen', json.dumps(inst))
+    from .h_afwijkingen import muteer
+    muteer('autotask-instellingen', lambda d: d.update(inst))   # wat het scherm niet meestuurt (bijv. de tweede lijn) blijft staan
     c.L('Autotask-instellingen opgeslagen (voor iedereen).')
     return {}
 
@@ -1533,14 +1635,14 @@ def at_klantnamen(c: Ctx, b: dict) -> dict:
 
 @api('at.klant.set')
 def at_klant_set(c: Ctx, b: dict) -> dict:
+    from .h_backup import wijzig_vers
     _zet_auth(c)
-    alle = _klanten()
     tid = str(b.get('tid') or c.tid)
     if b.get('companyId') is None:
-        alle.pop(tid, None)
+        wijzig_vers('autotask-klanten', lambda alle: alle.pop(tid, None), g=GEDEELD)   # vers: anders gaat de keuze van een collega verloren
     else:
-        alle[tid] = {'companyId': int(b['companyId']), 'name': str(b.get('name') or ''), 'tenant': str(b.get('tenantName') or '')}
-    GEDEELD.schrijf_raw('autotask-klanten', json.dumps(alle))
+        w = {'companyId': int(b['companyId']), 'name': str(b.get('name') or ''), 'tenant': str(b.get('tenantName') or '')}
+        wijzig_vers('autotask-klanten', lambda alle: alle.__setitem__(tid, w), g=GEDEELD)
     c.L(f"Klant gekoppeld aan Autotask-bedrijf {b.get('name') or ''}." if b.get('companyId') is not None else 'Klantkoppeling verwijderd.')
     return {}
 
@@ -1872,22 +1974,35 @@ def at_boek(c: Ctx, b: dict) -> dict:
     tid = str(b.get('tid') or c.tid)
     s = _SESSIES.get(tid)
     ticket = (s or {}).get('ticket')
+    if b.get('wissel') and s and s['mode'] not in ('ticket', 'auto', 'skip'):   # nog geen ticket gekozen: de acties blijven in de werklog staan
+        n = len([i for i in s['items'] if not i['skip']])
+        return {'booked': 0, 'wacht': n, 'klant': s.get('klant') or ''}
+    sluit, wijz = b.get('sluit'), None
+    if sluit in ('complete', 'invoice') and ticket and ticket.get('soort') != 'taak':   # eerst controleren, dan pas boeken
+        from .h_afsluiten import eis, heeft_tijd
+        eis(_at(), ticket['id'], sluit, b.get('toch'))
+        if not any(not i['skip'] for i in s['items']) and not heeft_tijd(_at(), ticket['id']):
+            raise ApiFout("Op dit ticket staat nog geen tijd. Open het ticket en rond het daar af: boek de tijd of kies bij 'Geen tijd' waarom dat niet nodig is.")
+        if sluit == 'invoice':
+            from .h_licenties import afronden_controleren
+            wijz = afronden_controleren(ticket['id'], b.get('changes'))
     r = boek(tid, 'handmatig' if not b.get('wissel') else 'bij wisselen van klant')
     if r.get('booked'):
         c.L(f"{r['booked']} actie(s) geboekt op Autotask-ticket {r['ticket']} ({r['minutes']} min).")
+    if r.get('let'):
+        c.L(f"Let op: {r['let']}")
     # Direct afronden: 'complete' (incident) of 'invoice' (Ready to Invoice, licentiewijziging) met oplossing
-    sluit = b.get('sluit')
     if sluit in ('complete', 'invoice') and s and (s.get('ticket') or ticket) and (s.get('ticket') or ticket).get('soort') != 'taak':
         t = s.get('ticket') or ticket
-        from .h_telproc import eis_klaar
-        eis_klaar(t['id'])
+        if not ticket:   # automatisch ticket: bestaat pas na het boeken
+            from .h_afsluiten import eis
+            eis(_at(), t['id'], sluit, True)
         at = _at()
         inst = _instellingen()
         status = eindstatussen(at, inst)[sluit]
         if status is None:
             raise ApiFout('Deze status bestaat niet in Autotask.' if sluit == 'complete' else "De status 'Ready to Invoice' bestaat niet in Autotask.")
-        wijz = []
-        if sluit == 'invoice':
+        if sluit == 'invoice' and wijz is None:   # automatisch ticket: dat bestaat pas na het boeken
             from .h_licenties import afronden_controleren
             wijz = afronden_controleren(t['id'], b.get('changes'))
         body = {'id': t['id'], 'status': status}
@@ -1924,14 +2039,17 @@ def at_medewerker_set(c: Ctx, b: dict) -> dict:
     mail = str(b.get('email') or '').strip().lower()
     if not re.fullmatch(r'[^@\s]+@[^@\s]+\.[a-z]{2,}', mail):
         raise ApiFout('Vul een geldig e-mailadres (Microsoft-login) in.')
-    alle = _medewerkers()
-    if b.get('resourceId') is None:
-        alle.pop(mail, None)
-    else:
-        alle[mail] = {'id': int(b['resourceId']), 'name': str(b.get('name') or '')}
-        if b.get('roleId'):
-            alle[mail]['roleId'] = int(b['roleId'])   # gedeelde servicedesk-resource: eigen rol
-    GEDEELD.schrijf_raw('autotask-medewerkers', json.dumps(alle))
+    from .h_afwijkingen import muteer
+
+    def doe(alle):
+        if b.get('resourceId') is None:
+            alle.pop(mail, None)
+        else:
+            alle[mail] = {'id': int(b['resourceId']), 'name': str(b.get('name') or '')}
+            if b.get('roleId'):
+                alle[mail]['roleId'] = int(b['roleId'])   # gedeelde servicedesk-resource: eigen rol
+        return alle
+    alle = muteer('autotask-medewerkers', doe)
     _AT.pop('me', None)
     from . import lokaal
     lokaal.wis(_IK_BESTAND)   # koppeling gewijzigd: niet de oude medewerker van schijf gebruiken

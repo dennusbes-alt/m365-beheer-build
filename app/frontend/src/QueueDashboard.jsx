@@ -38,7 +38,7 @@ function perPersoon(tickets, leden) {
 
 // Filters van de tellerstrook op de lijst: dezelfde regels als de tellers (zonder verborgen bedrijven). De lijst toont de
 // monitoring-alerts die er ook aan voldoen in hun eigen groep onder de tickets; de teller telt alleen echte tickets.
-export const STROOK = ['triage', 'tlaat', 'laat', 'hoog', 'wacht', 'mon', 'echt'];
+export const STROOK = ['triage', 'tlaat', 'laat', 'straks', 'hoog', 'wacht', 'mon', 'echt'];
 export function strookFilter(level, triageMin) {
   const nieuw = (t) => (t.isNew || t.unassigned || t.escalated) && !(level === 'l1' && t.longRunning);
   return {
@@ -46,6 +46,8 @@ export function strookFilter(level, triageMin) {
     // v2.158.1: wachtende en langlopende tickets tellen niet als 'te laat verdeeld' (zoals de uitleg zegt)
     tlaat: (t) => nieuw(t) && t.hours > triageMin / 60 && !t.waiting && !t.longRunning,
     laat: (t) => !!t.overdue,
+    // v2.170: de deadline is binnen 4 uur (adviesrapport 5.2.8): nog op tijd, maar nu oppakken
+    straks: (t) => !t.overdue && !t.waiting && !t.longRunning && !!t.dueAt && Date.parse(t.dueAt) - Date.now() < 4 * 36e5,
     hoog: (t) => hoog(t.priority),
     wacht: (t) => !!t.waiting,
     mon: (t) => !!t.monitoring,
@@ -67,6 +69,7 @@ export function useQueueCijfers(level, d, verborgen, ander) {
     const nieuw = echt.filter(F.triage);
     const triageLaat = echt.filter(F.tlaat);
     const laat = echt.filter(F.laat);
+    const straks = echt.filter(F.straks);
     const prio = echt.filter(F.hoog);
     const wacht = echt.filter(F.wacht);
     const lang = echt.filter((t) => t.longRunning);
@@ -80,7 +83,7 @@ export function useQueueCijfers(level, d, verborgen, ander) {
     const L1 = level === 'l1';
     const problems = (d.problems || []).filter(zichtbaar);
     return {
-      zichtbaar, tickets, echt, mon, triageMin, nieuw, triageLaat, laat, prio, wacht, lang, kritiek, eigen, andere, perKlant, leeftijd, L1, problems,
+      zichtbaar, tickets, echt, mon, triageMin, nieuw, triageLaat, laat, straks, prio, wacht, lang, kritiek, eigen, andere, perKlant, leeftijd, L1, problems,
       toonProblems: !L1 || problems.length > 0, incOpen: problems.reduce((n, p) => n + (p.incidentsOpen || 0), 0),
       prioLos: prio.filter((t) => t.unassigned), escal: echt.filter((t) => t.escalated).length,
       oudsteTriage: triageLaat.reduce((x, t) => Math.max(x, t.hours || 0), 0),
@@ -91,7 +94,7 @@ export function useQueueCijfers(level, d, verborgen, ander) {
 
 export const strookTitel = (k, c) => ({
   triage: c.L1 ? 'Nieuw / te verdelen' : 'Op te pakken: nieuw, geëscaleerd en nog open', tlaat: `Te verdelen: wacht langer dan ${c.triageMin} min`,
-  laat: 'Over de deadline', hoog: 'Hoge prioriteit', wacht: 'Wachtende tickets', mon: 'Monitoring-alerts', echt: c.L1 ? 'Alle open tickets L1' : 'Alle open escalaties',
+  laat: 'Over de deadline', straks: 'Deadline binnen 4 uur', hoog: 'Hoge prioriteit', wacht: 'Wachtende tickets', mon: 'Monitoring-alerts', echt: c.L1 ? 'Alle open tickets L1' : 'Alle open escalaties',
 }[k] || (c.L1 ? 'Alle tickets L1 (ook monitoring)' : 'Alle escalaties'));
 
 // De tellerstrook: Nu doen (links) | Overzicht (rechts). f = gekozen snelfilter van de lijst, kies(k) zet het (nog eens = alles).
@@ -103,7 +106,7 @@ export function QueueStrook({ c, f, kies, toon, meer, setMeer }) {
   const laatLos = c.laat.filter((t) => t.unassigned).length;
   const item = (k, l, n, extra) => ({ key: k, l, n: nl(n), on: f === k, stil: !n, onClick: () => kies(k), ...extra, title: `${extra.title || l}. ${f === k ? 'Nog een keer klikken: alle tickets tonen' : 'Klik: de lijst hieronder hierop filteren'}` });
   const items = [
-    item('triage', L1 ? 'Nieuw / te verdelen' : 'Op te pakken', c.nieuw.length, {
+    item('triage', L1 ? 'Te verdelen' : 'Op te pakken', c.nieuw.length, {
       k: c.triageLaat.length ? 'r' : c.nieuw.length ? 'o' : undefined,
       s: L1 ? (c.triageLaat.length ? `${c.triageLaat.length} > ${triageMin} min` : `binnen ${triageMin} min`) : (c.escal ? `${c.escal} geëscaleerd` : 'nieuw en geëscaleerd'),
       title: L1 ? 'Nieuw (status New) of zonder behandelaar: verdelen of oppakken' : 'Nieuw, geëscaleerd en nog open' }),
@@ -113,14 +116,15 @@ export function QueueStrook({ c, f, kies, toon, meer, setMeer }) {
     item('laat', 'Over de deadline', c.laat.length, {
       k: c.laat.length ? 'r' : undefined, s: c.laat.length ? (laatLos ? `${laatLos} zonder behandelaar` : overUren.length ? `tot ${duur(Math.max(...overUren))} over` : 'SLA verlopen') : 'geen verlopen SLA',
       title: 'SLA verlopen' }),
-    item('hoog', 'Hoge prioriteit', c.prio.length, {
+    ...(c.straks.length || f === 'straks' ? [item('straks', 'Binnen 4 uur', c.straks.length, { k: 'o', s: `${c.straks.filter((t) => t.unassigned).length} zonder behandelaar`, title: 'De deadline is binnen 4 uur: nu oppakken, dan is het nog op tijd' })] : []),
+    item('hoog', 'Hoge prio', c.prio.length, {
       k: c.prioLos.length ? 'o' : undefined, s: c.prio.length ? (c.prioLos.length ? `${c.prioLos.length} zonder behandelaar` : 'allemaal opgepakt') : 'geen open',
       title: 'Hoge of kritieke prioriteit' }),
     item('wacht', 'Wacht', c.wacht.length, { groep: true, s: 'klant, leverancier, collega', title: 'Wacht op klant, leverancier of collega (telt niet als te laat)' }),
     ...(c.mon.length || f === 'mon' ? [item('mon', 'Monitoring', c.mon.length, { k: 'pu', s: `${c.mon.filter((t) => t.isNew || t.unassigned).length} niet opgepakt`, title: 'Automatische meldingen uit de monitoring-queue' })] : []),
     ...(c.toonProblems ? [{ key: 'problems', l: 'Problems', n: nl(c.problems.length), stil: !c.problems.length, s: c.problems.length ? `${c.incOpen} incident(en)` : 'geen',
       title: 'Terugkerende storingen met meerdere meldingen eronder. Klik voor het overzicht', onClick: () => toon('Open problems', c.problems) }] : []),
-    item('echt', 'Open totaal', c.echt.length, { s: `${c.lang.length} langlopend`, title: `Alle open tickets (zonder monitoring-alerts); ${c.lang.length} langlopend (buiten SLA)` }),
+    item('echt', 'Open', c.echt.length, { s: `${c.lang.length} langlopend`, title: `Alle open tickets (zonder monitoring-alerts); ${c.lang.length} langlopend (buiten SLA)` }),
   ];
   return (
     <>

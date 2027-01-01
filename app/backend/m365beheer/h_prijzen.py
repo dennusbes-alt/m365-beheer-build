@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import re
 import threading
 import time
@@ -299,6 +298,7 @@ def _dienst(at, regel: dict, cache: dict) -> int:
     if naam in cache:
         return cache[naam]
     r = at.query('Services', [{'op': 'eq', 'field': 'name', 'value': naam}], ['id', 'isActive'], 5)
+    r = [x for x in r if x.get('isActive') is not False]   # een inactieve dienst kan niet op een contract
     if r:
         cache[naam] = r[0]['id']
         return r[0]['id']
@@ -441,7 +441,8 @@ def _diensten_op_contract(at, cid: int, regels: list[dict], start: datetime, fou
 
 
 def _contract(at, company: int, naam: str, soort_: str, start: datetime, maanden: int, standaard: bool, setup: float, omschrijving: str) -> int:
-    from .h_contracten import _actief, _iso, _label, soort
+    from .h_contracten import _actief, _iso, _label, eis_klant, soort
+    eis_klant(at, company)
     typ = _label(at, 'Contracts', 'contractType', r'time\s*(and|&)\s*material|t\s*&\s*m', 1) if soort_ == 'tm' else soort(at, 'full')
     body = {'companyID': company, 'contractName': naam[:100], 'contractType': typ, 'status': _actief(at),
             'startDate': _iso(start), 'endDate': _iso(start + timedelta(days=round(30.44 * maanden)) - timedelta(days=1)), 'isDefaultContract': standaard,
@@ -484,7 +485,6 @@ def sa_contract_samenstellen(c: Ctx, b: dict) -> dict:
     contracttarief) en, als er losse diensten zijn (bijv. alleen EasyDMARC, of EasyDMARC + Business Premium), een apart
     Recurring Service-contract 'Diensten - Klantnaam' (geen standaardcontract) met die diensten."""
     from . import h_autotask as A
-    from .h_contracten import _iso, _post_kind, buiten_uren_codes
     _zet_auth(c)
     if not is_sales(c.staat):
         raise ApiFout('Contracten maken doen sales en de directie.')
@@ -554,14 +554,12 @@ def maak_contracten(c: Ctx, at, company: int, naam_klant: str, calc: dict, cfg: 
     from .h_contracten import enig_standaard
     if std:
         enig_standaard(at, company, gemaakt[0]['id'], fouten)
-    w = GEDEELD.lees_raw('contract-samenstelling', 0)
+    from .h_afwijkingen import muteer
+    rij = {'company': company, 'cfg': cfg, 'monthly': calc['monthly'], 'setup': calc['setup'], 'source': bron, 'at': datetime.now().isoformat(timespec='minutes')}
     try:
-        d = json.loads(w) if w else {}
-    except ValueError:
-        d = {}
-    for x in gemaakt:
-        d[str(x['id'])] = {'company': company, 'cfg': cfg, 'monthly': calc['monthly'], 'setup': calc['setup'], 'source': bron, 'at': datetime.now().isoformat(timespec='minutes')}
-    GEDEELD.schrijf_raw('contract-samenstelling', json.dumps(d, separators=(',', ':')))
+        muteer('contract-samenstelling', lambda d: d.update({str(x['id']): rij for x in gemaakt}))
+    except ApiFout as e:   # de contracten staan al in Autotask: geen fout die tot een tweede contract leidt
+        log.info('Samenstelling van contract %s niet bewaard: %s', gemaakt[0]['id'], e)
     from .h_wijzigingen import los   # nieuw contract: moet in Exact (Facturatie > Abonnementswijzigingen, Ready to Invoice-ticket)
     regels_tekst = '; '.join(f"{r['qty']}x {r['name']}" for r in calc['lines'])
     los(at, company, klant, 'contract', f"Nieuw contract: {', '.join(x['name'] for x in gemaakt)}; € {calc['monthly']:.2f} per maand"
@@ -599,8 +597,6 @@ def tarieven_op_contract(at, cid: int, fouten: list | None = None) -> None:
 def tm_contract(at, company: int, klant: str, standaard: bool = True) -> int:
     """Nieuw Time & Materials-contract met de tarieven per rol. standaard=True: het standaardcontract (klant zonder contract);
     False: naast Full Service, voor werk buiten het contract (h_tarieven.buiten_contract)."""
-    from .h_contracten import _post_kind
-    from .h_sdniveau import inrichting
     start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
     tm = _contract(at, company, f'Time & Materials - {klant}'.strip(' -'), 'tm', start, 12, standaard, 0,
                    'Ondersteuning op basis van nacalculatie (uurtje factuurtje), tarief per rol (Level 1 / Level 2).' if standaard else

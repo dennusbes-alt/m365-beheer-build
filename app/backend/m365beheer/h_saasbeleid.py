@@ -41,7 +41,7 @@ BELEID = 'saas-beleid'
 LOGBOEK = 'saas-log'
 STANDAARD = {'mode': 'uit', 'bijLeaver': 'pauzeren', 'wachtDagen': 7, 'gedeeld': 'beschermen', 'geblokkeerdIsLeaver': False, 'uitzonderingen': [], 'tid': ''}
 RONDE_SEC = 6 * 3600
-MAX_PER_KEER = 100
+MAX_PER_KEER = 100   # zie h_backup.SEATS_PER_KEER
 _ANALYSE: dict = {}   # sid -> (tijd, uitkomst)
 _LOCK = threading.Lock()
 
@@ -197,33 +197,46 @@ def _lees(titel: str, vers: bool = False):
         return None
 
 
-def _schrijf(titel: str, waarde) -> None:
-    from .h_backup import GEDEELD
-    GEDEELD.schrijf_raw(titel, json.dumps(waarde, ensure_ascii=False))
-
-
 def alle_beleid(vers: bool = False) -> dict:
     return _lees(BELEID, vers) or {}
 
 
+def _beleid_zeker(sid: str) -> dict:
+    """Het beleid van deze klant, echt gelezen. Lukt dat niet, dan stoppen: met het standaardbeleid zouden uitzonderingen uit de back-up gaan."""
+    from .h_backup import GEDEELD
+    try:
+        alles = json.loads(GEDEELD.lees_raw(BELEID, 0) or '{}')
+    except ValueError:
+        alles = None
+    if not isinstance(alles, dict):
+        raise ApiFout('Het back-upbeleid van de klanten is niet te lezen. Er is niets gewijzigd; meld dit bij de beheerder van de app.')
+    return {**STANDAARD, **(alles.get(sid) or {})}
+
+
 def _beleid_bijwerken(sid: str, fn) -> dict:
-    """Vers lezen, aanpassen, schrijven (nooit op een oude kopie verder bouwen)."""
-    with _LOCK:
-        alles = alle_beleid(vers=True)
+    """Vers lezen, aanpassen, schrijven (nooit op een oude kopie verder bouwen, en nooit op een mislukte lezing: dan was het beleid van alle
+    andere klanten weg)."""
+    from .h_backup import wijzig_vers
+
+    def zet(alles: dict) -> dict:
         b = {**STANDAARD, **(alles.get(sid) or {})}
         fn(b)
         alles[sid] = b
-        _schrijf(BELEID, alles)
         return b
+    with _LOCK:
+        return wijzig_vers(BELEID, zet)
 
 
 def _log(sid: str, klant: str, tekst: str, door: str) -> None:
     log.info('SaaS-beleid %s: %s', klant, tekst)
+    from .h_backup import wijzig_vers
+
+    def erbij(lijst: list) -> None:
+        lijst.append({'at': time.time(), 'sid': sid, 'klant': klant, 'text': tekst, 'by': door})
+        del lijst[:-500]
     try:
         with _LOCK:
-            lijst = _lees(LOGBOEK, vers=True) or []
-            lijst.append({'at': time.time(), 'sid': sid, 'klant': klant, 'text': tekst, 'by': door})
-            _schrijf(LOGBOEK, lijst[-500:])
+            wijzig_vers(LOGBOEK, erbij, list)
     except Exception as e:  # noqa: BLE001
         log.info('SaaS-logboek niet bijgewerkt: %s', e)
 
@@ -296,22 +309,20 @@ def _gebruikers(staat, tid: str) -> list[dict] | None:
         return None
 
 
+class DeelsFout(ApiFout):
+    """Datto weigerde (een deel van) de wijziging; gedaan = aantal dat wel lukte."""
+    def __init__(self, tekst: str, gedaan: int = 0):
+        super().__init__(tekst)
+        self.gedaan = gedaan
+
+
 def _wijzig(klant: dict, seat_type: str, actie: str, ids: list[str]) -> int:
-    from .h_backup import DATTO, _DATTO_SESSIE, _DATTO_SLOT, _SEATS, _sleutels
+    from .h_backup import seats_wijzigen
     if not klant.get('sub'):
         raise ApiFout('Het Datto-abonnement van deze klant is niet gevonden (externalSubscriptionId).')
-    sl = _sleutels('datto')
-    n = 0
-    for i in range(0, len(ids), MAX_PER_KEER):
-        deel = ids[i:i + MAX_PER_KEER]
-        with _DATTO_SLOT:
-            r = _DATTO_SESSIE.put(f"{DATTO}/saas/{klant['sid']}/{klant['sub']}/bulkSeatChange", json={'seat_type': seat_type, 'action_type': actie, 'ids': deel},
-                                  auth=sl, headers={'Accept': 'application/json'}, timeout=60)
-        if r.status_code >= 400:
-            log.info('Datto bulkSeatChange %s %s: %s %s', klant['sid'], actie, r.status_code, r.text[:300])
-            raise ApiFout(f'Datto weigert de wijziging ({r.status_code}): {r.text[:200]}', r.status_code)
-        n += len(deel)
-    _SEATS.pop(klant['sid'], None)
+    n, fout = seats_wijzigen(klant['sid'], klant['sub'], seat_type, actie, ids)
+    if fout:
+        raise DeelsFout(fout, n)
     return n
 
 
@@ -321,7 +332,7 @@ def analyse(staat, klant: dict, vers: bool = False) -> dict:
     oud = _ANALYSE.get(sid)
     if oud and not vers and time.time() - oud[0] < 120:
         return oud[1]
-    beleid = {**STANDAARD, **(alle_beleid(vers=True).get(sid) or {})}
+    beleid = _beleid_zeker(sid)
     seats = _seats(sid)
     tid = _tenant(staat, klant, beleid, seats)
     users = _gebruikers(staat, tid)
@@ -357,7 +368,7 @@ def toepassen(staat, klant: dict, door: str, force: bool = False, alleen: list[s
     a = analyse(staat, klant, vers=True)
     p, beleid = a['plan'], a['policy']
     kies = (lambda r: r['key'] in alleen) if alleen else (lambda r: True)
-    gedaan, overgeslagen = [], []
+    gedaan, overgeslagen, fouten = [], [], []
     per: dict = {}
     for r in p['beschermen']:
         if kies(r):
@@ -373,15 +384,25 @@ def toepassen(staat, klant: dict, door: str, force: bool = False, alleen: list[s
                 if act and kies(r):
                     per.setdefault((r['type'], act), []).append(r)
     for (soort, actie), lijst in per.items():
-        n = _wijzig(klant, soort, actie, [str(r['remoteId']) for r in lijst if r.get('remoteId')])
+        lijst = [r for r in lijst if r.get('remoteId')]
+        if not lijst:
+            continue
+        try:
+            n = _wijzig(klant, soort, actie, [str(r['remoteId']) for r in lijst])
+        except ApiFout as e:   # de andere soorten gaan gewoon door; wat lukte staat in het logboek
+            n = getattr(e, 'gedaan', 0)
+            fouten.append(f"{len(lijst) - n} van {len(lijst)} niet {'beschermd' if actie == 'License' else 'aangepast'}: {e}")
+            lijst = lijst[:n]
+            if not n:
+                continue
         wat = {'License': 'beschermd', 'Pause': 'gepauzeerd', 'Unlicense': 'uit de back-up gehaald (Datto wist de gegevens na 30 dagen)'}[actie]
         namen = ', '.join(r['address'] or r['name'] for r in lijst[:15]) + (f' en {len(lijst) - 15} meer' if len(lijst) > 15 else '')
         gedaan.append(f'{n} {wat}: {namen}')
         _log(klant['sid'], klant['name'], f'{n} {wat}: {namen}', door)
     _ANALYSE.pop(klant['sid'], None)
     samen = '; '.join(gedaan) or 'niets te doen'
-    _beleid_bijwerken(klant['sid'], lambda b: b.update(last={'at': time.time(), 'by': door, 'text': samen, 'held': '; '.join(overgeslagen)}))
-    return {'done': gedaan, 'held': overgeslagen}
+    _beleid_bijwerken(klant['sid'], lambda b: b.update(last={'at': time.time(), 'by': door, 'text': samen, 'held': '; '.join(overgeslagen + [f'Fout: {x}' for x in fouten])}))
+    return {'done': gedaan, 'held': overgeslagen, 'errors': fouten}
 
 
 # ---------------------------------------------------------------- API
@@ -468,6 +489,8 @@ def pas_toe(c: Ctx, b: dict) -> dict:
         r = toepassen(c.staat, k, _wie(c), force=bool(b.get('force')), alleen=b.get('keys') or None)
     for x in r['done']:
         c.L(f"SaaS Protection {k['name']}: {x}.")
+    for x in r['errors']:
+        c.L(f"SaaS Protection {k['name']}: {x}")
     return r
 
 
@@ -499,10 +522,13 @@ def ronde(staat) -> None:
             r = toepassen(staat, k, 'automatisch (Justdata beheer)')
             if r['held']:
                 log.info('SaaS-beleid %s vastgehouden: %s', k['name'], '; '.join(r['held']))
+            if r['errors']:
+                log.warning('SaaS-beleid %s niet gelukt: %s', k['name'], '; '.join(r['errors']))
         except Exception as e:  # noqa: BLE001
             log.info('SaaS-beleid %s: %s', k['name'], str(e)[:200])
+            fout = f'Fout: {str(e)[:200]}'
             try:
-                _beleid_bijwerken(k['sid'], lambda b: b.update(last={'at': time.time(), 'by': 'automatisch', 'text': '', 'held': f'Fout: {str(e)[:200]}'}))
+                _beleid_bijwerken(k['sid'], lambda b: b.update(last={'at': time.time(), 'by': 'automatisch', 'text': '', 'held': fout}))
             except Exception:  # noqa: BLE001
                 pass
 

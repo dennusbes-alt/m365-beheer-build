@@ -437,18 +437,17 @@ def _uitrol_datto(tid: str, site: dict, g: dict, printers: list, graph=None, opn
     keys = [p['key'] for p in printers]
     plan = groep_plan(doel, keys, heeft, g.get('started') or {}, time.time(), opnieuw)
     std = g.get('default') or ''
-    jobs, fouten, gestart, nu = [], [], {}, time.time()
-    for d, mist in plan['doen'][:100]:
-        try:
-            j, _ = P._installeer_job(d, inv, mist, std if std in mist else '')
-            jobs.append({'job': j['uid'], 'device': d['uid'], 'name': d['name']})
-            gestart[d['name']] = {k: nu for k in mist}
-        except ApiFout as e:
-            if not jobs and 'ComStore' in str(e):
-                raise
-            fouten.append(f"{d['name']}: {e}")
+    from .h_omgevingen import reeks
+    gestart, nu = {}, time.time()
+
+    def start(t: tuple) -> dict:
+        d, mist = t
+        j, _ = P._installeer_job(d, inv, mist, std if std in mist else '')
+        gestart[d['name']] = {k: nu for k in mist}
+        return {'job': j['uid'], 'device': d['uid'], 'name': d['name']}
+    jobs, fouten = reeks(plan['doen'][:100], start, lambda t: t[0]['name'])
     return {'jobs': jobs, 'started': [j['name'] for j in jobs], 'already': plan['al'], 'offline': plan['offline'], 'missing': zonder, 'errors': fouten,
-            'startedMap': gestart}
+            'startedMap': gestart, 'rest': max(0, len(plan['doen']) - 100)}
 
 
 def _started_bij(t: dict, gid: str, gestart: dict) -> None:
@@ -668,6 +667,8 @@ def pg_uitrol(c: Ctx, b: dict) -> dict:
             d.append(f"{len(rd['already'])} hebben ze al")
         if rd['offline']:
             d.append(f"{len(rd['offline'])} offline (komt later vanzelf)")
+        if rd['rest']:
+            d.append(f"{rd['rest']} volgen vanzelf (elk uur hooguit 100)")
         if rd['missing']:
             d.append(f"zonder computer in Datto: {', '.join(rd['missing'][:5])}")
         fouten += rd['errors']

@@ -87,7 +87,13 @@ def _xlsx_tekst(data: bytes) -> str:
                 w = v.text if v is not None else ''.join(t.text or '' for t in cel.iter('{%s}t' % ns['m']))
                 if cel.get('t') == 's' and w not in (None, ''):
                     w = gedeeld[int(w)] if int(w) < len(gedeeld) else ''
-                cellen.append(str(w or '').strip())
+                ref = re.match(r'[A-Z]{1,3}', cel.get('r') or '')   # een leeg vak kan ontbreken: dan schuift de rest niet op
+                if ref:
+                    k = 0
+                    for x in ref[0]:
+                        k = k * 26 + ord(x) - 64
+                    cellen += [''] * (min(k, 500) - 1 - len(cellen))
+                cellen.append(' '.join(str(w or '').split()))
             if any(cellen):
                 rijen.append('\t'.join(cellen))
     return '\n'.join(rijen[:2000])
@@ -161,6 +167,11 @@ def zelfde(r: dict, p: dict) -> bool:
     codes_r = {_code(r.get('sku')), _code(r.get('model'))} - {''}
     codes_p = {_code(p.get('sku')), _code(p.get('model'))} - {''}
     return any(len(c) >= 4 for c in codes_r & codes_p)
+
+
+def _precies(r: dict, p: dict) -> bool:
+    """Zelfde merk, naam, artikelnummer en typenummer: dat is geen nieuw product (ook als er geen nummers zijn om op te vergelijken)."""
+    return bool(_code(r.get('name'))) and all(_code(r.get(k)) == _code(p.get(k)) for k in ('brand', 'name', 'sku', 'model'))
 
 
 def _lijkt(r: dict, p: dict) -> float:
@@ -316,7 +327,8 @@ def vr_import_maak(c: Ctx, b: dict) -> dict:
                 q = {'brand': str(x.get('brand') or '').strip(), 'name': str(x.get('name') or '').strip(), 'model': str(x.get('model') or '').strip(),
                      'sku': str(x.get('sku') or '').strip()}
                 p = next((p for p in [*gemaakt, *alle] if zelfde(q, p)), None) \
-                    or next((p for p in gemaakt if _code(p['brand']) == _code(q['brand']) and _code(p['name']) == _code(q['name'])), None)
+                    or next((p for p in gemaakt if _code(p['brand']) == _code(q['brand']) and _code(p['name']) == _code(q['name'])), None) \
+                    or next((p for p in alle if _precies(q, p)), None)   # bijv. net aangemaakt terwijl Autotask geen antwoord gaf
                 if p:
                     res.update(productId=int(p['id']), product=_kort(p), existed=True, reused=True)
                 else:

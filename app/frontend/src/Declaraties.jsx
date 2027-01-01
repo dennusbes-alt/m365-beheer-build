@@ -161,8 +161,10 @@ export default function Declaraties() {
   const klaar = async (ids) => {
     const note = ids.length === 1 ? await openModal((close) => <Reden titel="Declaratie afhandelen" label="Notitie (optioneel)" knop="Afgehandeld" verplicht={false} close={close} />) : '';
     if (note == null) return;
-    for (const id of ids) { if (!await act('dc.afhandelen', { id, note }, { msg: 'Afhandelen...' })) break; }
-    toast(`${ids.length} declaratie(s) afgehandeld.`, 'g'); setSel([]); laad(true);
+    let n = 0;   // de reden van een weigering is al als melding getoond; de rest gaat door
+    for (const id of ids) { if (await act('dc.afhandelen', { id, note }, { msg: 'Afhandelen...' })) n += 1; }   // eslint-disable-line no-await-in-loop
+    if (n) toast(`${n} declaratie(s) afgehandeld${n < ids.length ? `, ${ids.length - n} niet` : ''}.`, n < ids.length ? 'w' : 'g');
+    setSel([]); laad(true);
   };
   const afwijzen = async (x) => {
     const k = await openModal((close) => <Afwijzen x={x} close={close} />);
@@ -279,6 +281,7 @@ function AdministratieInstellen() {
       {!open && <> · <button type="button" className="linkknop" onClick={() => setOpen(true)}>wijzigen</button></>}
       {open && <div className="btns" style={{ marginTop: 4 }}><input value={v} onChange={(e) => setV(e.target.value)} placeholder="e-mailadres van de administratie (meerdere met een komma)" style={{ flex: 1, minWidth: 320 }} />
         <Btn s v="p" onClick={bewaar}>Opslaan</Btn><Btn s icon={Trash2} onClick={() => setOpen(false)}>Annuleren</Btn></div>}
+      {r.deelFout && <div style={{ marginTop: 2, color: 'var(--rd)' }}><AlertTriangle size={12} style={{ verticalAlign: -2 }} /> Leesrechten op de bijlagen zijn niet gezet: {r.deelFout}. Controleer het adres en sla het opnieuw op.</div>}
       <div style={{ marginTop: 2 }}>Deze persoon ziet in de app alleen Facturatie en Declaraties (geen Autotask-account nodig).</div></div>);
 }
 
@@ -409,7 +412,7 @@ export async function gekochtVoorTicket(ticket) {
 
 function GekochtVoorTicket({ ticket, close }) {
   const [d, setD] = useState(null);
-  const laad = () => api('dc.lijst', {}, { quiet: true }).then((r) => setD((r.declarations || []).filter((x) => x.mine && !x.charged && x.status !== 'afgewezen'))).catch(() => setD([]));
+  const laad = () => api('dc.lijst', {}, { quiet: true }).then((r) => setD((r.declarations || []).filter((x) => x.mine && !x.charged && x.status !== 'afgewezen'))).catch((e) => { setD([]); toast(`Je declaraties ophalen lukte niet: ${e.message}`, 'e'); });
   useEffect(() => { laad(); }, []);
   return (
     <>

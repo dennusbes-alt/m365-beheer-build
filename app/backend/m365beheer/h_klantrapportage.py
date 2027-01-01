@@ -541,8 +541,25 @@ def _lees(titel: str, vers: bool = False) -> dict:
         return {}
 
 
-def _schrijf(titel: str, d: dict) -> None:
-    GEDEELD.schrijf_raw(titel, json.dumps(d, separators=(',', ':'), ensure_ascii=False))
+def _zet_bundels(fn) -> list[dict]:
+    """fn(lijst) -> nieuwe lijst; met versiecontrole, zodat een collega die tegelijk opslaat niets kwijtraakt."""
+    from .h_afwijkingen import muteer
+
+    def doe(d):
+        d['bundles'] = fn(d['bundles'] if isinstance(d.get('bundles'), list) else [dict(b) for b in STANDAARD_BUNDELS])
+        return d['bundles']
+    with _lk:
+        return muteer('rapport-bundels', doe)
+
+
+def _zet_plannen(fn) -> list[dict]:
+    from .h_afwijkingen import muteer
+
+    def doe(d):
+        d['plans'] = fn(d.get('plans') or [])
+        return d['plans']
+    with _lk:
+        return muteer('rapport-planning', doe)
 
 
 def bundels(vers: bool = False) -> list[dict]:
@@ -566,12 +583,12 @@ def mg_rp_opties(c: Ctx, b: dict) -> dict:
     from . import h_mail as M
     try:
         k = mg_kwartalen(c, {'q': b.get('q') or ''})
-    except ApiFout:
-        k = {'configured': False, 'companies': []}
+    except ApiFout as e:   # storing is iets anders dan niet gekoppeld
+        k = {'configured': False, 'companies': [], 'error': str(e)}
     pl = plannen()
     for x in pl:
         x['next'] = _volgende(x)
-    return {'configured': k.get('configured', False), 'companies': k.get('companies') or [], 'periods': periodes(), 'kinds': SOORTEN,
+    return {'configured': k.get('configured', False), 'error': k.get('error', ''), 'companies': k.get('companies') or [], 'periods': periodes(), 'kinds': SOORTEN,
             'parts': ONDERDELEN, 'bundles': bundels(), 'plans': pl, 'sender': M.instellingen().get('klantCc') or '', 'me': M.afzender(c.staat)}
 
 
@@ -588,11 +605,15 @@ def _bestandsnaam(d: dict, titel: str) -> str:
     return f"{t}-{naam}-{d['period']['short'].replace(' ', '-')}"
 
 
-def maak(c: Ctx, comp: int, sleutel: str, delen: list[str], titel: str = '', naam: str = '', door: str = '') -> tuple[dict, bytes, str]:
+def maak(c: Ctx, comp: int, sleutel: str, delen: list[str], titel: str = '', naam: str = '', door: str = '', mail: bool = False) -> tuple[dict, bytes, str]:
     from .h_klantrapportage_pdf import maak_pdf
     d = rapport(c, comp, sleutel, delen, naam=naam)
     titel = titel or (d['labels'][delen[0]] if len(delen) == 1 else f"{d['period']['kindLabel']}rapportage")
     d['title'] = titel
+    for k, x in d['parts'].items() if mail else ():   # de klant krijgt geen technische foutmelding te lezen; de collega wel
+        if x.get('error'):
+            c.L(f"FOUT: {d['labels'][k]} kon niet worden opgehaald en ontbreekt in het rapport: {x['none']}")
+            x['none'] = 'Over dit onderdeel zijn op dit moment geen gegevens beschikbaar.'
     return d, maak_pdf(d, door), _bestandsnaam(d, titel)
 
 
@@ -622,23 +643,16 @@ def mg_rp_bundel_opslaan(c: Ctx, b: dict) -> dict:
     delen = [d for d in SLEUTELS if d in (b.get('parts') or [])]
     if not naam or not delen:
         raise ApiFout('Geef de bundel een naam en kies minstens één onderdeel.')
-    with _lk:
-        alle = bundels(True)
-        bid = str(b.get('id') or '') or 'b' + uuid.uuid4().hex[:10]
-        item = {'id': bid, 'name': naam, 'parts': delen, 'intro': str(b.get('intro') or '').strip()[:1500], 'by': _wie(c), 'at': datetime.now().strftime('%d-%m-%Y')}
-        alle = [x for x in alle if x['id'] != bid] + [item]
-        _schrijf('rapport-bundels', {'bundles': alle})
-    return {'bundles': alle, 'id': bid}
+    bid = str(b.get('id') or '') or 'b' + uuid.uuid4().hex[:10]
+    item = {'id': bid, 'name': naam, 'parts': delen, 'intro': str(b.get('intro') or '').strip()[:1500], 'by': _wie(c), 'at': datetime.now().strftime('%d-%m-%Y')}
+    return {'bundles': _zet_bundels(lambda alle: [x for x in alle if x['id'] != bid] + [item]), 'id': bid}
 
 
 @api('mg.rp.bundel.weg')
 def mg_rp_bundel_weg(c: Ctx, b: dict) -> dict:
-    with _lk:
-        alle = [x for x in bundels(True) if x['id'] != str(b.get('id'))]
-        if any(p.get('bundleId') == str(b.get('id')) for p in plannen(True)):
-            raise ApiFout('Deze bundel wordt gebruikt in een geplande rapportage; pas die eerst aan.')
-        _schrijf('rapport-bundels', {'bundles': alle})
-    return {'bundles': alle}
+    if any(p.get('bundleId') == str(b.get('id')) for p in plannen(True)):
+        raise ApiFout('Deze bundel wordt gebruikt in een geplande rapportage; pas die eerst aan.')
+    return {'bundles': _zet_bundels(lambda alle: [x for x in alle if x['id'] != str(b.get('id'))])}
 
 
 def _volgende(pl: dict) -> str:
@@ -667,9 +681,9 @@ def mg_rp_plan_opslaan(c: Ctx, b: dict) -> dict:
     delen = [d for d in SLEUTELS if d in (b.get('parts') or [])]
     if not b.get('bundleId') and not delen:
         raise ApiFout('Kies een bundel of minstens één onderdeel.')
-    with _lk:
-        alle = plannen(True)
-        pid = str(b.get('id') or '') or 'p' + uuid.uuid4().hex[:10]
+    pid = str(b.get('id') or '') or 'p' + uuid.uuid4().hex[:10]
+
+    def doe(alle):
         oud = next((x for x in alle if x['id'] == pid), {})
         item = {**oud, 'id': pid, 'companyId': int(b['companyId']), 'company': str(b.get('company') or '')[:120], 'kind': soort,
                 'day': max(1, min(int(b.get('day') or 1), 28)), 'bundleId': str(b.get('bundleId') or ''), 'parts': delen,
@@ -682,8 +696,8 @@ def mg_rp_plan_opslaan(c: Ctx, b: dict) -> dict:
             item['created'] = datetime.now().strftime('%d-%m-%Y %H:%M')
         elif oud.get('kind') != soort:
             item['lastPeriod'] = laatst_afgerond(soort)['key']
-        alle = [x for x in alle if x['id'] != pid] + [item]
-        _schrijf('rapport-planning', {'plans': alle})
+        return [x for x in alle if x['id'] != pid] + [item]
+    alle = [dict(x) for x in _zet_plannen(doe)]
     for x in alle:
         x['next'] = _volgende(x)
     return {'plans': alle, 'id': pid}
@@ -691,9 +705,9 @@ def mg_rp_plan_opslaan(c: Ctx, b: dict) -> dict:
 
 @api('mg.rp.plan.weg')
 def mg_rp_plan_weg(c: Ctx, b: dict) -> dict:
-    with _lk:
-        alle = [x for x in plannen(True) if x['id'] != str(b.get('id'))]
-        _schrijf('rapport-planning', {'plans': alle})
+    alle = [dict(x) for x in _zet_plannen(lambda alle: [x for x in alle if x['id'] != str(b.get('id'))])]
+    for x in alle:
+        x['next'] = _volgende(x)
     return {'plans': alle}
 
 
@@ -711,7 +725,11 @@ def mg_rp_plan_nu(c: Ctx, b: dict) -> dict:
         raise ApiFout('Je e-mailadres is onbekend; log opnieuw in.')
     r = versturen(c, pl, p['key'], [ik] if test else None, test)
     if not test:
-        _resultaat(pl['id'], p['key'], r)
+        try:
+            _resultaat(pl['id'], p['key'], r)
+        except ApiFout as e:   # de mail is al weg: geen fout, anders krijgt de klant hem nog een keer
+            log.info('Klantrapportage %s verstuurd, vastleggen lukte niet: %s', pl['id'], str(e)[:160])
+            c.L('FOUT: het rapport is verstuurd, maar de app kon dat niet vastleggen. Stuur het niet opnieuw.')
     return {**r, 'to': [ik] if test else pl['to']}
 
 
@@ -720,11 +738,13 @@ def mg_rp_mailvoorbeeld(c: Ctx, b: dict) -> dict:
     """HTML van de e-mail zoals de klant hem krijgt (zonder gegevens op te halen)."""
     pl = {'company': str(b.get('company') or 'Voorbeeld B.V.'), 'contactName': str(b.get('contactName') or ''), 'message': str(b.get('message') or ''),
           'title': str(b.get('title') or ''), 'kind': str(b.get('kind') or 'M')}
+    if pl['kind'] not in SOORTEN:
+        raise ApiFout('Kies hoe vaak (maand, kwartaal, halfjaar of jaar).')
     p = laatst_afgerond(pl['kind'])
     titel = pl['title'] or f"{SOORTEN[pl['kind']]}rapportage"
     delen = [o['label'] for o in ONDERDELEN if o['key'] in (b.get('parts') or [])] or ['(onderdelen van de bundel)']
     return {'html': mail_html(pl, p, titel, delen, ['Hier komen de belangrijkste punten uit het rapport.'], _wie(c)),
-            'subject': f"{titel} {p['label']} - {pl['company']}"}
+            'subject': f"{titel} {p['label']} - {pl['company']}"}   # zelfde onderwerp als bij versturen
 
 
 # ---------------------------------------------------------------- e-mail
@@ -732,7 +752,8 @@ def mail_html(pl: dict, p: dict, titel: str, delen: list[str], punten: list[str]
     import html as H
     from .h_mail import KLEUR, LEI
     e = H.escape
-    aanhef = f"Beste {pl['contactName'].split()[0]}," if pl.get('contactName') else 'Beste relatie,'
+    voornaam = (str(pl.get('contactName') or '').split() or [''])[0]
+    aanhef = f'Beste {voornaam},' if voornaam else 'Beste relatie,'
     tekst = pl.get('message') or (f"Hierbij ontvangt u de {titel.lower()} van Justdata over {p['label']}. In de bijlage leest u wat wij in deze periode "
                                   'voor uw organisatie hebben gedaan en hoe uw IT-omgeving ervoor staat.')
     lijst = ''.join(f'<tr><td style="padding:4px 10px 4px 0;vertical-align:top;color:{KLEUR};font-size:14px">&#10003;</td>'
@@ -766,7 +787,7 @@ def versturen(c: Ctx, pl: dict, sleutel: str, aan: list[str] | None = None, test
     delen = pl.get('parts') or []
     titel = pl.get('title') or ''
     if pl.get('bundleId'):
-        bu = next((x for x in bundels() if x['id'] == pl['bundleId']), None)
+        bu = next((x for x in bundels(True) if x['id'] == pl['bundleId']), None)
         if bu:
             delen, titel = bu['parts'], titel or bu['name']
             if bu.get('intro') and not pl.get('message'):
@@ -776,7 +797,7 @@ def versturen(c: Ctx, pl: dict, sleutel: str, aan: list[str] | None = None, test
     inst = M.instellingen()
     van = (inst.get('klantCc') if pl.get('sender', 'servicedesk') == 'servicedesk' else '') or pl.get('from') or M.afzender(c.staat)
     door = pl.get('by') or 'Team Justdata'
-    d, pdf, basis = maak(c, int(pl['companyId']), sleutel, delen, titel, pl.get('company') or '', door)
+    d, pdf, basis = maak(c, int(pl['companyId']), sleutel, delen, titel, pl.get('company') or '', door, True)
     titel = d['title']
     punten = []
     for k in d['order']:
@@ -795,8 +816,7 @@ def versturen(c: Ctx, pl: dict, sleutel: str, aan: list[str] | None = None, test
 
 
 def _resultaat(pid: str, sleutel: str, r: dict | None, fout: str = '') -> None:
-    with _lk:
-        alle = plannen(True)
+    def doe(alle):
         for x in alle:
             if x['id'] == pid:
                 if fout:
@@ -808,7 +828,8 @@ def _resultaat(pid: str, sleutel: str, r: dict | None, fout: str = '') -> None:
                     x.update(lastPeriod=sleutel, lastSent=datetime.now().strftime('%d-%m-%Y %H:%M'), lastSentPeriod=(r or {}).get('period', ''), lastError='', tries=0)
                     x.setdefault('history', [])
                     x['history'] = ([{'at': x['lastSent'], 'period': x['lastSentPeriod'], 'to': x['to']}] + x['history'])[:12]
-        _schrijf('rapport-planning', {'plans': alle})
+        return alle
+    _zet_plannen(doe)
 
 
 # ---------------------------------------------------------------- planner
@@ -855,21 +876,32 @@ def controleer() -> int:
     klaar = [(pl, p) for pl in plannen() if (p := _te_versturen(pl, nu))]
     n = 0
     for pl, p in klaar:
-        with _lk:   # claimen: vers lezen, vastleggen; een andere app ziet dan dat deze periode al wordt verstuurd
-            alle = plannen(True)
+        mijn: dict = {}
+        claim = f"{nu.strftime('%d-%m-%Y %H:%M')} {uuid.uuid4().hex[:6]}"   # eigen merk: twee pc's in dezelfde minuut gaven dezelfde claim
+
+        def claimen(alle, pl=pl, p=p, mijn=mijn, claim=claim):   # vers, met versiecontrole: een andere app ziet dan dat deze periode al wordt verstuurd
+            mijn.clear()
             x = next((x for x in alle if x['id'] == pl['id']), None)
-            if not x or not _te_versturen(x, nu):
-                continue
-            x['prevPeriod'], x['lastPeriod'], x['claim'] = x.get('lastPeriod') or '', p['key'], f"{nu.strftime('%d-%m-%Y %H:%M')}"
-            _schrijf('rapport-planning', {'plans': alle})
+            if x and _te_versturen(x, nu):
+                x['prevPeriod'], x['lastPeriod'], x['claim'] = x.get('lastPeriod') or '', p['key'], claim
+                mijn.update(x)
+            return alle
+        _zet_plannen(claimen)
+        if not mijn:
+            continue
+        x = mijn
         time.sleep(3)
         if next((y for y in plannen(True) if y['id'] == pl['id']), {}).get('claim') != x['claim']:
             continue
         try:
             r = versturen(Ctx(staat, 'mg.rp.auto'), x, p['key'])
-            _resultaat(x['id'], p['key'], r)
-            n += 1
         except Exception as e:  # noqa: BLE001
             log.info('Klantrapportage automatisch versturen (%s): %s', x.get('company'), e)
             _resultaat(x['id'], p['key'], None, str(e))
+            continue
+        n += 1
+        try:   # los van het versturen: mislukt alleen dit, dan mag de mail niet nog een keer
+            _resultaat(x['id'], p['key'], r)
+        except ApiFout as e:
+            log.info('Klantrapportage %s verstuurd, vastleggen lukte niet: %s', x['id'], str(e)[:160])
     return n

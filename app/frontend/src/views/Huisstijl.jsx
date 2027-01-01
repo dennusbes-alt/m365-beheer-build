@@ -25,13 +25,13 @@ const ZICHT = [
 // goed mogelijk blijft: 1) PNG op het volle formaat (scherp, doorzichtig), 2) logo's: PNG iets kleiner (Microsoft wil 'niet groter
 // dan', kleiner mag), 3) JPEG met de hoogste kwaliteit die nog past (zoeken tussen 95% en 35%), 4) JPEG op een kleiner formaat.
 // Logo's worden eerst bijgesneden: doorzichtige of witte randen eromheen eraf (Microsoft raadt een logo zonder witruimte aan).
-const laadBeeld = async (bestand) => {
+export const laadBeeld = async (bestand) => {
   const bron = await new Promise((ok, fout) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = fout; r.readAsDataURL(bestand); });
   const img = await new Promise((ok, fout) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => fout(new Error('Deze afbeelding kan niet gelezen worden. Gebruik PNG, JPG, SVG of WebP.')); i.src = bron; });
   return { img, w: img.naturalWidth || img.width || 1024, h: img.naturalHeight || img.height || 1024 };   // SVG zonder maat: 1024
 };
 
-function rand(img, w, h) {   // kader van de inhoud zonder lege rand (doorzichtig, of wit bij een afbeelding zonder doorzichtigheid)
+export function rand(img, w, h) {   // kader van de inhoud zonder lege rand (doorzichtig, of wit bij een afbeelding zonder doorzichtigheid)
   const sc = Math.min(1, 800 / Math.max(w, h));
   const cw = Math.max(1, Math.round(w * sc)); const ch = Math.max(1, Math.round(h * sc));
   const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
@@ -49,7 +49,7 @@ function rand(img, w, h) {   // kader van de inhoud zonder lege rand (doorzichti
   return { x: a / sc, y: b2 / sc, w: (Math.min(cw, x1 + m + 1) - a) / sc, h: (Math.min(ch, y1 + m + 1) - b2) / sc };
 }
 
-function teken(bron, b, h, modus, achter) {
+export function teken(bron, b, h, modus, achter) {
   const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(b)); cv.height = Math.max(1, Math.round(h));
   const x = cv.getContext('2d');
   if (achter) { x.fillStyle = achter; x.fillRect(0, 0, cv.width, cv.height); }

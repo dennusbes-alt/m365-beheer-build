@@ -28,7 +28,11 @@ def _lees(vers: bool = False) -> dict:
     try:
         w = GEDEELD.lees_raw('project-taaktickets', 0 if vers else 60)
         return json.loads(w) if w else {}
-    except (ValueError, ApiFout):
+    except ValueError:
+        return {}
+    except ApiFout:
+        if vers:   # voor een wijziging: niet te lezen is niet hetzelfde als leeg (gaf een tweede werkticket en een lege lijst)
+            raise
         return {}
 
 
@@ -78,9 +82,9 @@ def pr_taak_ticket(c: Ctx, b: dict) -> dict:
             at.req('PATCH', 'Tickets', {'id': tid, 'projectID': pid})
         except ApiFout as e:
             log.info('Werkticket aan project koppelen: %s', str(e)[:150])
-        d[str(taak)] = {'ticketId': tid, 'projectId': pid, 'at': time.strftime('%Y-%m-%d %H:%M')}
-        GEDEELD.schrijf_raw('project-taaktickets', json.dumps(d))
         _KAART['ticket'][tid] = taak
+        from .h_afwijkingen import muteer
+        muteer('project-taaktickets', lambda x: x.update({str(taak): {'ticketId': tid, 'projectId': pid, 'at': time.strftime('%Y-%m-%d %H:%M')}}))
     r = _tickets(at, [{'op': 'eq', 'field': 'id', 'value': tid}], 1)
     c.L(f"Werkticket voor projecttaak {p['taskTitle']} aangemaakt (acties lopen hierover, tijd op de taak).")
     return {'ticket': {**(r[0] if r else {'id': tid, 'title': titel, 'company': p['company'], 'companyId': p['companyId']}),

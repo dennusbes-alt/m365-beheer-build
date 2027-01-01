@@ -36,7 +36,8 @@ export default function TelefonieInstellingen() {
   useEffect(() => { laad(); }, []);
   const bewerk = async (p) => {
     const v = await openModal((close) => <Bewerk p={p} close={close} />);
-    if (v && await act('tel.product.set', v, { msg: 'Opslaan...' })) { toast('Opgeslagen.', 'g'); laad(); }
+    const r = v && await act('tel.product.set', v, { msg: 'Opslaan...' });
+    if (r) { toast(r.error || 'Opgeslagen.', r.error ? 'e' : 'g'); laad(); }
   };
   const inlezen = async (f) => {
     if (!f) return;

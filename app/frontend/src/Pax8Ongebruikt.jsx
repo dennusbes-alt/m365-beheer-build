@@ -32,6 +32,8 @@ export default function Ongebruikt() {
   if (!s) return <Loading text="Ophalen..." />;
   if (s.error) return <Msg kind="err">{s.error}</Msg>;
   const d = s.data;
+  const fout = !s.busy && (s.step || '').startsWith('Fout') ? s.step : '';
+  if (!d && fout) return <Msg kind="err">{fout} <button className="linkknop" onClick={() => laad(true)}>Opnieuw proberen</button></Msg>;
   if (!d) return <div className="rk-leeg"><Loading text={`${s.step || 'Bezig...'}${s.total ? ` (${s.done} van ${s.total} klanten)` : ''}`} /></div>;
   const alle = d.rows;
   const tot = alle.reduce((a, x) => ({ n: a.n + x.removable, eur: a.eur + (x.saving || 0) }), { n: 0, eur: 0 });
@@ -50,6 +52,7 @@ export default function Ongebruikt() {
         <Kpi icon={Euro} n={eur(tot.eur)} l="Mogelijke besparing p/m" s="inkoop Pax8" k="g" />
         <Kpi icon={Link2} n={d.without.length} l="Niet te vergelijken" s="geen koppeling of geen toegang" k="p" />
       </KpiRij>
+      {fout && <Msg kind="err">De laatste vergelijking is niet gelukt; hieronder staat de vorige stand. {fout}</Msg>}
       <div className="px-uitleg"><Users size={16} /><span>Pax8 naast Microsoft 365, per klant via de klantkoppeling. Stand {d.at}. Selecteer regels en zeg in een keer op of minder: de app kiest per abonnement wat kan (per direct of per einde termijn).</span>
         <Btn s icon={RefreshCw} disabled={s.busy} onClick={() => laad(true)}>{s.busy ? `Bezig ${s.done}/${s.total}...` : 'Opnieuw vergelijken'}</Btn><Btn s icon={Download} onClick={exporteer}>Exporteren (CSV)</Btn></div>
       <div className="cd-balk sdq-bulk">

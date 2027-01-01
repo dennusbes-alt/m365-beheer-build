@@ -132,14 +132,15 @@ def handmatig() -> dict:
 
 
 def handmatig_zet(bron: str, product_id: str | None) -> dict:
-    w = GEDEELD.lees_raw('licentie-naamkoppeling', 0)
-    k = json.loads(w) if w else {}
-    if product_id:
-        k[bron] = str(product_id)
-    else:
-        k.pop(bron, None)
-    GEDEELD.schrijf_raw('licentie-naamkoppeling', json.dumps(k))
-    return k
+    from .h_afwijkingen import muteer
+
+    def doe(k: dict) -> dict:
+        if product_id:
+            k[bron] = str(product_id)
+        else:
+            k.pop(bron, None)
+        return k
+    return muteer('licentie-naamkoppeling', doe)
 
 
 def koppel(bronnen: list[dict], doelen: list[dict], vast: dict | None = None) -> dict:

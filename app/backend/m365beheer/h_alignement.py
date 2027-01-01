@@ -28,7 +28,7 @@ import time
 from datetime import date, datetime
 
 from .clients import ApiFout
-from .context import API, Ctx, api
+from .context import Ctx, api
 
 log = logging.getLogger('m365beheer')
 SLEUTEL = 'alignement'
@@ -225,17 +225,21 @@ def samenvatting(naam: str, jaar: int, kaders: list[str], ronde: dict, vorig: di
 # ---------------------------------------------------------------- opslag
 def _alles(vers: bool = False) -> dict:
     from .h_backup import GEDEELD
-    return json.loads(GEDEELD.lees_raw(SLEUTEL, 0 if vers else 60) or '{}')
+    try:
+        return json.loads(GEDEELD.lees_raw(SLEUTEL, 0 if vers else 60) or '{}')
+    except ValueError:
+        raise ApiFout('De gegevens van het alignement zijn nu niet te lezen. Probeer het over een minuut opnieuw.') from None
 
 
 def _bewaar(cid: str, fn) -> dict:
-    from .h_backup import GEDEELD
-    with _lock:
-        alles = json.loads(GEDEELD.lees_raw(SLEUTEL, 0) or '{}')
+    from .h_afwijkingen import muteer
+
+    def doe(alles):
         x = alles.setdefault(str(cid), {})
         fn(x)
-        GEDEELD.schrijf_raw(SLEUTEL, json.dumps(alles, ensure_ascii=False))
         return x
+    with _lock:
+        return muteer(SLEUTEL, doe)
 
 
 def _ik(c: Ctx) -> str:
@@ -345,13 +349,14 @@ def mg_al_klant(c: Ctx, b: dict) -> dict:
             'years': sorted((x.get('years') or {}).keys(), reverse=True)}
 
 
-def _zet_ronde(c: Ctx, cid: str, jaar: int, fn) -> dict:
+def _zet_ronde(c: Ctx, cid: str, jaar: int, fn, status: bool = False) -> dict:
     ik = _ik(c)
 
     def zet(x):
         r = x.setdefault('years', {}).setdefault(str(jaar), {})
+        was = r.get('status')
         fn(r, x)
-        if r.get('status') in (None, 'gepland'):
+        if was in (None, 'gepland') and r.get('status') in (None, 'gepland') and not status:   # er is aan gewerkt (zelf op 'Te plannen' zetten mag)
             r['status'] = 'bezig'
         r['at'], r['by'] = time.time(), ik
     return _bewaar(cid, zet)
@@ -413,7 +418,7 @@ def mg_al_meten(c: Ctx, b: dict) -> dict:
         _plan_bijwerken(r, kaders)
     _zet_ronde(c, cid, jaar, zet)
     if metingen:
-        c.L(f"Jaarlijks alignement {x.get('name')}: meting {', '.join(f'{KADERS[k]['name']} {m['score']}%' for k, m in metingen.items())}.")
+        c.L(f"Jaarlijks alignement {x.get('name')}: meting {', '.join(f'{KADERS[k]['name']} ' + (f'{m['score']}%' if m['score'] is not None else 'zonder score') for k, m in metingen.items())}.")
     return {'errors': fouten, **mg_al_klant(c, {'companyId': cid, 'year': jaar})}
 
 
@@ -483,7 +488,7 @@ def mg_al_status(c: Ctx, b: dict) -> dict:
     if st not in STATUS:
         raise ApiFout('Onbekende status.')
     cid, jaar = str(b['companyId']), int(b.get('year') or date.today().year)
-    _zet_ronde(c, cid, jaar, lambda r, _x: r.update(status=st))
+    _zet_ronde(c, cid, jaar, lambda r, _x: r.update(status=st), True)
     return mg_al_klant(c, {'companyId': cid, 'year': jaar})
 
 
@@ -554,6 +559,10 @@ def mg_al_versturen(c: Ctx, b: dict) -> dict:
     M.verstuur(van, aan, onderwerp, inhoud, cc=[] if b.get('test') else [x for x in b.get('cc') or [] if x], antwoord=inst.get('klantCc') or '',
                bijlagen=[{'name': n, 'type': 'application/pdf', 'data': base64.b64encode(p).decode()} for n, p in bestanden])
     if not b.get('test'):
-        _zet_ronde(c, cid, jaar, lambda r, _x: r.update(status='verstuurd', sent={'at': time.time(), 'by': door, 'to': aan, 'parts': [n for n, _p in bestanden]}))
+        try:
+            _zet_ronde(c, cid, jaar, lambda r, _x: r.update(status='verstuurd', sent={'at': time.time(), 'by': door, 'to': aan, 'parts': [n for n, _p in bestanden]}))
+        except ApiFout as e:   # de mail is al weg: geen fout, anders krijgt de klant hem nog een keer
+            log.info('Alignement %s verstuurd, vastleggen lukte niet: %s', cid, str(e)[:160])
+            c.L("FOUT: de rapporten zijn verstuurd, maar de app kon dat niet vastleggen. Stuur ze niet opnieuw; zet de status zelf op 'Verstuurd'.")
         c.L(f"Jaarlijks alignement {jaar} verstuurd aan {d['name']} ({len(bestanden)} rapport(en)).")
     return {'sent': True, 'files': [n for n, _p in bestanden]}

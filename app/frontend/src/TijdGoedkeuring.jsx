@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, ChevronLeft, ChevronRight, Clock, RefreshCw, RotateCcw, Settings, ShieldAlert, XCircle } from 'lucide-react';
 import { act, api } from './api.js';
-import { Msg, openModal, toast } from './overlays.jsx';
+import { Msg, openModal, toast, vraagTekst } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, Vernieuw } from './ui.jsx';
 import { Filterbalk, KpiStrook, Uitlegblok, UitlegKnop } from './Rijk.jsx';
 import { openTicket } from './store.jsx';
@@ -60,6 +60,7 @@ const weekPlus = (w, n) => {   // 'JJJJ-Www' + n weken (ISO-week)
   const ma1 = new Date(j4); ma1.setUTCDate(j4.getUTCDate() - ((j4.getUTCDay() + 6) % 7));
   return `${y}-W${String(1 + Math.round((ma - ma1) / 604800000)).padStart(2, '0')}`;
 };
+const WAAROM = 'Waarom trek je het besluit in? De week staat daarna weer open. De reden komt in het logboek.';
 function Timesheet({ p, week: w0, close, laad, deze }) {
   const [week, setWeek] = useState(w0);
   const [d, setD] = useState(null);
@@ -70,7 +71,7 @@ function Timesheet({ p, week: w0, close, laad, deze }) {
   const goed = async () => { if (await act('tg.goedkeuren', { items: [item] }, { msg: 'Goedkeuren...' })) klaar(`Week ${nr(week)} van ${p.name} goedgekeurd.`); };
   const goedVolgende = async () => { if (await act('tg.goedkeuren', { items: [item] }, { msg: 'Goedkeuren...' })) { toast(`Week ${nr(week)} goedgekeurd.`, 'g'); laad(); setWeek(weekPlus(week, 1)); } };
   const af = async () => { const y = await act('tg.afkeuren', { items: [item], reason: reden.trim() }, { msg: 'Afkeuren...' }); if (y) klaar(y.mailError ? `Afgekeurd; mail niet verstuurd: ${y.mailError}` : `Afgekeurd; ${p.name} krijgt een mail.`); };
-  const terug = async () => { if (await act('tg.terugzetten', { items: [item] }, { msg: 'Intrekken...' })) klaar(`Beoordeling van week ${nr(week)} ingetrokken: de week staat weer open.`); };
+  const terug = async () => { const r = await vraagTekst(WAAROM, { min: 5, okText: 'Intrekken', title: `Week ${nr(week)} van ${p.name}` }); if (r && await act('tg.terugzetten', { items: [item], reden: r }, { msg: 'Intrekken...' })) klaar(`Beoordeling van week ${nr(week)} ingetrokken: de week staat weer open.`); };
   const st = d && !d.error ? STAT[d.status] || STAT.concept : null;
   const mag = d && d.canDecide && !d.beforeStart && d.status !== 'vrij';
   return (
@@ -237,7 +238,9 @@ function Overzicht({ d, laad, opt, setOpt }) {
     if (r) { toast(r.mailError ? `${weken(r.ok)} afgekeurd; mail niet verstuurd: ${r.mailError}` : `${weken(r.ok)} afgekeurd; de medewerker(s) krijgen een mail.`, r.mailError ? 'e' : 'g'); setVink(new Set()); laad(true); }
   };
   const naTerug = async () => {
-    const r = await act('tg.terugzetten', { items: items(intrek) }, { msg: 'Intrekken...' });
+    const reden = await vraagTekst(WAAROM, { min: 5, okText: 'Intrekken', title: `${weken(intrek.length)} intrekken` });
+    if (!reden) return;
+    const r = await act('tg.terugzetten', { items: items(intrek), reden }, { msg: 'Intrekken...' });
     if (r) { toast(`Beoordeling van ${weken(r.ok)} ingetrokken: die weken staan weer open.`, 'g'); setVink(new Set()); laad(true); }
   };
   const open = (p, week) => openModal((close) => <Timesheet p={p} week={week} close={close} laad={() => laad(true)} deze={d.current} />, { wide: true });

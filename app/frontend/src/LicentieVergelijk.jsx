@@ -10,9 +10,10 @@ import { act, api } from './api.js';
 import { Msg, ask, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, csv } from './ui.jsx';
 import { openBedrijf } from './store.jsx';
+import Pax8Concept from './Pax8Concept.jsx';
 
 const SOORT = { 'pax8-at': ['Autotask ≠ Pax8', 'r'], 'pax8-ms': ['Pax8 ≠ Microsoft', 'o'], 'alleen-ms': ['Alleen in Microsoft', 'o'], 'alleen-at': ['Alleen in Autotask', 'r'], tekort: ['Tekort', 'r'],
-  vrij: ['Vrij', 'mu'], ongebruikt: ['Betaald, niet gebruikt', 'o'], verlenging: ['Verlenging', 'b'], proef: ['Proef', 'mu'], waarschuwing: ['Waarschuwing Microsoft', 'r'] };
+  vrij: ['Vrij', 'mu'], ongebruikt: ['Betaald, niet gebruikt', 'o'], verlenging: ['Verlenging', 'b'], proef: ['Proef', 'mu'], anders: ['Niet op contract', 'mu'], zelf: ['Zelf controleren', 'o'], waarschuwing: ['Waarschuwing Microsoft', 'r'] };
 const n0 = (x) => (x == null ? '-' : x);
 const eur = (n) => (n == null ? '-' : `€ ${Number(n).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 const dmj = (s) => String(s || '').slice(0, 10).split('-').reverse().join('-');
@@ -62,7 +63,7 @@ function NaamKoppel({ p, k, onKlaar }) {
 
 function Klant({ k, open, onOpen, onKlaar }) {
   // doel per licentie+termijn: standaard het Pax8-aantal (Pax8 factureert); de directie kan elk getal kiezen
-  const start = () => Object.fromEntries(k.products.flatMap((p) => p.terms.map((t) => [`${p.key}|${t.term}`, String(t.pax8)])));
+  const start = () => Object.fromEntries(k.products.flatMap((p) => p.terms.map((t) => [`${p.key}|${t.term}`, String(t.manual ? t.at : t.pax8)])));   // manual: 2-/3-jarig contract, doet de app niet
   const [doel, setDoel] = useState(start);
   useEffect(() => { setDoel(start()); }, [k]); // eslint-disable-line react-hooks/exhaustive-deps
   // Waar komen nieuwe licenties in Autotask: bestaand Recurring Service-contract, uurtje factuurtje (T&M + 'Diensten - klant') of Full Service aanmaken
@@ -70,7 +71,7 @@ function Klant({ k, open, onOpen, onKlaar }) {
   useEffect(() => { setCon(k.contractProposal ? `c:${k.contractProposal}` : ''); }, [k]);
   const keuze = con.startsWith('c:') ? { mode: 'contract', id: +con.slice(2) } : con ? { mode: con } : null;
   const regels = k.products.flatMap((p) => p.terms.map((t) => ({ p, t, d: doel[`${p.key}|${t.term}`] })));
-  const wijzig = regels.filter(({ t, d }) => d !== '' && !Number.isNaN(+d) && (+d !== t.at || +d !== t.pax8));
+  const wijzig = regels.filter(({ t, d }) => !t.manual && d !== '' && !Number.isNaN(+d) && (+d !== t.at || +d !== t.pax8));
   const nieuwOpContract = wijzig.some(({ t, d }) => +d !== t.at && !t.contractId);   // licentie staat nog op geen enkel contract
   const rec = (k.contracts || []).filter((x) => x.kind === 'full'), tm = (k.contracts || []).filter((x) => x.kind === 'tm');
   const corrigeer = async () => {
@@ -136,7 +137,7 @@ function Klant({ k, open, onOpen, onKlaar }) {
                     {i === 0 && <td rowSpan={rijen.length} className="r">{p.cost ? eur(p.cost) : '-'}{p.costYear ? <div className="hint" style={{ margin: 0 }}>waarvan jaar-jaar: {eur(p.costYear)} per jaar</div> : null}{p.wasteCost ? <div className="hint" style={{ margin: 0, color: 'var(--or)' }}>{eur(p.wasteCost)} ongebruikt</div> : null}</td>}
                     {i === 0 && <td rowSpan={rijen.length}>{p.issues.length ? p.issues.map((x, j) => <div key={j} className="lv-issue"><Chip k={SOORT[x.kind]?.[1] || 'mu'}>{SOORT[x.kind]?.[0] || x.kind}</Chip> {x.text}</div>)
                       : <Chip k="g"><CheckCircle2 size={11} /> gelijk</Chip>}</td>}
-                    <td>{t.none || !p.pax8Product ? <span className="hint" style={{ margin: 0 }}>{p.pax8Product ? '' : 'eerst in Pax8 bestellen'}</span> : <div className="lv-doel">
+                    <td>{t.none || t.manual || !p.pax8Product ? <span className="hint" style={{ margin: 0 }}>{t.manual ? 'meerjarig contract: controleer dit zelf in Autotask' : p.pax8Product ? '' : 'eerst in Pax8 bestellen'}</span> : <div className="lv-doel">
                       <input type="number" min={0} value={d} onChange={(e) => setDoel({ ...doel, [`${p.key}|${t.term}`]: e.target.value })} />
                       <button type="button" className="linkknop" onClick={() => setDoel({ ...doel, [`${p.key}|${t.term}`]: String(t.pax8) })} title="Zoals in Pax8">= Pax8</button>
                       {p.ms && p.terms.length === 1 && <button type="button" className="linkknop" onClick={() => setDoel({ ...doel, [`${p.key}|${t.term}`]: String(p.ms.assigned) })} title="Zoveel als er in Microsoft zijn toegewezen">= in gebruik</button>}
@@ -272,6 +273,7 @@ export default function LicentieVergelijk({ tabs }) {
           {tegel('msfout', AlertTriangle, 'Microsoft niet te lezen', n0((tot.msError || 0) + (tot.noMs || 0)), `${n0(tot.msError)} geen toegang · ${n0(tot.noMs)} niet gekoppeld`, tot.msError ? 'oranje' : '')}
         </div>
         <Correcties versie={d.at} onKlaar={() => { setD(null); laad(true); }} />
+        {d.pax8 !== false && <Pax8Concept klaar={!d.busy} />}
         <div ref={takenRef} />
         {d.tasks?.length > 0 && <Card title={`In Pax8 aanpassen (${d.tasks.length})`} icon={ClipboardCheck}>
           <div className="hint" style={{ marginTop: 0 }}>Doe dit in het Pax8-portaal en vink het daarna af. Autotask is al aangepast.</div>

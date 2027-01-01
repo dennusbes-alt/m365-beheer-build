@@ -25,7 +25,7 @@ from .clients import ApiFout, Draden as ThreadPoolExecutor, achtergrond_fn
 from .context import Ctx, api
 from .h_backup import _zet_auth
 from .rechten import is_directie
-from . import h_wulokaal as LO, h_wupatch as PB
+from . import h_patchstand as PS, h_wulokaal as LO, h_wupatch as PB
 
 log = logging.getLogger('m365beheer')
 BETA = 'https://graph.microsoft.com/beta'
@@ -36,6 +36,8 @@ GROEP = 'Justdata updatebeheer - uitgezonderd'
 UITLEG = 'Gemaakt door Justdata beheer (Windows-updates > Per klant).'
 # uitstel, uiterste installatiedatum en respijt voor de herstart, in dagen
 STANDEN = {'snel': (0, 2, 1), 'normaal': (3, 3, 2), 'rustig': (7, 5, 3)}
+METHODEN = ('intune', 'datto')
+DAGNAAM = ('elke dag', 'zondag', 'maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag', 'zaterdag')
 FUNCTIE_UITSTEL = 60    # nieuwe Windows-versies pas na 60 dagen
 _INSTELLING = re.compile(r'update[_/](allowautoupdate|configuredeadlineforqualityupdates|deferqualityupdates|scheduledinstall)', re.I)
 _BIJ = threading.Lock()
@@ -57,9 +59,9 @@ def _doel(g, x: dict, naam: str, groepen: dict) -> dict:
                 groepen[gid] = {m['id'] for m in g.all(f'/groups/{gid}/transitiveMembers?$select=id')}
             except ApiFout as e:
                 log.info('Updatebeheer: groep niet te lezen: %s', str(e)[:120])
-                groepen[gid] = None
+                groepen[gid] = set() if e.status == 404 else None   # verwijderde groep: niemand, niet iedereen
         return groepen[gid]
-    r = {'name': naam, 'all': False, 'in': set(), 'out': set(), 'paused': bool(x.get('qualityUpdatesPaused'))}
+    r = {'name': naam, 'all': False, 'in': set(), 'out': set(), 'paused': bool(x.get('qualityUpdatesPaused')), 'back': bool(x.get('qualityUpdatesWillBeRolledBack'))}
     for a in x.get('assignments') or []:
         t = a.get('target') or {}
         soort = str(t.get('@odata.type') or '').lower()
@@ -146,13 +148,23 @@ def _van(doc: dict, o: dict) -> dict | None:
     return al.get(o['key']) or next((r for r in al.values() if o.get('tid') and r.get('tid') == o['tid']), None)
 
 
+def _ringstand(tid: str) -> str:
+    """Eigen ring van de app bij deze klant: '' (geen), aan, pauze of terug (laatste maandupdate wordt verwijderd)."""
+    from . import h_winupdates as W
+    r = next((x for x in (W._JOB['intune'].get(tid) or {}).get('bron') or [] if x['name'] == NAAM), None)
+    return '' if not r else 'terug' if r.get('back') else 'pauze' if r['paused'] else 'aan'
+
+
 def _rij(o: dict, fout: dict | None, zonder: str, doc: dict) -> dict:
     dev = o['devices']
     pcs = [d for d in dev if not d['server']]
+    gezet = _van(doc, o)
+    methode = (gezet or {}).get('method') or ''
     geen = [d for d in dev if d['beheer'] == 'geen']
     wacht = [d for d in geen if (d.get('lokaal') or {}).get('mode') == 'aan' and d['lokaal']['s'] != 'fout']
     mis = [d for d in geen if d not in wacht and not d['server']]
-    intune, lokaal = [d for d in mis if d['iid']], [d for d in mis if not d['iid']]
+    lokaal = [d for d in mis if _naar_datto(d, methode)]
+    intune = [d for d in mis if d not in lokaal]
     srv = [d for d in geen if d['server'] and d not in wacht]
     klaargezet = len(wacht)
     stil = [d for d in wacht if (d.get('days') or 0) > 14]   # ingesteld, maar al weken niet gezien: houdt 'in orde' niet tegen
@@ -177,6 +189,13 @@ def _rij(o: dict, fout: dict | None, zonder: str, doc: dict) -> dict:
     if dubbel:
         taken.append({'kind': 'dubbel', 'n': len(dubbel), 'names': [d['name'] for d in dubbel], 'errors': [],
                       'text': f"{_pl(len(dubbel))} {'krijgt' if len(dubbel) == 1 else 'krijgen'} updates van Datto én Intune. Kies er één: zet Datto op alleen controleren, of haal ze in Intune uit de update-ring."})
+    anders = [d for d in pcs if methode == 'intune' and d['beheer'] == 'datto' and d['iid'] and not d['dubbel'] and not PB.onzeker(d)] + [
+        d for d in pcs if methode == 'datto' and d['beheer'] == 'intune' and d['uid'] and NAAM not in (d.get('rings') or [])]
+    if anders:
+        namen = sorted({p['name'] for d in anders for p in PB._bekend(d['uid']) or [] if PB._werkt(p)} if methode == 'intune' else {PB.mooi(x) for d in anders for x in d.get('rings') or []})[:3]
+        taken.append({'kind': 'methode', 'n': len(anders), 'names': [d['name'] for d in anders], 'errors': [],
+                      'text': (f"Gekozen is Intune, maar {_pl(len(anders))} {'krijgt' if len(anders) == 1 else 'krijgen'} de updates nog van Datto RMM. Zet het patchbeleid {', '.join(namen)} in Datto uit of op alleen controleren; daarna neemt Intune het vanzelf over." if methode == 'intune'
+                               else f"Gekozen is Datto RMM, maar {_pl(len(anders))} {'valt' if len(anders) == 1 else 'vallen'} nog onder een update-ring in Intune die niet van deze app is ({', '.join(namen)}). Haal ze daar uit; daarna gaat het vanzelf via Datto.")})
     bel: dict = {}
     for d in geen:
         for p in PB._bekend(d['uid']) or [] if d['uid'] else []:
@@ -192,7 +211,8 @@ def _rij(o: dict, fout: dict | None, zonder: str, doc: dict) -> dict:
             'by': {**{b: sum(1 for d in dev if d['beheer'] == b) for b in ('datto', 'intune', 'lokaal', 'onbekend', 'prive')}, 'geen': len(geen) - klaargezet, 'wacht': klaargezet}, 'audit': sum(1 for d in dev if d['audit']),
             'ok': sum(1 for d in pcs if d['status'] == 'ok'), 'pcs': len(pcs), 'plan': len(plan), 'silent': [d['name'] for d in stil], 'behind': len(achter), 'old': sum(1 for d in pcs if d['status'] == 'old'), 'w10': o['n']['w10'],
             'force': [d['id'] for d in achter + plan if d['via']], 'noIntune': zonder, 'tasks': taken, 'state': 'nvt' if nvt else taken[0]['kind'] if taken else 'ok', 'nvt': nvt,
-            'policies': [{'name': n, 'why': w, 'n': len(v)} for (n, w), v in bel.items()], 'set': _van(doc, o)}
+            'policies': [{'name': n, 'why': w, 'n': len(v)} for (n, w), v in bel.items()], 'set': gezet, 'method': methode, 'intune': any(d['iid'] for d in pcs), 'datto': any(d['uid'] for d in pcs),
+            'srv': {s: sum(1 for d in dev if d['server'] and d['status'] == s) for s in ('ok', 'plan', 'behind', 'reboot', 'old', 'unknown', 'held')}, 'held': sum(1 for d in dev if d['held']), 'ring': _ringstand(o['tid']), 'trend': PS.trend(o['key'])}
 
 
 def klanten(orgs: list, doc: dict) -> list[dict]:
@@ -214,7 +234,7 @@ def klanten(orgs: list, doc: dict) -> list[dict]:
             continue
         al |= {sleutel, sleutelnaam(naam)}
         uit.append(_rij({'key': sleutel, 'tid': '', 'name': naam, 'devices': [], 'n': {'w10': 0}}, f, z, doc))
-    volg = {'instellen': 0, 'lezen': 1, 'server': 2, 'leeg': 3, 'wacht': 4, 'dubbel': 5, 'ok': 6, 'nvt': 7}
+    volg = {'instellen': 0, 'lezen': 1, 'server': 2, 'leeg': 3, 'wacht': 4, 'dubbel': 5, 'methode': 6, 'ok': 7, 'nvt': 8}
     return sorted(uit, key=lambda r: (volg[r['state']], -(r['tasks'][0]['n'] if r['tasks'] else 0), r['name'].lower()))
 
 
@@ -233,7 +253,22 @@ def _org(tid: str) -> dict:
     return o
 
 
-def _verdeel(o: dict) -> tuple[list, list[tuple[dict, str]]]:
+def moment(d: dict, r: dict) -> str:
+    """Wanneer deze computer wordt bijgewerkt, voor zover bekend: schema uit Datto of wat hier is ingesteld."""
+    if d['beheer'] == 'datto':
+        return next((p['when'] for p in PB._bekend(d['uid']) or [] if PB._werkt(p) and p['when']), '')
+    if d['beheer'] == 'lokaal' and d['server'] and re.fullmatch(r'[0-7]-\d+', r.get('server') or ''):
+        dag, uur = r['server'].split('-')
+        return f'{DAGNAAM[int(dag)]} om {int(uur):02d}:00'
+    return f"buiten {r['from']:02d}:00 tot {r['to']:02d}:00" if r.get('level') and d['beheer'] in ('lokaal', 'intune') and not d['server'] and (d['beheer'] == 'lokaal' or NAAM in (d.get('rings') or [])) else ''
+
+
+def _naar_datto(d: dict, methode: str) -> bool:
+    """Hoort deze computer via Datto RMM? Servers altijd; anders volgens de keuze bij de klant. Wat maar in een van de twee staat, kan alleen daar."""
+    return bool(d['uid']) and (d['server'] or not d['iid'] or methode == 'datto')
+
+
+def _verdeel(o: dict, methode: str = '') -> tuple[list, list[tuple[dict, str]]]:
     """(computers die de ring krijgen, [(uitgezonderd, waarom)]). Twijfel over Datto = uitzonderen: Datto is leidend."""
     wel, niet = [], []
     for d in o['devices']:
@@ -246,7 +281,9 @@ def _verdeel(o: dict) -> tuple[list, list[tuple[dict, str]]]:
             niet.append((d, 'wordt bijgewerkt door Datto RMM' if not PB.onzeker(d) else 'patchbeleid in Datto is nog niet gelezen'))
         elif ander:
             niet.append((d, f'valt al onder {ander[0]}'))
-        elif d['beheer'] == 'lokaal':
+        elif methode == 'datto' and d['uid'] and not d['server']:
+            niet.append((d, 'gaat via Datto RMM, zoals gekozen bij deze klant'))
+        elif d['beheer'] == 'lokaal' and (methode != 'intune' or (d.get('lokaal') or {}).get('home')):
             niet.append((d, 'is al ingesteld via Datto RMM'))
         elif d['server']:
             niet.append((d, 'server'))
@@ -255,10 +292,11 @@ def _verdeel(o: dict) -> tuple[list, list[tuple[dict, str]]]:
     return wel, niet
 
 
-def _lokaal(o: dict, servers: bool, ook_ingesteld: bool = False) -> list:
-    """Computers die via Datto RMM ingesteld moeten worden: niet in Intune en niemand regelt de updates."""
-    return [d for d in o['devices'] if d['uid'] and not d['iid'] and not PB.onzeker(d) and (servers or not d['server'])
-            and (d['beheer'] == 'geen' or ook_ingesteld and d['beheer'] == 'lokaal')]
+def _lokaal(o: dict, servers: bool, ook_ingesteld: bool = False, methode: str = '', vooraf: bool = False) -> list:
+    """Computers die via Datto RMM ingesteld moeten worden en waar niemand de updates regelt. vooraf: ook wie nu nog onder onze eigen ring
+    valt en straks naar Datto gaat."""
+    return [d for d in o['devices'] if _naar_datto(d, methode) and not PB.onzeker(d) and (servers or not d['server'])
+            and (d['beheer'] == 'geen' or ook_ingesteld and d['beheer'] == 'lokaal' or vooraf and d['beheer'] == 'intune' and not [r for r in d.get('rings') or [] if r != NAAM])]
 
 
 @api('wu.beheer.vooraf.stand')
@@ -270,13 +308,14 @@ def vooraf_stand(c: Ctx, b: dict) -> dict:
 
 @api('wu.beheer.vooraf')
 def vooraf(c: Ctx, b: dict) -> dict:
-    """{keys, id}: nagaan wat er bij deze klanten gaat gebeuren en of het kan. Wijzigt niets.
+    """{keys, id, method?}: nagaan wat er bij deze klanten gaat gebeuren en of het kan. Wijzigt niets.
     Bij veel klanten wordt het Datto-patchbeleid hier niet gelezen (honderden aanvragen achter elkaar, dat duurde vijf minuten);
     dat gebeurt bij het instellen zelf, per klant en altijd voordat er iets verandert."""
     _eis(c)
     from . import h_winupdates as W
     from .h_intune import _probeer
     comp = W._component_stand(LO.COMPONENT)[1]
+    methode = _methode(b)
 
     def een(key: str) -> dict:
         r = {'key': key, 'name': '', 'ok': False, 'why': '', 'new': [], 'local': [], 'servers': [], 'skip': [], 'exists': False, 'notes': [], 'unread': 0}
@@ -286,16 +325,19 @@ def vooraf(c: Ctx, b: dict) -> dict:
             if len(keys) <= 3:
                 PB.haal([d['uid'] for d in o['devices'] if PB.onzeker(d)], 25, 8)
                 o = _org(key)
-            alles = _lokaal(o, True, True)
+            alles = _lokaal(o, True, True, methode, True)
             r['local'], r['servers'] = [d['name'] for d in alles if not d['server']], [d['name'] for d in alles if d['server']]
             if o['tid']:
-                wel, niet = _verdeel(o)
+                wel, niet = _verdeel(o, methode)
                 try:
                     cx = W._open(c.staat, o['tid'], o['name'])
                     lijst = _probeer(cx, lambda: PB.configs(cx.g))
                     r['exists'] = any(_is_ring(x) and x.get('displayName') == NAAM for x in lijst)
                     los = [str(x.get('displayName')) for x in lijst if _is_ring(x) and not x.get('assignments') and x.get('displayName') != NAAM]
                     vast = [d['name'] for d, w in niet if not d['entraId'] and d['beheer'] == 'datto']
+                    vreemd = [d['name'] for d in o['devices'] if methode == 'datto' and d['uid'] and not d['server'] and d['beheer'] == 'intune' and [x for x in d.get('rings') or [] if x != NAAM]]
+                    if vreemd:
+                        r['notes'].append(f"{', '.join(vreemd[:4])}{' en meer' if len(vreemd) > 4 else ''}: valt onder een update-ring in Intune die niet van deze app is. Die blijft gelden tot je de computer daar uithaalt.")
                     if los:
                         r['notes'].append(f"Er staat ook een update-ring zonder toewijzing in Intune ({', '.join(los[:2])}). Die doet niets en blijft zo staan.")
                     if vast:
@@ -343,7 +385,7 @@ def _ring(stand: str, van: int, tot: int, drivers: bool) -> dict:
     uitstel, deadline, respijt = STANDEN[stand]
     return {'@odata.type': '#microsoft.graph.windowsUpdateForBusinessConfiguration', 'displayName': NAAM, 'description': UITLEG + ' Niet handmatig aanpassen.',
             'automaticUpdateMode': 'autoInstallAtMaintenanceTime', 'microsoftUpdateServiceAllowed': True, 'driversExcluded': not drivers,
-            'qualityUpdatesDeferralPeriodInDays': uitstel, 'featureUpdatesDeferralPeriodInDays': FUNCTIE_UITSTEL, 'qualityUpdatesPaused': False, 'featureUpdatesPaused': False,
+            'qualityUpdatesDeferralPeriodInDays': uitstel, 'featureUpdatesDeferralPeriodInDays': FUNCTIE_UITSTEL, 'qualityUpdatesPaused': False, 'qualityUpdatesWillBeRolledBack': False, 'featureUpdatesPaused': False,
             'installationSchedule': {'@odata.type': '#microsoft.graph.windowsUpdateActiveHoursInstall', 'activeHoursStart': f'{van:02d}:00:00.0000000', 'activeHoursEnd': f'{tot:02d}:00:00.0000000'},
             'deadlineForQualityUpdatesInDays': deadline, 'deadlineForFeatureUpdatesInDays': 14, 'deadlineGracePeriodInDays': respijt, 'postponeRebootUntilAfterDeadline': False,
             'allowWindows11Upgrade': False, 'userPauseAccess': 'disabled', 'userWindowsUpdateScanAccess': 'enabled', 'updateNotificationLevel': 'defaultNotifications'}
@@ -395,13 +437,34 @@ def ring_zetten(cx: Ctx, body: dict, gid: str) -> None:
         raise
 
 
-def _een(staat, tid: str, body: dict) -> int:
+def _ring_weg(cx: Ctx) -> None:
+    """Alleen wat de app zelf maakte: de eigen ring en de groep met uitzonderingen."""
+    for x in PB.configs(cx.g):
+        if _is_ring(x) and x.get('displayName') == NAAM:
+            cx.g.delete(f"{PAD}/{x['id']}")
+    for x in cx.g.all(f"/groups?$filter=displayName eq '{GROEP}'&$select=id,displayName"):
+        if x.get('displayName') == GROEP:
+            cx.g.delete(f"/groups/{x['id']}")
+
+
+def _methode(b: dict) -> str:
+    m = str(b.get('method') or '')
+    if m and m not in METHODEN:
+        raise ApiFout('Kies Intune of Datto RMM.')
+    return m
+
+
+def _een(staat, tid: str, body: dict, methode: str = '') -> int:
     from . import h_winupdates as W
     from .h_intune import _probeer
     cx = W._open(staat, tid, _org(tid)['name'])
     _opnieuw_lezen(cx, tid)   # vers: een collega kan net een ring hebben gemaakt
     o = _org(tid)
-    wel, niet = _verdeel(o)
+    wel, niet = _verdeel(o, methode)
+    if methode == 'datto' and not wel:   # alles gaat via Datto: de ring van de app is niet meer nodig
+        _probeer(cx, lambda: _ring_weg(cx))
+        _opnieuw_lezen(cx, tid)
+        return 0
     if any(not d['entraId'] and d['beheer'] == 'datto' for d, _ in niet):
         raise ApiFout('Een computer met Datto-patchbeheer staat niet goed in Entra en is niet uit te zonderen.')
     if not wel and not any(r['name'] == NAAM for r in W._JOB['intune'][tid].get('bron') or []):
@@ -424,13 +487,19 @@ def _klant_instellen(staat, key: str, body: dict, rij: dict, instel: str, comp: 
     stap = stap or (lambda *a: None)
     PB.haal([d['uid'] for d in o['devices'] if PB.onzeker(d)], 1500, stap=lambda n, t: stap(f'Patchbeleid in Datto RMM lezen: {n} van {t} computers', 0.3 + 0.4 * n / t))
     o = _org(key)
-    delen = []
+    delen, methode = [], rij.get('method') or ''
+    if methode == 'datto' and comp and _lokaal(o, rij['server'] != 'nee', True, methode, True):   # eerst weten dat Datto het kan overnemen, dan pas iets in Intune weghalen
+        raise ApiFout("Nog niet ingesteld: het component 'Windows-updatebeheer' staat nog niet klaar in Datto. Er is niets gewijzigd.")
     stap('Update-ring in Intune instellen', 0.75)
-    if o['tid'] and (_verdeel(o)[0] or NAAM in (W._JOB['intune'].get(o['tid']) or {}).get('ring', [])):
-        n = _een(staat, o['tid'], body)
-        delen.append(f'Via Intune ingesteld voor {_pl(n)}.')
-        rij['intune'] = True
-    dev = _lokaal(_org(key), rij['server'] != 'nee', True)
+    terug = [d for d in o['devices'] if methode == 'intune' and d['iid'] and not d['server'] and d['beheer'] == 'lokaal' and not (d.get('lokaal') or {}).get('home')]
+    if o['tid'] and (_verdeel(o, methode)[0] or NAAM in (W._JOB['intune'].get(o['tid']) or {}).get('ring', [])):
+        n = _een(staat, o['tid'], body, methode)
+        if n or methode != 'datto':
+            delen.append(f'Via Intune ingesteld voor {_pl(n)}.')
+            rij['intune'] = True
+        else:
+            delen.append('De update-ring van de app in Intune is weggehaald.')
+    dev = _lokaal(_org(key), rij['server'] != 'nee', True, methode)
     if dev and comp:
         raise ApiFout((' '.join(delen) + ' ' if delen else '') + f"{_pl(len(dev))} via Datto RMM nog niet: het component 'Windows-updatebeheer' staat nog niet klaar in Datto.")
 
@@ -440,6 +509,7 @@ def _klant_instellen(staat, key: str, body: dict, rij: dict, instel: str, comp: 
             al.pop(k)
         al[o['key']] = {**rij, 'tid': o['tid']}
         LO.zet_klaar(doc, dev, 'aan', instel)
+        LO.zet_klaar(doc, terug, 'uit')   # die doet Intune voortaan
     W._doc_zetten(zet_)
     if dev:
         uit_ = sum(1 for d in dev if not d['online'])
@@ -449,7 +519,7 @@ def _klant_instellen(staat, key: str, body: dict, rij: dict, instel: str, comp: 
 
 @api('wu.beheer.zet')
 def zet(c: Ctx, b: dict) -> dict:
-    """{keys, level: snel|normaal|rustig, from, to (werktijd, hele uren), drivers, server: 'nee' | 'dag-uur'}: patchbeheer instellen of aanpassen."""
+    """{keys, level: snel|normaal|rustig, from, to (werktijd, hele uren), drivers, server: 'nee' | 'dag-uur', method: intune|datto}: patchbeheer instellen of aanpassen."""
     _eis(c)
     from . import h_winupdates as W
     from .h_omgevingen import _wie
@@ -469,11 +539,12 @@ def zet(c: Ctx, b: dict) -> dict:
         raise ApiFout('Kies minimaal één klant.')
     if W._JOB['bezig']:
         raise ApiFout('De stand van alle klanten wordt nog opgehaald. Wacht tot dat klaar is.')
+    methode = _methode(b)
     namen = {t: _org(t)['name'] for t in keys}
     drivers = b.get('drivers') is not False
     body = _ring(stand, van, tot, drivers)
     instel = ';'.join(str(x) for x in (*STANDEN[stand], van, tot, 'ja' if drivers else 'nee', server))
-    rij = {'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'by': _wie() or str((c.staat.auth.account or {}).get('name') or ''), 'level': stand, 'from': van, 'to': tot, 'drivers': drivers, 'server': server, 'set': instel}
+    rij = {'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'by': _wie() or str((c.staat.auth.account or {}).get('name') or ''), 'level': stand, 'from': van, 'to': tot, 'drivers': drivers, 'server': server, 'set': instel, 'method': methode}
     comp = W._component_stand(LO.COMPONENT)[1]
     with W._lock:
         if W._FORCEER['bezig']:
@@ -515,12 +586,7 @@ def uit(c: Ctx, b: dict) -> dict:
     with _BIJ:
         if tid:
             cx = W._open(c.staat, tid, o['name'])
-            for x in PB.configs(cx.g):
-                if _is_ring(x) and x.get('displayName') == NAAM:
-                    cx.g.delete(f"{PAD}/{x['id']}")
-            for x in cx.g.all(f"/groups?$filter=displayName eq '{GROEP}'&$select=id,displayName"):
-                if x.get('displayName') == GROEP:
-                    cx.g.delete(f"/groups/{x['id']}")
+            _ring_weg(cx)
             _opnieuw_lezen(cx, tid)
 
         def weg(doc):
@@ -599,7 +665,7 @@ def bijhouden(staat) -> None:
                 try:
                     eigen = next((x for x in (W._JOB['intune'].get(tid) or {}).get('bron') or [] if x['name'] == NAAM), None)
                     if eigen:
-                        _, niet = _verdeel(o)
+                        _, niet = _verdeel(o, r.get('method') or '')
                         nodig = {d['entraId'] for d, _ in niet if d['entraId']}
                         if nodig != eigen['out']:
                             cx = W._open(staat, tid, o['name'])
@@ -607,7 +673,7 @@ def bijhouden(staat) -> None:
                             _opnieuw_lezen(cx, tid, nodig)
                             log.info('Updatebeheer bij %s: uitzonderingen bijgewerkt (%d)', o['name'], len(nodig))
                             o = _org(key)
-                    nieuw = [d for d in _lokaal(o, r.get('server', 'nee') != 'nee') if not d['lokaal']]
+                    nieuw = [d for d in _lokaal(o, r.get('server', 'nee') != 'nee', False, r.get('method') or '') if not d['lokaal']]
                     dubbel = [d for d in o['devices'] if (d['lokaal'] or {}).get('mode') == 'aan' and d['beheer'] in ('datto', 'intune') and not PB.onzeker(d)]
                     if nieuw or dubbel:
                         def zet_(doc, nieuw=nieuw, dubbel=dubbel, r=r):

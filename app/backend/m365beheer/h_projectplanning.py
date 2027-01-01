@@ -116,7 +116,7 @@ def tijdlijn_html(fasen: list[dict]) -> str:
             links = raak and fa >= a
             rechts = raak and fb <= b
             rond = f"border-radius:{'6px' if links else '0'} {'6px' if rechts else '0'} {'6px' if rechts else '0'} {'6px' if links else '0'};"
-            cellen += (f'<td style="padding:5px 0;border-left:1px solid #eef2f5">'
+            cellen += ('<td style="padding:5px 0;border-left:1px solid #eef2f5">'
                        + (f'<div style="height:16px;background:{kleur};{rond}margin:0 {"2px" if rechts else "0"} 0 {"2px" if links else "0"}">&nbsp;</div>' if raak else '&nbsp;')
                        + '</td>')
         rijen += (f'<tr><td style="padding:5px 10px 5px 0;font-size:13px;color:#323841;white-space:nowrap;border-top:1px solid #eef2f5">'
@@ -167,7 +167,7 @@ def _mail_html(project: dict, fasen: list[dict], bericht: str, door: dict, url: 
 def pr_planning_versturen(c: Ctx, b: dict) -> dict:
     from . import h_todo as T
     from .h_projectklant import ADRES, _ik, _verstuur
-    from .h_projectwerk import _bewaar, _lock, lees
+    from .h_projectwerk import _lock, lees, wijzig
     _zet_auth(c)
     pid = int(b['projectId'])
     aan = [str(x).strip() for x in (b.get('to') or []) if ADRES.match(str(x).strip())]
@@ -210,8 +210,8 @@ def pr_planning_versturen(c: Ctx, b: dict) -> dict:
     nu = datetime.now().strftime('%Y-%m-%d %H:%M')
     versie = {'nr': nr, 'at': nu, 'by': door.get('name') or door['mail'], 'from': door['mail'], 'to': aan, 'cc': cc, 'phases': fasen, 'message': bericht[:2000],
               'status': 'verstuurd', 'project': proj['name']}
-    with _lock:
-        st = lees(pid, True)
+
+    def vastleggen(st):
         pl = st.setdefault('planning', {})
         lijst = pl.setdefault('versions', [])
         for v in lijst:   # een oudere versie die nog openstaat vervalt
@@ -222,7 +222,12 @@ def pr_planning_versturen(c: Ctx, b: dict) -> dict:
                                                   'message': (bericht or '')[:4000] + '\n\n' + '\n'.join(f"- {f['title']}: {f['start']} t/m {f['end']}" for f in fasen),
                                                   'report': '', 'phaseId': None, 'planning': nr}]
         st['comm'] = st['comm'][-200:]
-        _bewaar(pid, st)
+    try:
+        wijzig(pid, vastleggen)
+    except Exception as e:  # noqa: BLE001 - de mail is al weg: nooit een fout, anders krijgt de klant hem nog een keer
+        log.info('Planning versie %s van project %s vastleggen: %s', nr, pid, str(e)[:160])
+        c.L('FOUT: de planning is naar de klant gemaild, maar de app kon de versie niet vastleggen (SharePoint gaf geen antwoord). Stuur hem niet '
+            'opnieuw; het antwoord van de klant komt dan ook niet in het project. Vraag de klant zo nodig per mail om akkoord.')
     try:
         API['pr.notitie'](c, {'projectId': pid, 'title': f'Planning versie {nr} voorgelegd aan de klant'[:250],
                               'text': f"Aan: {', '.join(aan)}\nVan: {door['mail']}\n\n" + '\n'.join(f"- {f['title']}: {f['start']} t/m {f['end']}" for f in fasen)})
@@ -283,7 +288,7 @@ def _mail_medewerker(v: dict, project: str, pid: int) -> None:
 def sync_klaar(force: bool = False) -> int:
     """Antwoorden van klanten ophalen en verwerken. Hooguit eens per 50 s (behalve force)."""
     from . import h_todo as T
-    from .h_projectwerk import _bewaar, _lock, lees
+    from .h_projectwerk import wijzig
     with _SYNC_LOCK:
         if not force and time.time() - _SYNC['t'] < 50:
             return 0
@@ -298,15 +303,11 @@ def sync_klaar(force: bool = False) -> int:
             pid, nr = (int(x) for x in str(sleutel).split('-', 1))
         except ValueError:
             continue
-        with _lock:
-            st = lees(pid, True)
+
+        def doe(st):   # met versiecontrole: halen twee pc's hetzelfde antwoord op, dan verwerkt er maar een het (geen dubbele notitie of mail)
             v = next((x for x in (st.get('planning') or {}).get('versions') or [] if int(x.get('nr') or 0) == nr), None)
-            if not v:
-                klaar.append(sleutel)
-                continue
-            if v.get('status') in ('akkoord', 'wijziging') and v.get('answeredAt'):
-                klaar.append(sleutel)
-                continue
+            if not v or (v.get('status') in ('akkoord', 'wijziging') and v.get('answeredAt')):
+                return None
             v['status'] = 'akkoord' if a.get('status') == 'akkoord' else 'wijziging'
             v['name'] = str(a.get('naam') or '')[:120]
             v['reply'] = str(a.get('tekst') or '')[:2000]
@@ -314,7 +315,11 @@ def sync_klaar(force: bool = False) -> int:
             st['comm'] = ((st.get('comm') or []) + [{'at': datetime.now().strftime('%Y-%m-%d %H:%M'), 'by': v['name'] or 'klant', 'from': '', 'kind': 'planning-antwoord',
                                                       'to': [], 'cc': [], 'subject': f"Planning versie {nr}: {'akkoord' if v['status'] == 'akkoord' else 'wijziging gevraagd'}",
                                                       'message': v['reply'], 'report': '', 'phaseId': None, 'incoming': True}])[-200:]
-            _bewaar(pid, st)
+            return v
+        v = wijzig(pid, doe)
+        if not v:
+            klaar.append(sleutel)
+            continue
         project = v.get('project') or ''
         try:
             from . import h_autotask as A

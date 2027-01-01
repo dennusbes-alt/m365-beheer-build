@@ -1,7 +1,7 @@
 """Uurtarieven in Autotask (v2.79, besluit Justdata 01-12-2026). Eén plek voor rollen, contracten en tijdregels.
 
 Bij Justdata zijn de Autotask-rollen per persoon (rolnaam = naam van de medewerker; ook op gedeelde resources laat de rol zien wie
-het werk deed). Regel: Level 2 (de L2-groep in Servicedesk > Instellingen > inrichting) = EUR 127,50, iedereen anders = EUR 75 (Level 1),
+het werk deed). Regel: Level 2 (de L2-groep in Beheer > Instellingen > inrichting) = EUR 127,50, iedereen anders = EUR 75 (Level 1),
 de rol 'Level I Engineer' = EUR 75 (Level 2 die Level 1-werk boekt). Dezelfde tarieven staan als ContractRates op elk Time & Materials-
 contract (een contracttarief gaat in Autotask voor het roltarief). Recurring Service- en Block Hour-contracten kennen geen ContractRates.
 """
@@ -163,13 +163,19 @@ def tijd_goedkeuren(at, ids: list[int], ik: dict, intrekken: bool = False) -> di
             if intrekken:
                 at.req('PATCH', 'TimeEntries', {'id': int(i), 'billingApprovalDateTime': None, 'billingApprovalResourceID': None})
             else:
+                try:   # één goedkeuringsniveau per tijdregel: bij 'opnieuw' staat het er al
+                    al = at.query('BillingItemApprovalLevels', [{'op': 'eq', 'field': 'timeEntryID', 'value': int(i)}], ['id', 'approvalLevel'], 5, 5)
+                except ApiFout:
+                    al = []
                 try:
-                    at.req('POST', 'BillingItemApprovalLevels', {'timeEntryID': int(i), 'approvalResourceID': int(ik['id']), 'approvalLevel': 1, 'approvalDateTime': nu})
+                    if not al:
+                        at.req('POST', 'BillingItemApprovalLevels', {'timeEntryID': int(i), 'approvalResourceID': int(ik['id']), 'approvalLevel': 1, 'approvalDateTime': nu})
                 except ApiFout as e:
                     log.info('Goedkeuringsniveau tijdregel %s: %s', i, str(e)[:160])
                 at.req('PATCH', 'TimeEntries', {'id': int(i), 'billingApprovalDateTime': nu, 'billingApprovalResourceID': int(ik['id'])})
             return None
         except ApiFout as e:
+            log.info('Tijdregel %s %s: %s', i, 'goedkeuring intrekken' if intrekken else 'goedkeuren', str(e)[:300])
             return f'{i}: {str(e)[:160]}'
     with ThreadPoolExecutor(max_workers=2) as ex:
         fouten = [f for f in ex.map(een, [i for i in ids if str(i).isdigit()]) if f]

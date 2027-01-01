@@ -16,6 +16,31 @@ const GROEPEN = [
   { k: 'myglue', l: 'Wachtwoordmanager (MyGlue)', uitleg: 'account aanmaken via de uitnodiging, extensie en app', p: ['myglue'] },
 ];
 
+// Klant met een beheerde e-mailhandtekening: welke gegevens van een nieuwe medewerker erin komen, en wat er op het ticket al is ingevuld
+export const HT_VELD = { functie: ['title', 'functie'], afdeling: ['dept', 'afdeling'], mobiel: ['mobile', '06-nummer'], vast: ['phone', 'vast nummer'] };
+export function useHandtekening({ tid, companyId, company, ticketId }) {
+  const [d, setD] = useState(null);
+  useEffect(() => {
+    let weg = false;
+    if (tid || companyId != null || company) api('lijst.handtekening', { tid, companyId, company, ticketId }, { quiet: true }).then((r) => { if (!weg) setD(r); }).catch(() => {});
+    return () => { weg = true; };
+  }, [tid, companyId, company, ticketId]);
+  return d;
+}
+/** Namen van de gegevens voor de handtekening die nog leeg zijn. */
+export const htMist = (ht, v) => (ht?.velden || []).filter((k) => HT_VELD[k] && !(v[HT_VELD[k][0]] || '').trim()).map((k) => HT_VELD[k][1]);
+/** Wat er al in de aanvraag op het ticket staat, voor de velden die hier nog leeg zijn. */
+export const htVul = (d, v) => {
+  const wie = `${v.given || ''} ${v.sur || ''}`.trim().toLowerCase();
+  const a = (d?.aanvragen || []).find((x) => x.medewerker.toLowerCase() === wie) || (!wie && d?.aanvragen?.length === 1 ? d.aanvragen[0] : null);
+  return a ? Object.fromEntries(['title', 'dept', 'mobile', 'phone'].filter((k) => a[k] && !(v[k] || '').trim()).map((k) => [k, a[k]])) : {};
+};
+export function HtMelding({ d, v }) {
+  const mist = htMist(d?.ht, v);
+  if (!d?.ht) return d?.melding ? <Msg kind="warn">{d.melding}</Msg> : null;
+  return <Msg kind={mist.length ? 'warn' : 'ok'}><b>Deze klant heeft een beheerde e-mailhandtekening.</b> {mist.length ? `Vul ook in: ${mist.join(', ')}. Anders staat dat straks niet in de handtekening.` : 'Alle gegevens daarvoor zijn ingevuld.'}</Msg>;
+}
+
 export function useMyGlue({ tid, company, email }) {
   const [d, setD] = useState(null);
   useEffect(() => {
@@ -77,7 +102,7 @@ export function MyGlueStap({ mg, soort = 'nieuw', email, naam, ticketId }) {
     if (r) setRes(r);
   };
   const klaarHand = async () => {
-    if (ticketId) await act('wm.medewerker.klaar', { ticketId }, { quiet: true });
+    if (ticketId) await act('wm.medewerker.klaar', { ticketId, email }, { quiet: true });
     setHandKlaar(true);
   };
   return (

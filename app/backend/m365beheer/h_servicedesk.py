@@ -323,14 +323,8 @@ def sd_ticket(c: Ctx, b: dict) -> dict:
         raise ApiFout('Vul het onderwerp in.')
     at = A._at()
     ik, inst = A._ik(at), A._instellingen()
-    t = A._nieuw_ticket(at, company, titel[:250], omschrijving or titel, ik, inst, int(b['contactId']) if b.get('contactId') else None)
-    if b.get('soort') in SOORTEN and b.get('soort') != 'incident':   # soort bij aanmaken (standaard Incident volgens de Autotask-instellingen)
-        try:
-            w = next((p['value'] for p in at.picklists('Tickets').get('ticketType', []) if re.search(SOORTEN[b['soort']], str(p.get('label') or ''), re.I)), None)
-            if w is not None:
-                at.req('PATCH', 'Tickets', {'id': t['id'], 'ticketType': w})
-        except ApiFout as e:
-            log.info('Tickettype bij nieuw ticket: %s', e)
+    t = A._nieuw_ticket(at, company, titel[:250], omschrijving or titel, ik, inst, int(b['contactId']) if b.get('contactId') else None,
+                        soort=b['soort'] if b.get('soort') in SOORTEN else None)   # de gekozen soort gaat altijd mee, ook Incident
     # audit T5: hier wordt nog niets in Autotask geboekt; de registratie (concept) begint en wordt bij boeken of afronden één tijdregel
     gestart = True
     try:   # begin van de ticketregistratie (latere acties binnen 20 minuten komen in dezelfde tijdregel)
@@ -496,17 +490,6 @@ def sd_afsluiten(c: Ctx, b: dict) -> dict:
         x['_start'] = _start_lokaal(x.get('start'), int(x.get('minutes') or 0))
         if x.get('end') not in ('complete', 'invoice'):
             raise ApiFout('Kies bij elk ticket Complete of Ready to Invoice.')
-        from .h_telproc import eis_klaar
-        try:   # klant met een vaste telefonie-werkwijze: eerst alle stappen klaar
-            eis_klaar(x['id'])
-        except ApiFout as e:
-            raise ApiFout(f"Ticket {x.get('number') or x['id']}: {e}") from None
-        if x['end'] == 'invoice':   # welke licentie/telefonie? anders geen Ready to Invoice
-            from .h_licenties import afronden_controleren
-            try:
-                x['_changes'] = afronden_controleren(x['id'], x.get('changes'))
-            except ApiFout as e:
-                raise ApiFout(f"Ticket {x.get('number') or x['id']}: {e}") from None
     at = A._at()
     ik, inst = A._ik(at), A._instellingen()
     eind = A.eindstatussen(at, inst)
@@ -514,9 +497,22 @@ def sd_afsluiten(c: Ctx, b: dict) -> dict:
         if eind.get(soort) is None:
             raise ApiFout("De status 'Ready to Invoice' bestaat niet in Autotask." if soort == 'invoice' else 'Er is geen afgeronde status gevonden in Autotask.')
 
+    from .h_afsluiten import na_afronden, open_punten, punten_eis, zonder_tijd
+    open_ = open_punten(at, [x['id'] for x in items if not x.get('toch')])
+
     def een(x):
+        """Eén ticket; een ticket dat nog niet klaar is houdt de andere niet tegen. Is de tijd al geboekt, dan zegt de melding dat erbij."""
+        nr, geboekt = str(x.get('number') or ''), False
         try:
+            from .h_telproc import eis_klaar
+            eis_klaar(x['id'], ('contract',) if x['end'] == 'invoice' else ())   # vaste werkwijze en afvinklijst: eerst alle stappen klaar
+            punten_eis(open_.get(int(x['id'])), x.get('toch'))
+            geen = '' if int(x.get('minutes') or 0) else zonder_tijd(at, x['id'], x.get('reden'))
+            if x['end'] == 'invoice':   # welke licentie/telefonie? anders geen Ready to Invoice
+                from .h_licenties import afronden_controleren
+                x['_changes'] = afronden_controleren(x['id'], x.get('changes'))
             t = _ticket(at, x['id'])
+            nr = t.get('ticketNumber') or nr
             tekst = str(x.get('text') or '').strip()
             if len(tekst) < 5:
                 tekst = al_beschreven(at, t)
@@ -524,25 +520,37 @@ def sd_afsluiten(c: Ctx, b: dict) -> dict:
             if int(x.get('minutes') or 0):   # audit B2: eerst de week controleren (vóór opnemen, boeken en afronden)
                 from .h_tijdgoedkeuring import eis_open_voor
                 eis_open_voor(ik, x.get('_start') or datetime.now(timezone.utc))
-            if not int(x.get('minutes') or 0):   # geen tijd: alleen afronden; een concept-registratie vervalt
-                from .h_ticketlog import los as _los
-                _los(str(int(t['id'])), True)
-            elif x.get('_start') is not None:   # achteraf: losse tijdregel op die datum/tijd
-                A._tijdregel(at, {'id': t['id'], 'assignedResourceroleID': t.get('assignedResourceRoleID') or t.get('assignedResourceroleID')}, ik, int(x['minutes']),
-                             tekst[:31000], inst, start=x['_start'], niveau=niv, buiten=buiten_keuze(x.get('outside')))
-            else:
-                _handmatig(at, t, ik, int(x['minutes']), tekst, inst, niv, buiten=buiten_keuze(x.get('outside')))
-            at.req('PATCH', 'Tickets', {'id': t['id'], 'status': eind[x['end']], 'resolution': tekst[:7900]})
+            let: list[str] = []
+            if int(x.get('minutes') or 0):   # geen tijd: alleen afronden; een concept-registratie vervalt dan hieronder
+                if x.get('_start') is not None:   # achteraf: losse tijdregel op die datum/tijd
+                    r = A._tijdregel(at, {'id': t['id'], 'assignedResourceroleID': t.get('assignedResourceRoleID') or t.get('assignedResourceroleID')}, ik, int(x['minutes']),
+                                     tekst[:31000], inst, start=x['_start'], niveau=niv, buiten=buiten_keuze(x.get('outside')))
+                    let += [r['let']] if (r or {}).get('let') else []
+                else:
+                    _handmatig(at, t, ik, int(x['minutes']), tekst, inst, niv, buiten=buiten_keuze(x.get('outside')), let=let)
+                geboekt = True
+                for w in let:
+                    c.L(f'FOUT: ticket {nr}: {w}')
+            at.req('PATCH', 'Tickets', {'id': t['id'], 'status': eind[x['end']], 'resolution': (tekst[:7700] + (f'\n\n{geen}' if geen else ''))[:7900]})
             from .h_ticketlog import los, klok_reset
             los(str(int(t['id'])), True)   # afgerond: nergens meer 'je werkt aan'
             klok_reset('ticket', t['id'])   # en de timer weg, ook bij afronden zonder tijd of met tijd achteraf (audit T3)
             wijz = []
             if x.get('_changes'):
                 from .h_licenties import afronden_vastleggen
-                wijz = afronden_vastleggen(c, at, t['id'], x['_changes'])
-            return {'id': x['id'], 'number': t.get('ticketNumber') or '', 'ok': True, 'end': x['end'], 'changes': wijz}
-        except ApiFout as e:
-            return {'id': x['id'], 'ok': False, 'error': str(e)[:300]}
+                try:
+                    wijz = afronden_vastleggen(c, at, t['id'], x['_changes'])
+                except Exception as e:  # noqa: BLE001 - het ticket is al afgerond
+                    log.info('Wijziging vastleggen %s: %s', nr, e)
+                    c.L(f'FOUT: ticket {nr} is afgerond, maar de wijziging vastleggen lukte niet: {str(e)[:200]}')
+            na_afronden(c, t['id'], x['end'])
+            return {'id': x['id'], 'number': nr, 'ok': True, 'end': x['end'], 'changes': wijz}
+        except Exception as e:  # noqa: BLE001 - één ticket houdt de rest niet tegen
+            log.info('Ticket %s afronden: %s', nr or x['id'], e)
+            tekst_ = str(e) if isinstance(e, ApiFout) else f'onverwachte fout ({type(e).__name__})'
+            if geboekt:
+                tekst_ = f"de tijd is geboekt, maar afronden lukte niet: {tekst_} Rond het ticket zo nog af en kies daarbij 'Geen tijd'"
+            return {'id': x['id'], 'number': nr, 'ok': False, 'booked': geboekt, 'error': f"Ticket {nr or x['id']}: {tekst_}"[:600], 'toch': bool(getattr(e, 'toch', False))}
     with ThreadPoolExecutor(max_workers=4) as ex:
         res = list(ex.map(een, items))
     caches_legen()
@@ -572,8 +580,8 @@ def sd_tijd(c: Ctx, b: dict) -> dict:
     eind_keuze = b.get('end') if b.get('end') in ('complete', 'invoice') else None
     st = None
     if eind_keuze:   # eerst controleren, zodat er bij een ontbrekende status ook geen tijd geboekt wordt
-        from .h_telproc import eis_klaar
-        eis_klaar(t['id'])
+        from .h_afsluiten import eis
+        eis(at, t['id'], eind_keuze, b.get('toch'))
         st = A.eindstatussen(at, inst).get(eind_keuze)
         if st is None:
             raise ApiFout("De status 'Ready to Invoice' bestaat niet in Autotask; er is niets geboekt." if eind_keuze == 'invoice' else 'Er is geen afgeronde status gevonden in Autotask; er is niets geboekt.')
@@ -586,37 +594,56 @@ def sd_tijd(c: Ctx, b: dict) -> dict:
     if len(tekst) < 5:   # niets ingevuld: wat al in het ticket staat (niet nog eens typen)
         tekst = al_beschreven(at, t)
     niv = b.get('niveau') if b.get('niveau') in ('l1', 'l2') else None
+    let: list[str] = []   # de tijd staat er: wat daarna niet lukt is een waarschuwing, geen fout (anders boekt iemand hem nog een keer)
+
+    def daarna(wat: str, doe):
+        try:
+            return doe()
+        except Exception as e:  # noqa: BLE001
+            log.info('Na tijd boeken op ticket %s: %s: %s', t.get('ticketNumber'), wat, e)
+            let.append(f"{wat} lukte niet: {str(e)[:200] if isinstance(e, ApiFout) else type(e).__name__}")
+            return None
     if start is not None:   # losse tijdregel op die datum; een lopende registratie (vandaag) blijft gewoon doorlopen
-        A._tijdregel(at, {'id': t['id'], 'assignedResourceroleID': t.get('assignedResourceRoleID') or t.get('assignedResourceroleID')}, ik, minuten,
+        r_ = A._tijdregel(at, {'id': t['id'], 'assignedResourceroleID': t.get('assignedResourceRoleID') or t.get('assignedResourceroleID')}, ik, minuten,
                      tekst[:31000], inst, start=start, niveau=niv, buiten=buiten_keuze(b.get('outside')))
+        if (r_ or {}).get('let'):
+            let.append(r_['let'])
         samen = 0
     else:
-        samen = _handmatig(at, t, ik, minuten, tekst, inst, niv, buiten=buiten_keuze(b.get('outside')))
+        samen = _handmatig(at, t, ik, minuten, tekst, inst, niv, buiten=buiten_keuze(b.get('outside')), let=let)
     wanneer = f" op {start.astimezone().strftime('%d-%m-%Y %H:%M')}" if start is not None else ''
     gedaan = [f'{minuten} minuten geboekt{wanneer}' + buiten_label(b.get('outside')) + (' als Level 1' if niv == 'l1' else ' als Level 2' if niv == 'l2' else '') + (f' (inclusief de lopende registratie van {samen} min)' if samen else '')]
     if b.get('klok') or start is None or eind_keuze:   # geboekt (of afgerond, ook achteraf: audit T3): de timer van dit ticket begint opnieuw
         from .h_ticketlog import klok_reset
-        klok_reset('ticket', t['id'])
-    if b.get('note'):
-        A._notitie(at, t['id'], f"Werkzaamheden {ik['name']}", tekst, inst)
+        daarna('de timer terugzetten', lambda: klok_reset('ticket', t['id']))
+    if b.get('note') and daarna('de notitie', lambda: A._notitie(at, t['id'], f"Werkzaamheden {ik['name']}", tekst, inst) or True):
         gedaan.append('notitie toegevoegd')
-    if eind_keuze is None and b.get('status') not in (None, '', t.get('status')):
-        at.req('PATCH', 'Tickets', {'id': t['id'], 'status': int(b['status'])})
+    if eind_keuze is None and b.get('status') not in (None, '', t.get('status')) \
+            and daarna('de status wijzigen', lambda: (at.req('PATCH', 'Tickets', {'id': t['id'], 'status': int(b['status'])}), True)[1]):
         gedaan.append('status gewijzigd')
     if b.get('notify') and str(b.get('message') or '').strip():
-        gedaan.append(_contact_informeren(c, at, t, ik, str(b['message']).strip(), inst))
+        bericht = daarna('de contactpersoon informeren', lambda: _contact_informeren(c, at, t, ik, str(b['message']).strip(), inst))
+        if bericht:
+            gedaan.append(bericht)
     if eind_keuze:   # zelfde keuze als in de timesheet: Afgerond (Complete) of Afgerond + licentie/telefonie gewijzigd (Ready to Invoice)
         oplossing = str(b.get('resolution') or '').strip() or tekst
-        at.req('PATCH', 'Tickets', {'id': t['id'], 'status': st, 'resolution': oplossing[:7900]})
-        from .h_ticketlog import los
-        los(str(int(t['id'])), True)
-        gedaan.append('afgerond (licentie/telefonie gewijzigd, Ready to Invoice)' if eind_keuze == 'invoice' else 'afgerond')
-        if wijz:
-            from .h_licenties import afronden_vastleggen
-            gedaan.append('wijziging vastgelegd: ' + '; '.join(afronden_vastleggen(c, at, t['id'], wijz)))
+        if daarna("afronden (doe dat zo nog via Afronden, met 'Geen tijd')",
+                  lambda: (at.req('PATCH', 'Tickets', {'id': t['id'], 'status': st, 'resolution': oplossing[:7900]}), True)[1]):
+            from .h_ticketlog import los
+            daarna('de registratie afsluiten', lambda: los(str(int(t['id'])), True))
+            gedaan.append('afgerond (licentie/telefonie gewijzigd, Ready to Invoice)' if eind_keuze == 'invoice' else 'afgerond')
+            from .h_afsluiten import na_afronden
+            na_afronden(c, t['id'], eind_keuze)
+            if wijz:
+                from .h_licenties import afronden_vastleggen
+                regels = daarna('de wijziging vastleggen', lambda: afronden_vastleggen(c, at, t['id'], wijz))
+                if regels is not None:
+                    gedaan.append('wijziging vastgelegd: ' + '; '.join(regels))
     caches_legen()
     c.L(f"Ticket {t.get('ticketNumber')}: {', '.join(gedaan)}.")
-    return {'done': gedaan}
+    for r in let:
+        c.L(f"FOUT: de tijd op {t.get('ticketNumber') or 'het ticket'} is geboekt (niet opnieuw boeken), maar {r}")
+    return {'done': gedaan, 'warnings': let}
 
 
 def _start_lokaal(waarde, minuten: int):
@@ -637,12 +664,12 @@ def _start_lokaal(waarde, minuten: int):
     return s
 
 
-def _handmatig(at, t: dict, ik: dict, minuten: int, tekst: str, inst: dict, niveau: str | None = None, buiten=False) -> int:
+def _handmatig(at, t: dict, ik: dict, minuten: int, tekst: str, inst: dict, niveau: str | None = None, buiten=False, let: list | None = None) -> int:
     """Handmatige tijdregel. Loopt er een ticketregistratie (acties in de app), dan wordt die opgenomen: één tijdregel vanaf het
-    begin van de sessie, met jouw omschrijving + de acties. Nooit dubbel. Geeft de minuten van de opgenomen sessie terug (0 = geen)."""
+    begin van de sessie, met jouw omschrijving + de acties. Nooit dubbel. Geeft de minuten van de opgenomen sessie terug (0 = geen).
+    Lukt boeken niet, dan komen de acties terug in de registratie. let: lijst waar een waarschuwing ná het boeken bij komt."""
     from . import h_autotask as A
-    from .h_ticketlog import opnemen
-    from datetime import timedelta
+    from .h_ticketlog import opnemen, terugzetten
     s = opnemen(t['id'])
     start = None
     if s and s.get('text'):   # het concept (handelingen) komt in de omschrijving; de tijdregel eindigt nu
@@ -654,8 +681,14 @@ def _handmatig(at, t: dict, ik: dict, minuten: int, tekst: str, inst: dict, nive
     if not niveau:   # gekozen in de registratiebalk voordat er een sessie liep
         from .h_ticketlog import _NIVEAU_KEUZE
         niveau = _NIVEAU_KEUZE.get(str(int(t['id'])))
-    A._tijdregel(at, {'id': t['id'], 'assignedResourceroleID': t.get('assignedResourceRoleID') or t.get('assignedResourceroleID')}, ik, minuten,
-                 tekst[:31000], inst, start=start, niveau=niveau, buiten=buiten)
+    try:
+        r = A._tijdregel(at, {'id': t['id'], 'assignedResourceroleID': t.get('assignedResourceRoleID') or t.get('assignedResourceroleID')}, ik, minuten,
+                         tekst[:31000], inst, start=start, niveau=niveau, buiten=buiten)
+    except Exception:
+        terugzetten(s)
+        raise
+    if let is not None and (r or {}).get('let'):
+        let.append(r['let'])
     from .h_ticketlog import klok_reset
     klok_reset('ticket', t['id'])   # geboekt: de timer van dit ticket begint opnieuw
     return int(s['minutes']) if s and s.get('start') else 0
@@ -691,6 +724,7 @@ def klant_mailen(at, t: dict, ik: dict, van: str, bericht: str, inst: dict, extr
         A._notitie(at, t['id'], f"E-mail aan {naam or adres} - {ik['name']}{extra}", bericht, inst)
     except ApiFout as e:
         log.info('Notitie bij klantbericht: %s', e)
+        return f'{naam or adres} per e-mail geïnformeerd, maar het bericht staat NIET als notitie op het ticket ({str(e)[:160]}); stuur de e-mail niet opnieuw'
     return f'{naam or adres} per e-mail geïnformeerd'
 
 
@@ -764,16 +798,13 @@ def sd_status(c: Ctx, b: dict) -> dict:
 @api('sd.tweedelijn.set')
 def sd_tweedelijn_set(c: Ctx, b: dict) -> dict:
     """Wie hoort bij de tweede lijn (Autotask-resources). Alleen de app-beheerder."""
-    import json
-    from . import h_autotask as A
-    from .h_backup import GEDEELD
+    from .h_afwijkingen import muteer
     eis_beheerder(c)
     _zet_auth(c)
-    inst = A._instellingen()
-    inst['tweedeLijn'] = [int(x) for x in b.get('ids') or []]
-    GEDEELD.schrijf_raw('autotask-instellingen', json.dumps({k: inst.get(k) for k in A.STANDAARD_INSTELLINGEN}))
+    ids = [int(x) for x in b.get('ids') or []]
+    muteer('autotask-instellingen', lambda d: d.update(tweedeLijn=ids))   # alleen dit onderdeel; de rest blijft zoals een collega het zette
     _CACHE.clear()
-    c.L(f"Tweede lijn ingesteld ({len(inst['tweedeLijn'])} medewerker(s)).")
+    c.L(f'Tweede lijn ingesteld ({len(ids)} medewerker(s)).')
     return {}
 
 

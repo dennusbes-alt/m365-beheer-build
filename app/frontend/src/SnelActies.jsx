@@ -4,8 +4,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpFromLine, Check, ChevronDown, Hand, Search, UserPlus, Users } from 'lucide-react';
 import { act, api } from './api.js';
+import { metOverdracht } from './Overdracht.jsx';
 import { openModal, toast } from './overlays.jsx';
-import { Btn } from './ui.jsx';
+import { Btn, menuInBeeld } from './ui.jsx';
 import { openTicket } from './store.jsx';
 import { MeewerkenKnop, meewerken } from './Tweede.jsx';
 
@@ -56,7 +57,7 @@ export async function oppakkenTickets(ids, { openen = true } = {}) {
 }
 export async function toewijzenTickets(ids, rid, naam = '') {
   if (!rid) return false;
-  return uitkomst(await act('sd.triage', { ids, resourceId: rid }, { msg: `Toewijzen${naam ? ` aan ${naam}` : ''}...` }), `Toegewezen${naam ? ` aan ${naam}` : ''}`);
+  return uitkomst(await metOverdracht('sd.triage', { ids, resourceId: rid }, { msg: `Toewijzen${naam ? ` aan ${naam}` : ''}...` }), `Toegewezen${naam ? ` aan ${naam}` : ''}`);
 }
 export async function escalerenTickets(tickets) {
   const r = await openModal((close) => <Escaleren tickets={tickets} close={close} />, { wide: true });
@@ -136,7 +137,7 @@ export function ToewijzenKnop({ o: o0, t, onKies, compact = false, label = 'Toew
       }} title={laden ? 'Collega\'s ophalen...' : 'Toewijzen aan een collega'} disabled={laden}
         aria-haspopup="menu" aria-expanded={open} aria-label={typeof label === 'string' ? undefined : 'Toewijzen'}>{label}{!compact && <ChevronDown size={12} style={{ marginLeft: 2 }} />}</Btn>
       {open && (
-        <div className={`wijs-menu${links ? ' links' : ''}`} role="menu">
+        <div ref={menuInBeeld} className={`wijs-menu${links ? ' links' : ''}`} role="menu">
           {totaal > 8 && <div className="wijs-zoek"><Search size={13} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek collega..." /></div>}
           {groepen.map(([g, l]) => l.length > 0 && (
             <div key={g}><div className="wijs-groep">{g}</div>

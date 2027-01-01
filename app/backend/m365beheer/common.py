@@ -1,6 +1,7 @@
 """Gedeelde hulpfuncties (groepen, gedeelde postvakken, agenda's)."""
 from __future__ import annotations
 
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -119,7 +120,35 @@ def rechten_bijwerken(c: Ctx, mail: str, wie: str, full: bool, send: bool, erbij
             (r[soort].add if erbij else r[soort].discard)(wie.lower())
 
 
-_G_VELDEN = 'id,displayName,givenName,surname,userPrincipalName,accountEnabled,assignedLicenses,jobTitle,department,userType'
+# Exchange kent dit postvak niet (geen licentie, of een account zonder postvak in Exchange Online)
+GEEN_POSTVAK = re.compile(r"couldn.?t (?:be )?f(?:i|ou)nd|could not be found|as a recipient|ManagementObjectNotFound", re.I)
+_UIT_AD = re.compile(r'on-premises|dirsync|directory sync|synchroni[sz]ed|write scope', re.I)
+UIT_AD = 'Dit account komt uit de Active Directory van de klant (eigen server). Wijzig het daar; na de synchronisatie staat het ook in Microsoft 365.'
+
+
+def uitleg_ad(e: ApiFout) -> ApiFout:
+    """Weigert Microsoft omdat het account van de eigen server van de klant komt, dan dat in gewone taal; anders de fout zelf."""
+    return ApiFout(f'{UIT_AD} (Microsoft meldt: {e})', e.status) if _UIT_AD.search(str(e)) else e
+
+
+_LIC_FOUT = (
+    (r'does not have any available licenses|not have enough|no available licenses', 'Er is geen vrije licentie meer. Bestel er een bij of haal hem eerst bij iemand anders weg.'),
+    (r'mutually exclusive|MutuallyExclusiveViolation|conflicting service plans', 'Deze licentie gaat niet samen met een licentie die deze gebruiker al heeft (ze bevatten hetzelfde onderdeel). Haal die andere eerst weg.'),
+    (r'depends on the service plan|DependencyViolation|depend(?:s|ent|ency)\b.*service plan', 'Een andere licentie van deze gebruiker hangt hiervan af. Wijzig of verwijder die licentie ook.'),
+    (r'invalid usage location|usage ?location', 'De gebruikslocatie (land) van deze gebruiker ontbreekt of klopt niet.'),
+    (r'inherited from a group|through a group|group-based', 'Deze licentie komt via een groep. Haal de gebruiker uit die groep.'),
+)
+
+
+def uitleg_licentie(e: ApiFout) -> ApiFout:
+    """Licentiefout van Microsoft in gewone taal, met de oorspronkelijke tekst erachter. Onbekend: de fout zelf."""
+    for patroon, zin in _LIC_FOUT:
+        if re.search(patroon, str(e), re.I):
+            return ApiFout(f'{zin} (Microsoft meldt: {e})', e.status)
+    return e
+
+
+_G_VELDEN = 'id,displayName,givenName,surname,userPrincipalName,accountEnabled,assignedLicenses,jobTitle,department,userType,onPremisesSyncEnabled'
 _GEWIJZIGD: dict = {}      # (tenant, gebruiker) -> tijd van de wijziging
 NALOOP_SEC = 3600
 
@@ -138,7 +167,8 @@ def gebruiker_gewijzigd(tid: str, *ids) -> None:
 def _gebruiker_rij(u: dict) -> dict:
     return {'id': u['id'], 'name': u.get('displayName') or '', 'upn': u['userPrincipalName'], 'on': u.get('accountEnabled') is not False,
             'lic': [x['skuId'] for x in u.get('assignedLicenses') or []], 'title': u.get('jobTitle') or '',
-            'dept': u.get('department') or '', 'guest': u.get('userType') == 'Guest', 'given': u.get('givenName') or '', 'sur': u.get('surname') or ''}
+            'dept': u.get('department') or '', 'guest': u.get('userType') == 'Guest', 'given': u.get('givenName') or '', 'sur': u.get('surname') or '',
+            'sync': bool(u.get('onPremisesSyncEnabled'))}   # sync = komt uit de Active Directory van de klant
 
 
 def _gebruikers_ophalen(g, tid: str = '') -> list[dict]:
@@ -204,20 +234,38 @@ def gebruiker(c: Ctx, uid: str) -> dict:
     return c.g.get(f'/users/{uid}?$select=id,userPrincipalName,displayName')
 
 
+_AL_LID = re.compile(r'already exist|already a member|MemberAlreadyExists', re.I)
+_GEEN_LID = re.compile(r"isn.?t a member|is not a member|MemberNotFound", re.I)
+
+
 def lid_toevoegen(c: Ctx, ty: str, gid: str, mail: str, u: dict) -> None:
-    if ty in ('M365', 'Beveiliging'):
-        c.g.post(f'/groups/{gid}/members/$ref', {'@odata.id': f'{GB}/directoryObjects/{u["id"]}'})
-    elif ty in ('Distributielijst', 'Mail-beveiliging'):
-        c.x.run('Add-DistributionGroupMember', Identity=mail, Member=u['userPrincipalName'], BypassSecurityGroupManagerCheck=True)
+    try:
+        if ty in ('M365', 'Beveiliging'):
+            c.g.post(f'/groups/{gid}/members/$ref', {'@odata.id': f'{GB}/directoryObjects/{u["id"]}'})
+            return
+        if ty in ('Distributielijst', 'Mail-beveiliging'):
+            c.x.run('Add-DistributionGroupMember', Identity=mail, Member=u['userPrincipalName'], BypassSecurityGroupManagerCheck=True)
+            return
+    except ApiFout as e:
+        if not _AL_LID.search(str(e)):
+            raise
+        c.L('Stond er al in.')   # bijv. na een time-out nog een keer geklikt: het doel is bereikt
     else:
         raise ApiFout(f"Groepen van het type '{ty}' kunnen hier niet gewijzigd worden.")
 
 
 def lid_verwijderen(c: Ctx, ty: str, gid: str, mail: str, u: dict) -> None:
-    if ty in ('M365', 'Beveiliging'):
-        c.g.delete(f'/groups/{gid}/members/{u["id"]}/$ref')
-    elif ty in ('Distributielijst', 'Mail-beveiliging'):
-        c.x.run('Remove-DistributionGroupMember', Identity=mail, Member=u['userPrincipalName'], BypassSecurityGroupManagerCheck=True)
+    try:
+        if ty in ('M365', 'Beveiliging'):
+            c.g.delete(f'/groups/{gid}/members/{u["id"]}/$ref')
+            return
+        if ty in ('Distributielijst', 'Mail-beveiliging'):
+            c.x.run('Remove-DistributionGroupMember', Identity=mail, Member=u['userPrincipalName'], BypassSecurityGroupManagerCheck=True, Confirm=False)
+            return
+    except ApiFout as e:
+        if not (_GEEN_LID.search(str(e)) or (ty in ('M365', 'Beveiliging') and e.status == 404)):
+            raise
+        c.L('Stond er al niet meer in.')
     else:
         raise ApiFout(f"Groepen van het type '{ty}' kunnen hier niet gewijzigd worden.")
 
@@ -226,7 +274,7 @@ def gedeeld_rechten(c: Ctx, postvak: str, upn: str, volledig: bool, send_as: boo
     if volledig:
         c.x.run('Add-MailboxPermission', Identity=postvak, User=upn, AccessRights=['FullAccess'], InheritanceType='All', AutoMapping=bool(automapping))
     if send_as:
-        c.x.run('Add-RecipientPermission', Identity=postvak, Trustee=upn, AccessRights=['SendAs'])
+        c.x.run('Add-RecipientPermission', Identity=postvak, Trustee=upn, AccessRights=['SendAs'], Confirm=False)
 
 
 def agenda_id(c: Ctx, postvak: str) -> str:

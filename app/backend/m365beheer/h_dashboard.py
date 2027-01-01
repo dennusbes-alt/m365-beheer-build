@@ -231,7 +231,12 @@ def dash_mijn(c: Ctx, b: dict) -> dict:
         from .h_backup import GEDEELD
         return {'configured': False, 'problem': GEDEELD.fout}
     at = A._at()
-    ik = A._ik(at)
+    try:
+        ik = A._ik(at)
+    except ApiFout as e:   # login zonder Autotask-account: geen storing, maar uitleg
+        if 'geen Autotask-medewerker gekoppeld' not in str(e):
+            raise
+        return {'configured': False, 'problem': f'Mijn dag toont je eigen werk uit Autotask. {e}'}
     sleutel = ik.get('key') or ik['id']   # per persoon (ook bij een gedeelde servicedesk-resource)
     item = _CACHE.get(sleutel)
     leeftijd = time.time() - item[0] if item else None

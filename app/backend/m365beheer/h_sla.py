@@ -212,8 +212,9 @@ def sla_kies(c: Ctx, b: dict) -> dict:
     x = next((s for s in slas(at, True) if s['id'] == sid), None)
     if not x:
         raise ApiFout('Deze SLA bestaat niet (meer) in Autotask; vernieuw de lijst.')
-    inst = {**instelling(True), 'slaId': x['id'], 'slaName': x['name'], 'at': datetime.now().strftime('%Y-%m-%d %H:%M'), 'by': _mail(c)}
-    GEDEELD.schrijf_raw(TITEL, json.dumps(inst, ensure_ascii=False))
+    from .h_afwijkingen import muteer
+    nieuw = {'slaId': x['id'], 'slaName': x['name'], 'at': datetime.now().strftime('%Y-%m-%d %H:%M'), 'by': _mail(c)}
+    inst = muteer(TITEL, lambda d: d.update(nieuw) or d)
     c.L(f"Standaard-SLA: {x['name']}. Nieuwe contracten krijgen deze SLA.")
     return {'chosen': inst}
 

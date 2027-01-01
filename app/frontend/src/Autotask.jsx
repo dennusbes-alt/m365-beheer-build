@@ -4,6 +4,7 @@ import { FolderKanban, Users, Building2, Check as CheckIcon, ChevronLeft, Chevro
 import { vergeetAtNamen } from './koppelingen.js';
 import { act, api } from './api.js';
 import { useActief } from './ActiefTicket.jsx';
+import { metToch } from './Afsluiten.jsx';
 import { getUsers } from './store.jsx';
 import { TijdKlok, boekTimer, klokGeboekt } from './Klok.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
@@ -76,14 +77,14 @@ export function TicketBalk({ info }) {
   const contactKiezen = async () => {
     const k = await kiesContact(info);
     if (!k) return false;
-    await act('at.sessie.contact', { contact: k.contact }, { quiet: true });
+    if (!await act('at.sessie.contact', { contact: k.contact }, { nobusy: true })) return false;
     laad();
     return true;
   };
   const autoTicket = async () => {
     const k = await kiesContact(info);
     if (!k) return;
-    await act('at.sessie.set', { mode: 'auto', contact: k.contact }, { quiet: true });
+    await act('at.sessie.set', { mode: 'auto', contact: k.contact }, { nobusy: true });
     laad();
   };
   const boeken = async () => {
@@ -111,7 +112,7 @@ export function TicketBalk({ info }) {
     const W = await import('./Wijzigingen.jsx');
     const k = await openModal((close) => <Afronden licentie={s.licentie} W={W} t={{ id: s.ticket?.id, companyId: st.company?.companyId, company: st.company?.name || info.tenant }} close={close} />);
     if (!k) return;
-    const r = await act('at.boek', { sluit: k.sluit, resolution: k.resolution, changes: k.changes }, { msg: 'Boeken en afsluiten in Autotask...' });
+    const r = await metToch('at.boek', { sluit: k.sluit, resolution: k.resolution, changes: k.changes }, { msg: 'Boeken en afsluiten in Autotask...' });
     if (r && r.closed) toast(r.closed === 'invoice' ? 'Ticket afgerond als licentie-/telefoniewijziging (Ready to Invoice).' : 'Ticket afgerond (Complete).', 'g');
     laad();
   };
@@ -119,7 +120,7 @@ export function TicketBalk({ info }) {
     <button className={'tb-chip' + (s.contactGekozen ? '' : ' let')} onClick={contactKiezen} title="Contactpersoon van het ticket kiezen of wijzigen">
       {s.contact ? <User size={13} /> : <UserX size={13} />}
       {s.contactGekozen ? (s.contact ? s.contact.name : 'Geen contactpersoon') : 'Contactpersoon kiezen'}</button>);
-  const skip = async () => { await act('at.sessie.set', { mode: 'skip' }, { quiet: true }); laad(); };
+  const skip = async () => { await act('at.sessie.set', { mode: 'skip' }, { nobusy: true }); laad(); };
 
   let inhoud;
   if (s.mode === 'ticket' && s.ticket) {
@@ -193,7 +194,7 @@ function TicketKiezen({ info, st, close }) {
   const projecten = taken ? taken.projects.filter((p) => pTreft(p) || takenVan(p.id).some(tTreft)) : null;
   const projTaken = project ? takenVan(project.id).filter((t) => pTreft(project) || tTreft(t)) : [];
   const kies = async (t) => { if (await act('at.sessie.set', { mode: 'ticket', ticket: t }, { msg: t.soort === 'taak' ? 'Projecttaak koppelen...' : 'Ticket koppelen...' })) close(true); };
-  const modus = async (m, extra = {}) => { if (await act('at.sessie.set', { mode: m, ...extra }, { quiet: true })) close(true); };
+  const modus = async (m, extra = {}) => { if (await act('at.sessie.set', { mode: m, ...extra }, { nobusy: true })) close(true); };
   const [stap, setStap] = useState('');
   if (bedrijf && stap === 'contact') {
     return (
@@ -406,7 +407,7 @@ function Werklog({ close }) {
   const laad = async () => { try { setS((await api('at.status', {}, { quiet: true })).session); } catch { setS(null); } };
   useEffect(() => { laad(); }, []);
   if (!s) return <Loading />;
-  const zet = async (id, w) => setS(await act('at.sessie.item', { id, ...w }, { quiet: true }) || s);
+  const zet = async (id, w) => setS(await act('at.sessie.item', { id, ...w }, { nobusy: true }) || s);
   const boek = async () => {
     // Contactpersoon nog niet gekozen: venster sluiten, de ticketbalk vraagt het en boekt daarna
     if (s.mode === 'auto' && !s.ticket && !s.contactGekozen) return close('boeken');

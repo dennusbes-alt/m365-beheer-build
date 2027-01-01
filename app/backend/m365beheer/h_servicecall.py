@@ -72,11 +72,14 @@ def _app_token() -> str:
     with _lock:
         if _TOKEN.get('tot', 0) > time.time() + 120 and _TOKEN.get('s') == g['secret'][-6:]:
             return _TOKEN['t']
-        r = _S.post(f'https://login.microsoftonline.com/{appid.PARTNER_TENANT}/oauth2/v2.0/token',
-                    data={'grant_type': 'client_credentials', 'client_id': appid.CLIENT_ID, 'client_secret': g['secret'],
-                          'scope': 'https://graph.microsoft.com/.default'}, timeout=30)
+        try:
+            r = _S.post(f'https://login.microsoftonline.com/{appid.PARTNER_TENANT}/oauth2/v2.0/token',
+                        data={'grant_type': 'client_credentials', 'client_id': appid.CLIENT_ID, 'client_secret': g['secret'],
+                              'scope': 'https://graph.microsoft.com/.default'}, timeout=30)
+        except requests.exceptions.RequestException as e:
+            raise ApiFout(f'Microsoft is nu niet bereikbaar voor e-mail en agenda ({type(e).__name__}). Probeer het zo opnieuw.') from None
         if r.status_code >= 400:
-            fout = (r.json() if r.content else {}).get('error_description', '')[:160]
+            fout = str(_json(r).get('error_description') or '')[:160]
             log.info('Agenda: app-token geweigerd (%s)', r.status_code)
             raise ApiFout(f'Agendakoppeling geweigerd door Microsoft ({r.status_code}). Richt e-mail en agenda opnieuw in (Instellingen > E-mail > Nu inrichten): geheim verlopen of recht ontbreekt. {fout}')
         j = r.json()
@@ -84,12 +87,26 @@ def _app_token() -> str:
         return _TOKEN['t']
 
 
+def _json(r) -> dict:
+    """Antwoord als object; een lege of andere inhoud (bijv. een HTML-foutpagina) = {}."""
+    try:
+        j = r.json() if r.content else {}
+    except ValueError:
+        j = {}
+    return j if isinstance(j, dict) else {}
+
+
 def _graph(methode: str, pad: str, body=None) -> dict:
-    r = _S.request(methode, 'https://graph.microsoft.com/v1.0' + pad, json=body, timeout=30,
-                   headers={'Authorization': 'Bearer ' + _app_token(), 'Content-Type': 'application/json'})
+    token = _app_token()
+    try:
+        r = _S.request(methode, 'https://graph.microsoft.com/v1.0' + pad, json=body, timeout=30,
+                       headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
+    except requests.exceptions.RequestException as e:   # nooit vanzelf herhalen: de afspraak of mail kan er al zijn
+        raise ApiFout(f'Outlook gaf geen antwoord ({type(e).__name__}). Kijk in Outlook of het toch gelukt is voordat je het opnieuw doet.') from None
     if r.status_code >= 400:
-        raise ApiFout(f'Outlook-agenda: {r.status_code} {(r.json().get("error") or {}).get("message", "") if r.content else ""}'[:240], r.status_code)
-    return r.json() if r.content else {}
+        fout = _json(r).get('error')
+        raise ApiFout(f"Outlook-agenda: {r.status_code} {(fout.get('message') or '') if isinstance(fout, dict) else fout or ''}"[:240], r.status_code)
+    return _json(r)
 
 
 def _afspraak(mail: str, t: dict, start: datetime, eind: datetime, tekst: str, wie: str, event_id: str | None = None,
@@ -130,10 +147,25 @@ def _calls(vers: bool = False) -> dict:
         return {}
 
 
-def _calls_bewaar(d: dict) -> None:
+def _calls_zet(c: Ctx, sid: int, regel: dict | None) -> None:
+    """Afspraak bij een service call onthouden (None = weg). Autotask en Outlook zijn dan al bijgewerkt: lukt dit niet, dan een melding en
+    nooit een fout (anders zet iemand de afspraak een tweede keer)."""
+    from .h_afwijkingen import muteer
     grens = (datetime.now() - timedelta(days=120)).isoformat()
-    d = {k: v for k, v in d.items() if v.get('at', '') >= grens}
-    GEDEELD.schrijf_raw('servicecalls', json.dumps(d, separators=(',', ':')))
+
+    def doe(d: dict) -> None:
+        for k in [k for k, v in d.items() if str((v or {}).get('at') or '') < grens]:
+            d.pop(k)
+        if regel is None:
+            d.pop(str(sid), None)
+        else:
+            d[str(sid)] = regel
+    try:
+        muteer('servicecalls', doe)
+    except Exception as e:  # noqa: BLE001
+        log.info('Service call %s onthouden: %s', sid, str(e)[:160])
+        if regel is not None:
+            c.L('FOUT: de service call staat in Autotask, maar de app kon de agenda-afspraak niet onthouden. Maak hem niet opnieuw; verplaatsen of annuleren doe je zelf ook in Outlook.')
 
 
 # ---------------------------------------------------------------- medewerkers (resource + rol)
@@ -177,7 +209,9 @@ def sc_opties(c: Ctx, b: dict) -> dict:
     at = A._at()
     ik = A._ik(at)
     lijst = mensen(at)
-    return {'people': lijst, 'me': next((m['key'] for m in lijst if m['resourceId'] == ik['id']), None), 'calendar': bool(_geheim()), 'admin': is_beheerder(c.staat)}
+    mij = [m for m in lijst if m['resourceId'] == ik['id']]   # gedeelde resource: de regel met mijn eigen rol, niet die van een collega
+    mijn = next((m for m in mij if m.get('roleId') is not None and str(m['roleId']) == str(ik.get('role'))), mij[0] if mij else None)
+    return {'people': lijst, 'me': mijn['key'] if mijn else None, 'calendar': bool(_geheim()), 'admin': is_beheerder(c.staat)}
 
 
 def _ticket(at, tid: int) -> dict:
@@ -198,6 +232,30 @@ def _post_kind(at, pad: str, los: str, body: dict) -> int | None:
             raise
         r = at.req('POST', los, body)
     return (r or {}).get('itemId')
+
+
+def koppel_werk(at, sid: int, kind: str, veld: str, nr: int, resource: int) -> str:
+    """Nieuwe service call aan het ticket (kind 'Ticket') of de projecttaak ('Task') hangen, met de medewerker. Lukt de koppeling niet, dan
+    gaat de service call weer weg (geen losse afspraak zonder werk). Alleen de medewerker niet: een waarschuwing."""
+    los = f'ServiceCall{kind}'
+    try:
+        sct = _post_kind(at, f'ServiceCalls/{sid}/{kind}s', f'{los}s', {'serviceCallID': sid, veld: int(nr)})
+        if not sct:
+            raise ApiFout('Autotask gaf geen nummer voor de koppeling terug.')
+    except ApiFout as e:
+        wat = 'het ticket' if kind == 'Ticket' else 'de projecttaak'
+        try:
+            at.req('DELETE', f'ServiceCalls/{sid}')
+        except ApiFout as e2:
+            log.info('Losse service call %s weghalen: %s', sid, e2)
+            raise ApiFout(f'De service call kon niet aan {wat} worden gekoppeld: {str(e)[:200]} Service call {sid} staat nog los in Autotask; verwijder die daar.', e.status) from None
+        raise ApiFout(f'De service call kon niet aan {wat} worden gekoppeld en is weer weggehaald: {str(e)[:200]}', e.status) from None
+    try:
+        _post_kind(at, f'{los}s/{sct}/Resources', f'{los}Resources', {f"{los[0].lower()}{los[1:]}ID": sct, 'resourceID': resource})
+    except ApiFout as e:
+        log.info('Medewerker aan service call %s koppelen: %s', sid, e)
+        return f'De medewerker kon niet aan de service call worden gekoppeld: {str(e)[:200]} Wijs hem in Autotask toe.'
+    return ''
 
 
 @api('sc.lijst')
@@ -258,9 +316,9 @@ def sc_nieuw(c: Ctx, b: dict) -> dict:
     sid = (r or {}).get('itemId')
     if not sid:
         raise ApiFout('Autotask gaf geen nummer voor de service call terug.')
-    sct = _post_kind(at, f'ServiceCalls/{sid}/Tickets', 'ServiceCallTickets', {'serviceCallID': sid, 'ticketID': t['id']})
-    if sct:
-        _post_kind(at, f'ServiceCallTickets/{sct}/Resources', 'ServiceCallTicketResources', {'serviceCallTicketID': sct, 'resourceID': m['resourceId']})
+    let = koppel_werk(at, int(sid), 'Ticket', 'ticketID', t['id'], m['resourceId'])
+    if let:
+        c.L(f'FOUT: {let}')
     gepland = False
     if start > datetime.now(timezone.utc):   # afspraak in de toekomst: ticket op Gepland
         w = next((p['value'] for p in at.picklists('Tickets').get('status', []) if GEPLAND.search(str(p.get('label') or ''))), None)
@@ -280,11 +338,9 @@ def sc_nieuw(c: Ctx, b: dict) -> dict:
         except ApiFout as e:
             agenda_fout = str(e)
     else:
-        agenda_fout = f"Geen e-mailadres bekend voor {m['name']} (Servicedesk > Instellingen > Agenda)."
-    d = _calls(True)
-    d[str(sid)] = {'ticketId': t['id'], 'mail': m['mail'], 'eventId': event_id, 'name': m['name'], 'by': ik['name'], 'at': datetime.now().isoformat(timespec='minutes'),
-                   'invite': invite, 'teams': teams, 'address': plek}
-    _calls_bewaar(d)
+        agenda_fout = f"Geen e-mailadres bekend voor {m['name']} (Beheer > Instellingen > Agenda)."
+    _calls_zet(c, sid, {'ticketId': t['id'], 'mail': m['mail'], 'eventId': event_id, 'name': m['name'], 'by': ik['name'], 'at': datetime.now().isoformat(timespec='minutes'),
+                        'invite': invite, 'teams': teams, 'address': plek})
     A.lijst_wissen(t['companyId'], ('t',))
     c.L(f"Service call voor ticket {t['number']} ingepland: {m['name']}, {start.astimezone():%d-%m %H:%M}-{eind.astimezone():%H:%M}"
         + (' (in de agenda' + (f', {len(invite)} uitgenodigd' if invite else '') + ')' if event_id else '') + (', ticket op Gepland' if gepland else '') + '.')
@@ -295,7 +351,7 @@ def sc_nieuw(c: Ctx, b: dict) -> dict:
                                                           'noteType': 1, 'publish': 1})
         except ApiFout as e:
             log.info('Notitie bij uitnodiging: %s', e)
-    return {'id': sid, 'calendar': bool(event_id), 'calendarError': agenda_fout, 'planned': gepland, 'invited': len(invite) if event_id else 0}
+    return {'id': sid, 'calendar': bool(event_id), 'calendarError': agenda_fout, 'warning': let, 'planned': gepland, 'invited': len(invite) if event_id else 0}
 
 
 @api('sc.wijzig')
@@ -306,9 +362,11 @@ def sc_wijzig(c: Ctx, b: dict) -> dict:
     at = A._at()
     sid = int(b['id'])
     start, eind = _utc(b['start']), _utc(b['end'])
+    if eind <= start:
+        raise ApiFout('De eindtijd moet na de begintijd liggen.')
     tekst = str(b.get('description') or '').strip()
+    e = _calls(True).get(str(sid)) or {}   # eerst vers lezen welke agenda-afspraak erbij hoort
     at.req('PATCH', 'ServiceCalls', {'id': sid, 'startDateTime': _iso(start), 'endDateTime': _iso(eind), 'description': tekst[:2000]})
-    e = _calls().get(str(sid)) or {}
     if e.get('eventId') and e.get('mail'):
         try:
             _afspraak(e['mail'], _ticket(at, int(e['ticketId'])), start, eind, tekst, A._ik(at)['name'], e['eventId'],
@@ -326,13 +384,13 @@ def sc_verwijder(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     at = A._at()
     sid = int(b['id'])
+    e = _calls(True).get(str(sid)) or {}   # eerst lezen: lukt dat niet, dan is er nog niets weg
     try:
         at.req('DELETE', f'ServiceCalls/{sid}')
-    except ApiFout as e:
-        if e.status not in (404,):
+    except ApiFout as x:
+        if x.status not in (404,):
             raise
-    d = _calls(True)
-    e = d.pop(str(sid), None) or {}
+    agenda_fout = ''
     if e.get('eventId') and e.get('mail'):
         try:
             if e.get('invite'):   # genodigden krijgen een annulering van Outlook (verwijdert ook de afspraak)
@@ -340,10 +398,15 @@ def sc_verwijder(c: Ctx, b: dict) -> dict:
             else:
                 _graph('DELETE', f"/users/{e['mail']}/events/{e['eventId']}")
         except ApiFout as x:
-            log.info('Agenda-afspraak verwijderen: %s', x)
-    _calls_bewaar(d)
-    c.L('Service call geannuleerd (ook uit de agenda).')
-    return {}
+            if x.status not in (404, 410):   # 404/410 = al weg uit de agenda
+                agenda_fout = str(x)
+                log.info('Agenda-afspraak verwijderen: %s', x)
+    _calls_zet(c, sid, None)
+    if agenda_fout:
+        c.L(f"FOUT: de service call is weg uit Autotask, maar de afspraak staat nog in de agenda van {e['mail']}: {agenda_fout[:160]} Verwijder die in Outlook.")
+    else:
+        c.L('Service call geannuleerd' + (' (ook uit de agenda)' if e.get('eventId') else '') + '.')
+    return {'calendarError': agenda_fout or None}
 
 
 def sluit_van_ticket(at, ticket_id: int) -> int:
@@ -390,15 +453,12 @@ def sc_agenda_koppel(c: Ctx, b: dict) -> dict:
     """{key ('resource' of 'resource:rol'), mail}: in welke agenda deze medewerker/rol komt. Leeg = standaard (e-mail van de resource)."""
     _zet_auth(c)
     eis_beheerder(c)
-    k = _koppeling(True)   # vers lezen vóór schrijven (anders overschrijf je wat net is opgeslagen)
     mail = str(b.get('mail') or '').strip().lower()
     if mail and not re.fullmatch(r'[^@\s]+@[^@\s]+\.[a-z]{2,}', mail):
         raise ApiFout('Vul een geldig e-mailadres in.')
-    if mail:
-        k[str(b['key'])] = mail
-    else:
-        k.pop(str(b['key']), None)
-    GEDEELD.schrijf_raw('agenda-koppeling', json.dumps(k))
+    sleutel = str(b['key'])
+    from .h_afwijkingen import muteer
+    muteer('agenda-koppeling', lambda k: k.update({sleutel: mail}) if mail else k.pop(sleutel, None))
     _CACHE.pop('mensen', None)
     c.L('Agendakoppeling bijgewerkt.')
     return {}

@@ -104,6 +104,10 @@ def beschikbaar() -> bool:
         k = (_sleutel() or '')[-12:]
         try:
             import anthropic
+        except ImportError as e:   # anders gaf de regel hieronder zelf een fout (anthropic onbekend)
+            _WERKT.update(ok=False, t=time.time(), reden=f'De AI-module ontbreekt in deze installatie ({e}).'[:200], k=k)
+            return False
+        try:
             _client().messages.create(model=MODEL, max_tokens=256, output_config={'effort': 'low'}, messages=[{'role': 'user', 'content': 'Antwoord alleen: OK'}])
             _WERKT.update(ok=True, t=time.time(), reden='', k=k)
         except anthropic.APIStatusError as e:

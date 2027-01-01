@@ -111,7 +111,9 @@ def afronden(c: Ctx, b: dict) -> dict:
     af, loopt = _runs(b)
     if not af:
         raise ApiFout('De procedure op dit ticket is nog niet klaar.')
-    T.eis_klaar(b['ticketId'])
+    from .h_afsluiten import open_punten, punten_eis, zonder_tijd
+    mailt = bool(str(b.get('bericht') or '').strip())
+    T.eis_klaar(b['ticketId'], ('contract',) * (b.get('end') == 'invoice') + ('klant',) * mailt)
     tekst, gedaan = str(b.get('bericht') or '').strip()[:6000], str(b.get('gedaan') or '').strip()[:7000]
     # alles nakijken voordat er iets de deur uit gaat
     if len(gedaan) < 5:
@@ -126,6 +128,9 @@ def afronden(c: Ctx, b: dict) -> dict:
     t = _ticket(at, b['ticketId'])
     if _dicht(at, t):
         raise ApiFout('Dit ticket is al afgerond, misschien door een collega.')
+    punten_eis(open_punten(at, [b['ticketId']]).get(int(b['ticketId'])), b.get('toch'))
+    if not int(b.get('minutes') or 0):
+        zonder_tijd(at, b['ticketId'], b.get('reden'))
     if A.eindstatussen(at).get(b['end']) is None:
         raise ApiFout('Deze eindstatus bestaat niet in Autotask. Er is niets verstuurd of geboekt.')
     mail = ''
@@ -133,13 +138,25 @@ def afronden(c: Ctx, b: dict) -> dict:
         mail = _contact_informeren(c, at, t, A._ik(at), tekst, A._instellingen())
         _merk(af, {'ingelicht': {'at': T._nu(), 'hoe': mail}})
         c.L(f"Ticket {t.get('ticketNumber')}: {mail}.")
+        _klant_vink(c, b['ticketId'])
     r = sd_afsluiten(c, {'items': [{'id': b['ticketId'], 'number': t.get('ticketNumber'), 'minutes': int(b.get('minutes') or 0), 'text': gedaan, 'end': b['end'],
-                                    'niveau': b.get('niveau'), 'outside': b.get('outside'), 'changes': b.get('changes')}]})
+                                    'niveau': b.get('niveau'), 'outside': b.get('outside'), 'changes': b.get('changes'), 'reden': b.get('reden'), 'toch': True}]})
     x = r['results'][0]
     if not x['ok']:
         return {'ok': False, 'mail': mail, 'error': x.get('error') or 'Het ticket kon niet worden afgerond.'}
     _merk(af, {'ticketKlaar': T._nu()})
     return {'ok': True, 'mail': mail, 'end': b['end'], 'minutes': int(b.get('minutes') or 0)}
+
+
+def _klant_vink(c, ticket_id) -> None:
+    """De klant heeft bericht: die stap op de afvinklijst(en) afvinken, anders kan het ticket niet dicht."""
+    from .h_afsluiten import lijst_open
+    from .h_afvinklijst import vink_sleutel
+    try:
+        for _ in range(sum(1 for _, i in lijst_open(ticket_id) if i.get('key') == 'klant')):
+            vink_sleutel(c, ticket_id, 'klant')
+    except Exception as e:  # noqa: BLE001
+        T.log.info('Afvinklijst, klant ingelicht: %s', str(e)[:160])
 
 
 def _merk(runs: list[dict], w: dict) -> None:

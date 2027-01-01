@@ -13,7 +13,10 @@ ALLE = {'target': {'@odata.type': G + 'allDevicesAssignmentTarget'}}
 CONF = '/deviceManagement/deviceEnrollmentConfigurations'
 SOORTEN = {'/deviceManagement/configurationPolicies': 'sc', '/deviceManagement/deviceConfigurations': 'dc', '/deviceManagement/groupPolicyConfigurations': 'gp',
            '/deviceManagement/intents': 'intents', '/deviceAppManagement/mobileApps': 'apps', CONF: 'conf', '/deviceManagement/windowsAutopilotDeploymentProfiles': 'ap', '/groups': 'groepen',
-           '/deviceManagement/deviceManagementScripts': 'scr', '/deviceManagement/deviceCompliancePolicies': 'cp', '/deviceManagement/deviceShellScripts': 'shell'}
+           '/deviceManagement/deviceManagementScripts': 'scr', '/deviceManagement/deviceCompliancePolicies': 'cp', '/deviceManagement/deviceShellScripts': 'shell',
+           '/deviceManagement/androidDeviceOwnerEnrollmentProfiles': 'aprof'}
+STORE = '/deviceManagement/androidManagedStoreAccountEnterpriseSettings'
+QR = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=='
 ADE = '/deviceManagement/depOnboardingSettings'
 
 
@@ -42,6 +45,7 @@ class NepIntune:
         self.dev, self.keys, self.rollen, self.wachtrij = [], [], {}, []
         self.rapport, self.mensen = [], []
         self._mac_begin()
+        self.store, self.goedgekeurd = 'boundAndValidated', []
         if not bestaand:
             return
         self.d['groepen'] = {'g1': {'id': 'g1', 'displayName': 'Intune - Laptops'}}
@@ -212,6 +216,27 @@ class NepIntune:
                     x['requestedEnrollmentProfileId'] = rest[2]
         return {}
 
+    # ---- Android: beheerde Google Play en de inschrijfcode
+    def _android(self, m: str, p: str, body=None):
+        if STORE in p:
+            if p.endswith(('/approveApps', '/addApps')):
+                ids = body.get('packageIds') or body['productIds']
+                if any(not x.startswith('app:') or 'bestaatniet' in x for x in ids):
+                    raise ApiFout('Unknown product', 400)
+                self.goedgekeurd += ids
+            elif p.endswith('/syncApps'):
+                for x in self.goedgekeurd:
+                    k = x[4:]
+                    if not any(a.get('packageId') == k for a in self.d['apps'].values()):
+                        self.d['apps']['gp-' + k] = {'id': 'gp-' + k, '@odata.type': G + 'androidManagedStoreApp', 'displayName': k.split('.')[-1].capitalize(), 'packageId': k, 'publisher': 'Maker',
+                                                     'appStoreUrl': 'https://play.google.com/store/apps/details?id=' + k, 'isSystemApp': False, 'assignments': []}
+            return {'bindStatus': self.store}
+        x = re.search(r'/androidDeviceOwnerEnrollmentProfiles/([^/?]+)/createToken$', p)
+        if x:
+            self._een('aprof', x[1]).update(tokenValue='12345678901234567890', tokenExpirationDateTime='2028-01-01T10:00:00Z', qrCodeImage={'type': 'image/png', 'value': QR})
+            return {}
+        return None
+
     # ---- Graph
     def all(self, p: str) -> list:
         self._check('GET', p)
@@ -257,6 +282,8 @@ class NepIntune:
         self._check('GET', p)
         if (r := self._apple('GET', p)) is not None:
             return r
+        if (r := self._android('GET', p)) is not None:
+            return r
         if (r := self._win32('GET', p)) is not None:
             return r
         if '/managedDevices/' in p and 'processorArchitecture' in p:
@@ -275,6 +302,8 @@ class NepIntune:
             return {'value': [g for i, g in self.d['groepen'].items() if i in body['ids']]}
         self._check('POST', p, body)
         if (r := self._apple('POST', p, body)) is not None:
+            return r
+        if (r := self._android('POST', p, body)) is not None:
             return r
         if (r := self._win32('POST', p, body)) is not None:
             return r
@@ -311,7 +340,9 @@ class NepIntune:
                 x['assignments'].append({**copy.deepcopy(body), 'id': f'toe{self.n}'})
             elif sub == 'updateDefinitionValues':
                 x['waarden'] = [w for w in x.get('waarden') or [] if w['id'] not in body['deletedIds']] + [
-                    {'id': f'w{i}', 'enabled': w['enabled'], 'definition': {'id': w['definition@odata.bind'].split("'")[1], 'displayName': w['definition@odata.bind'].split("'")[1]}, 'presentationValues': []}
+                    {'id': f'w{i}', 'enabled': w['enabled'], 'definition': {'id': w['definition@odata.bind'].split("'")[1], 'displayName': w['definition@odata.bind'].split("'")[1]},
+                     'presentationValues': [{**{k: v for k, v in q.items() if k != 'presentation@odata.bind'}, 'presentation': {'id': q['presentation@odata.bind'].split("'")[3]}}
+                                            for q in w.get('presentationValues') or []]}
                     for i, w in enumerate(body['added'])]
             else:
                 raise ApiFout('Resource not found', 404)

@@ -194,7 +194,7 @@ function Bestellen({ naar, d, laad, nieuw, offer = null }) {
             <div className="px-cijfer"><b>{klant.qty || 0}</b><span>licenties</span></div>
             <div className="px-klantbalk-act">
               {klant.autotaskId != null && <Btn s icon={Building2} onClick={() => openBedrijf(klant.autotaskId)}>Bedrijf openen</Btn>}
-              {!offer && <Btn s onClick={() => { if (!mand.length || window.confirm('Winkelmand leegmaken en een andere klant kiezen?')) { setKlant(null); setMand([]); } }}>Andere klant</Btn>}
+              {!offer && <Btn s onClick={async () => { if (!mand.length || await ask('Winkelmand leegmaken en een andere klant kiezen?', 'Leegmaken')) { setKlant(null); setMand([]); } }}>Andere klant</Btn>}
             </div>
           </div>
           {klant.status !== 'Active' && <Msg kind="warn">Dit Pax8-bedrijf is niet actief ({klant.status}). Pax8 laat pas bestellen als er een contactpersoon voor Admin, Billing en Technical is: vul die aan in Pax8 of maak het bedrijf opnieuw aan via 'Nieuw Pax8-bedrijf'.</Msg>}
@@ -300,12 +300,13 @@ function Catalogus({ lopend = [], hoogOp, klant, vooraf, voegToe, offer = null, 
   const alleenKlant = toon === 'klant';
   const [d, setD] = useState(null);
   const [sort, setSort] = useState(['', 'asc']);
+  const [tik, setTik] = useState(0);   // catalogus wordt nog geladen: over 3 seconden opnieuw vragen
   useEffect(() => {
     let weg = false;
     const t = setTimeout(() => api('px.inkoop.catalogus', { q, vendor: lev, alleenAfgenomen: af, alleenKlant, companyId: klant.id }, { quiet: true }).then((r) => { if (!weg) setD(r); }).catch((e) => !weg && setD({ error: e.message || String(e) })), 250);
     return () => { weg = true; clearTimeout(t); };
-  }, [q, lev, af, alleenKlant, klant.id]);
-  useEffect(() => { if (d?.loading) { const t = setTimeout(() => setQ((x) => `${x}`), 3000); return () => clearTimeout(t); } return undefined; }, [d]);
+  }, [q, lev, af, alleenKlant, klant.id, tik]);
+  useEffect(() => { if (d?.loading) { const t = setTimeout(() => setTik((x) => x + 1), 3000); return () => clearTimeout(t); } return undefined; }, [d]);
   useEffect(() => { if (vooraf?.productId) kies({ id: vooraf.productId, name: vooraf.what || '' }, vooraf.qty); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const kies = async (p, qty, term) => {
     const r = await openModal((close) => <ProductVenster p={p} klant={klant} qty={qty} term={term} lopend={lopend.filter((s) => s.productId === p.id)} close={close} />, { wide: true });
@@ -401,7 +402,7 @@ function Pax8Veld({ v, w, zet, auto }) {
         placeholder={v.kind === 'kvk' ? 'Bijv. 12345678' : v.kind === 'tenant' ? 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx' : ''} />}
       {(v.pax8Text || v.links?.length > 0) && <button type="button" className="pv-meer" onClick={() => setMeer(!meer)}>{meer ? <ChevronDown size={13} /> : <ChevronRight size={13} />}Toelichting van Pax8</button>}
       {meer && <div className="pv-pax8"><i>{v.pax8Label}</i>{v.pax8Text && <span>{v.pax8Text}</span>}
-        {v.links?.map((l) => <button type="button" key={l.url} className="pv-link" onClick={() => act('open.url', { url: l.url }).catch(() => { navigator.clipboard?.writeText(l.url); toast('Link gekopieerd.', 'g'); })} title={l.url}><Link2 size={12} />{hostVan(l.url)}</button>)}</div>}
+        {v.links?.map((l) => <button type="button" key={l.url} className="pv-link" onClick={async () => { if (!await act('open.url', { url: l.url }, { quiet: true, nobusy: true })) { navigator.clipboard?.writeText(l.url); toast('De app opent deze site niet zelf; de link is gekopieerd.', 'o'); } }} title={l.url}><Link2 size={12} />{hostVan(l.url)}</button>)}</div>}
     </div>);
 }
 
@@ -736,36 +737,39 @@ function AboVenster({ s, close }) {
   useEffect(() => { api('px.inkoop.historie', { id: s.id }, { quiet: true }).then((r) => setHist(r.history)).catch(() => setHist([])); }, [s.id]);
   const wijzig = async () => {
     if (n < s.qty && !s.nceWindow && !await ask(`Minderen van ${s.qty} naar ${n}? Buiten het 7-dagenvenster weigert Pax8 dit bij Microsoft-jaarlicenties meestal.`, 'Toch proberen')) return;
-    if (await act('px.inkoop.wijzig', { id: s.id, quantity: n, ...tk() }, { msg: 'Aantal wijzigen in Pax8...' })) { toast(`${s.product}: nu ${n}.`, 'g'); close(true); }
+    const r = await act('px.inkoop.wijzig', { id: s.id, quantity: n, ...tk() }, { msg: 'Aantal wijzigen in Pax8...' });
+    if (r) { toast(r.what || `${s.product}: nu ${n}.`, /niet aangepast/.test(r.contract || '') ? 'o' : 'g'); close(true); }
   };
+  const af = ['Cancelled', 'PendingCancel'].includes(s.status) || !!s.endingOn;
   const zegOp = async () => {
     const w = wanneer === 'datum' ? dat : wanneer;
     if (!await ask(`${s.product} (${s.qty}) bij ${s.company} opzeggen ${w === 'nu' ? 'per direct' : w === 'einde' ? `per einde termijn${s.commitmentEnd ? ` (${datum(s.commitmentEnd)})` : ''}` : `per ${datum(w)}`}?`, 'Opzeggen', true)) return;
-    if (await act('px.inkoop.opzeggen', { id: s.id, when: w, confirm: true, ...tk() }, { msg: 'Opzeggen in Pax8...' })) { toast('Opzegging doorgegeven aan Pax8.', 'g'); close(true); }
+    const r = await act('px.inkoop.opzeggen', { id: s.id, when: w, confirm: true, ...tk() }, { msg: 'Opzeggen in Pax8...' });
+    if (r) { toast(r.what || 'Opzegging doorgegeven aan Pax8.', r.confirmed === false || /niet aangepast/.test(r.contract || '') ? 'o' : 'g'); close(true); }
   };
   return (
     <>
       <div className="px-vkop"><Logo t={s.company} /><div><h3>{s.product}</h3>
         <div className="px-vkop-sub"><b>{s.company}</b> · <span className={`px-term t-${termKleur(s.termLabel)}`}>{s.termLabel}</span> · {STATUS_NL[s.status] || s.status}{s.commitmentEnd ? ` · termijn tot ${datum(s.commitmentEnd)}` : ''}</div></div>
         <div className="px-cijfer"><b>{s.qty}</b><span>licenties</span></div></div>
-      {s.nceWindow ? <Msg kind="ok">Binnen 7 dagen na bestellen of verlengen: minderen en opzeggen kan nu nog.</Msg> : null}
+      {s.endingOn || s.status === 'PendingCancel' ? <Msg kind="info">Dit abonnement is al opgezegd en loopt af{s.endingOn ? ` op ${datum(s.endingOn)}` : ''}. Wijzigen of nog eens opzeggen kan niet meer.</Msg> : s.nceWindow ? <Msg kind="ok">Binnen 7 dagen na bestellen of verlengen: minderen en opzeggen kan nu nog.</Msg> : null}
       <Card title="Aantal wijzigen" icon={Plus}>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
           <button className="btn s" onClick={() => setN(Math.max(1, n - 1))}><Minus size={13} /></button>
           <input type="number" min={1} value={n} onChange={(e) => setN(Math.max(1, Number(e.target.value) || 1))} style={{ width: 80 }} />
           <button className="btn s" onClick={() => setN(n + 1)}><Plus size={13} /></button>
           <span className="hint" style={{ margin: 0 }}>nu {s.qty}{n !== s.qty ? ` → ${n} (${n > s.qty ? '+' : ''}${n - s.qty})` : ''}</span>
-          <Btn s v="p" disabled={n === s.qty || s.status === 'Cancelled'} onClick={wijzig}>Wijzigen in Pax8</Btn>
+          <Btn s v="p" disabled={n === s.qty || af} title={af && s.endingOn ? `Loopt al af op ${datum(s.endingOn)}` : undefined} onClick={wijzig}>Wijzigen in Pax8</Btn>
         </div>
       </Card>
       <Card title="Opzeggen of minderen" icon={Trash2}>
         <div className="oz-cta"><span>De app kijkt wat kan: per direct (binnen 7 dagen of zonder termijn), per einde termijn, of minderen klaarzetten tot na de verlenging. Met tijdlijn en wat het bespaart.</span>
-          <Btn v="p" icon={Trash2} disabled={s.status === 'Cancelled' || s.status === 'PendingCancel' || !!s.endingOn} onClick={async () => { if (await opzeggen([{ id: s.id }], tk())) close(true); }}>Begeleid opzeggen of minderen</Btn></div>
+          <Btn v="p" icon={Trash2} disabled={af} onClick={async () => { if (await opzeggen([{ id: s.id }], tk())) close(true); }}>Begeleid opzeggen of minderen</Btn></div>
         <details><summary className="hint">Zelf kiezen (handmatig)</summary>
         <div className="btns">
           {[['nu', 'Per direct'], ['einde', 'Einde termijn'], ['datum', 'Op datum']].map(([k, l]) => <Kies key={k} on={wanneer === k} onClick={() => setWanneer(k)}>{l}</Kies>)}
           {wanneer === 'datum' && <input type="date" value={dat} onChange={(e) => setDat(e.target.value)} />}
-          <Btn s v="d" disabled={s.status === 'Cancelled' || (wanneer === 'datum' && !dat)} onClick={zegOp}>Opzeggen</Btn>
+          <Btn s v="d" disabled={af || (wanneer === 'datum' && !dat)} title={af && s.endingOn ? `Loopt al af op ${datum(s.endingOn)}` : undefined} onClick={zegOp}>Opzeggen</Btn>
         </div></details>
       </Card>
       <Card title="Historie" icon={History}>

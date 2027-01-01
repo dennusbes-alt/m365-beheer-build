@@ -105,6 +105,7 @@ export async function meldLevering(orders, titel) {
   const x = await act('vr.binnen.alles', r, { msg: `${r.items.length} bestelling(en) binnen melden...` });
   if (!x) return false;
   const nietOp = x.ok.filter((o) => o.chargeError);   // audit C2: op voorraad, maar niet op het ticket/project
+  x.ok.filter((o) => o.linkError).forEach((o) => toast(`Let op: ${o.linkError}.`, 'w'));
   toast(`${x.ok.length} bestelling(en) binnen gemeld.${nietOp.length ? ` Let op: ${nietOp.map((o) => o.chargeError).join('; ')}; staat bij 'Jij bent aan zet' om alsnog te doen.` : ''}${x.errors.length ? ` Niet gelukt: ${x.errors.join('; ')}` : ''}`, x.errors.length || nietOp.length ? 'w' : 'g');
   return x.ok.length > 0;
 }
@@ -135,7 +136,7 @@ export const PakbonKaart = forwardRef(function PakbonKaart({ onChange, ingebed, 
     return true;
   });
   const rest = d.docs.filter((x) => x.status !== 'controle' && !actief.includes(x));
-  const verberg = async (ids, undo) => { if (await act('vr.pb.verberg', { ids, undo: !!undo }, { quiet: true, nobusy: true })) laad(true); };
+  const verberg = async (ids, undo) => { if (await act('vr.pb.verberg', { ids, undo: !!undo }, { nobusy: true })) laad(true); };
   const klaar = () => { laad(true); onChange?.(); };
 
   const nalopen = async (x) => {

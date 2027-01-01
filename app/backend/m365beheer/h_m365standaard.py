@@ -321,12 +321,21 @@ def cstd_aanzetten(c: Ctx, b: dict) -> dict:
     beleid = _ca_beleid(c)
     if beleid is None:
         raise ApiFout('Voorwaardelijke toegang is bij deze klant niet beschikbaar.')
-    n = 0
-    for p in beleid:
-        if str(p.get('displayName') or '').startswith(VOOR) and p.get('state') == 'enabledForReportingButNotEnforced' and \
-                (not b.get('keys') or any(CA_BELEID[k][0] == p.get('displayName') for k in b['keys'] if k in CA_BELEID)):
+    aan = [p for p in beleid if str(p.get('displayName') or '').startswith(VOOR) and p.get('state') == 'enabledForReportingButNotEnforced' and
+           (not b.get('keys') or any(CA_BELEID[k][0] == p.get('displayName') for k in b['keys'] if k in CA_BELEID))]
+    if aan and _security_defaults(c):   # Microsoft weigert ander beleid zolang dit aan staat; Baselines regelt de overstap (noodaccount, dan uit)
+        raise ApiFout('Security Defaults staat bij deze klant aan; Microsoft laat voorwaardelijke toegang dan niet aanzetten. '
+                      'Zet dit beleid aan via Baselines: daar kies je het noodaccount en gaat Security Defaults in dezelfde stap uit.')
+    n, mis = 0, []
+    for p in aan:
+        try:
             _ca_post(c, p['id'], {'state': 'enabled'})
-            c.L(f"{p['displayName']}: staat nu aan.")
-            n += 1
+        except ApiFout as e:
+            mis.append(f"{p['displayName']}: {str(e)[:200]}")
+            continue
+        c.L(f"{p['displayName']}: staat nu aan.")
+        n += 1
     c.t.weg('cstd.stand:nen', 'cstd.stand:nis2')
+    if mis:
+        raise ApiFout(f"{n} van {len(aan)} aangezet. Niet gelukt: {'; '.join(mis)}")
     return {'enabled': n}

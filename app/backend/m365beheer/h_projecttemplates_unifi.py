@@ -391,7 +391,7 @@ def pdf_voor(c: Ctx, pid: int, soort: str, door: dict) -> tuple[bytes, str]:
     try:
         pr = API['vr.project'](c, {'projectId': pid})
         prod = [{'name': x.get('name'), 'qty': x.get('qty')} for x in pr.get('charges') or []] + \
-               [{'name': x.get('name') or x.get('product') or '', 'qty': x.get('qty')} for x in pr.get('orders') or [] if x.get('status') != 'binnen']
+               [{'name': x.get('name') or x.get('product') or '', 'qty': x.get('qty')} for x in pr.get('orders') or [] if x.get('status') in ('open', 'besteld')]
     except Exception as e:  # noqa: BLE001 - zonder producten komt het ontwerp er ook
         log.info('Producten voor netwerkontwerp %s: %s', pid, e)
         prod = []
@@ -411,6 +411,10 @@ def pr_netwerk_pdf(c: Ctx, b: dict) -> dict:
     if not map_.is_dir():
         map_ = Path.home()
     pad = map_ / naam
+    n = 2
+    while pad.exists():   # nooit overschrijven: staat de vorige nog open, dan weigert Windows dat
+        pad = map_ / naam.replace('.pdf', f'-{n}.pdf')
+        n += 1
     pad.write_bytes(data)
     _openen(pad)
-    return {'name': naam, 'path': str(pad)}
+    return {'name': pad.name, 'path': str(pad)}

@@ -14,6 +14,7 @@ import { aankondigen, productVoorTaak, producten } from './Aankondigen.jsx';
 import { naarM365 } from './koppelingen.js';
 import { zetActiefTicket } from './ActiefTicket.jsx';
 import { klantBericht, openTaakInfo, useKlantOpties } from './ProjectKlant.jsx';
+import { metOrganisatie } from './OrgKiezen.jsx';
 
 const JN = [['ja', 'Ja'], ['deels', 'Deels'], ['nee', 'Nee'], ['nvt', 'N.v.t.']];
 const ST = { ok: ['g', 'in orde'], warn: ['o', 'aandacht'], err: ['r', 'actie nodig'], unknown: ['mu', 'onbekend'] };
@@ -33,7 +34,7 @@ export function useWerk(project, tasks) {
 export async function openKoppeling(l, ctx) {
   const { project: p, task: t } = ctx;
   if (l.kind === 'itglue') {
-    const x = await act('doc.project', { projectId: p.id }, { msg: 'Projectdocumentatie opbouwen in IT Glue (kan een minuut duren)...' });
+    const x = await metOrganisatie('doc.project', { projectId: p.id }, { msg: 'Projectdocumentatie opbouwen in IT Glue (kan een minuut duren)...' });
     if (x) toast(`Bijgewerkt in IT Glue: ${x.docs.map((d) => d.soort).join(', ')}.`, 'g');
     return;
   }
@@ -119,7 +120,7 @@ export function WerkPaneel({ w, ctx, laad, tasks = [], phases = [] }) {
   if (!w) return null;
   const m = w.measurements[0];
   const vorige = w.measurements.find((x, i) => i > 0 && x.profile === m?.profile);
-  const toevoegen = async (k) => { if (k && await act('pr.info.lijst', { projectId: ctx.project.id, set: k }, { quiet: true })) laad(); };
+  const toevoegen = async (k) => { if (k && await act('pr.info.lijst', { projectId: ctx.project.id, set: k }, { nobusy: true })) laad(); };
   const nvt = async (s) => {
     const n = s.progress.done;
     if (!await ask(`'${s.title}' is niet van toepassing bij deze klant?

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, CircleAlert, CircleDashed, ClipboardCheck, FileCheck2, FileText, Flag, Hammer, KeyRound, ListChecks, Plus, RefreshCw, ShieldCheck, Sparkles, Trash2, Wrench } from 'lucide-react';
 import { act, api } from '../api.js';
-import { Msg, ask, openModal, toast } from '../overlays.jsx';
+import { Msg, ask, openModal, toast, vraagTekst } from '../overlays.jsx';
 import { Btn, Check, Kies, Loading, Tabs } from '../ui.jsx';
 import { Hero, Kpi } from '../Rijk.jsx';
 import { toonKlus } from '../Klus.jsx';
@@ -14,6 +14,7 @@ const STAND = { ok: ['ok', 'In orde'], rapport: ['deels', 'Alleen rapporteren'],
 const IC = { ok: CheckCircle2, rapport: CircleAlert, afwijking: CircleAlert, onbekend: CircleDashed, lic: CircleDashed };
 const KL = { ok: 'ok', rapport: 'anders', afwijking: 'mist', onbekend: 'onbekend', lic: 'onbekend' };
 const DOC = { nul: 'Nulmeting', fo: 'Functioneel ontwerp', to: 'Technisch ontwerp', opl: 'Opleverdocument', eind: 'Eindrapport' };
+const pct = (n) => (n === null || n === undefined ? '-' : `${n}%`);   // niets te meten is geen 0%
 const datum = (iso) => { try { return new Date(iso).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', year: 'numeric' }); } catch { return ''; } };
 
 function Waarde({ v, w, zet }) {
@@ -47,10 +48,10 @@ const LoginVraag = ({ titels, close }) => (<>
 function Onderwerp({ o, m, inrichten, meet, hand, bezig, applied, login }) {
   const [k, l] = STAND[m?.s] || ['anders', m ? 'Niet te meten' : 'Nog niet gemeten'];
   const open = (m?.r || []).filter((x) => x.s === 'afwijking' && x.canFix).length;
-  const doen = (m?.r || []).some((x) => x.canFix && !['ok', 'rapport', 'lic'].includes(x.s));   // anders verandert 'toepassen' niets
+  const doen = open > 0;   // 'niet te meten' eerst opnieuw meten: dan weet je wat er nu staat
   const inlog = (m?.r || []).some((x) => x.s === 'afwijking' && x.canFix && ((x.login && login) || applied[x.k]?.login));
   return (<div className={`stdi-deel ${k}`}>
-    <header><span className="stdi-ic"><ShieldCheck size={19} /></span><b>{o.t}</b><em>{m ? `${l} · ${m.score}%` : l}</em></header>
+    <header><span className="stdi-ic"><ShieldCheck size={19} /></span><b>{o.t}</b><em>{m && m.score !== null ? `${l} · ${pct(m.score)}` : l}</em></header>
     <p>{o.short}</p>
     {m && <ul>{m.r.map((x) => { const P = IC[x.s] || CircleDashed; return <li key={x.k} className={KL[x.s]}><P size={15} /><span>{x.t}<small>{x.x}{x.manual && x.s === 'afwijking' ? ` Handmatig: ${x.manual}` : ''}</small>
       {x.s === 'afwijking' && applied[x.k]?.ok === false && <small className="th-mis">Niet gelukt op {datum(applied[x.k].at)}: {applied[x.k].text}</small>}</span></li>; })}</ul>}
@@ -58,7 +59,7 @@ function Onderwerp({ o, m, inrichten, meet, hand, bezig, applied, login }) {
       {h.t}<small>{h.done ? `Afgevinkt door ${h.by || '-'} op ${datum(h.at)}${h.note ? `: ${h.note}` : ''}` : `${h.what} · ${h.where}`}</small></Check>)}</div>}
     <footer><small>{o.notice}</small>
       <span className="cstd-knoppen">{inlog && <Btn s icon={KeyRound} disabled={bezig} onClick={() => inrichten([o.k], true)}>Inloggen als beheerder van de klant</Btn>}
-        {m && (doen ? <Btn s icon={Sparkles} disabled={bezig} onClick={() => inrichten([o.k])}>{open ? `Inrichten (${open})` : 'Toepassen'}</Btn>
+        {m && (doen ? <Btn s icon={Sparkles} disabled={bezig} onClick={() => inrichten([o.k])}>{`Inrichten (${open})`}</Btn>
           : <Btn s icon={RefreshCw} disabled={bezig} onClick={meet}>Opnieuw meten</Btn>)}</span></footer>
   </div>);
 }
@@ -75,15 +76,17 @@ export default function Hardening() {
   const [bezig, setBezig] = useState('');
   const laadStand = (fresh) => api('th.stand', { fresh }, { quiet: true }).then((s) => { setSt(s); setSel(s.topics); setVars(s.vars); setVuil(false); return s; }).catch((e) => setSt({ error: e.message }));
   const meten = (stil) => { setMeet(true); return api('th.meten', {}, { quiet: true }).then(setM).catch((e) => { if (!stil) toast(e.message, 'r'); setM({ error: e.message }); }).finally(() => setMeet(false)); };
-  useEffect(() => {
+  const laadAlles = () => {
+    setCat(null); setSt(null);
     api('th.catalogus', {}, { quiet: true }).then(setCat).catch((e) => setCat({ error: e.message }));
     laadStand(false).then((s) => { if (s?.topics?.length) meten(true); });
-  }, []);
+  };
+  useEffect(laadAlles, []);
   const naar = (k) => { localStorage.setItem('th.stap', k); setStap(k); };
   const per = useMemo(() => Object.fromEntries((cat?.topics || []).map((o) => [o.k, o])), [cat]);
   const mPer = useMemo(() => Object.fromEntries((m?.topics || []).map((t) => [t.k, t])), [m]);
   if (!cat || !st) return <><Hero icon={ShieldCheck} titel="Tenanthardening" sub="Microsoft 365 van de klant stap voor stap dichtzetten." /><Loading text="Onderwerpen en stand ophalen..." /></>;
-  if (cat.error || st.error) return <><Hero icon={ShieldCheck} titel="Tenanthardening" /><Msg kind="warn">{cat.error || st.error}</Msg></>;
+  if (cat.error || st.error) return <><Hero icon={ShieldCheck} titel="Tenanthardening" /><Msg kind="warn">{cat.error || st.error}</Msg><Btn icon={RefreshCw} onClick={laadAlles}>Opnieuw</Btn></>;
 
   const opslaan = async (extra = {}) => {
     const r = await act('th.opslaan', { topics: sel, vars, ...extra }, { msg: 'Opslaan...' });
@@ -124,7 +127,7 @@ export default function Hardening() {
   };
   const hand = async (topic, h, done) => {
     let note = '';
-    if (done) { note = window.prompt(`'${h.t}' afvinken. Opmerking (optioneel):`, '') ?? null; if (note === null) return; }
+    if (done) { note = await vraagTekst(`${h.t}\n\nOpmerking (mag leeg blijven):`, { title: 'Afvinken', okText: 'Afvinken' }); if (note === null) return; }
     const r = await act('th.hand', { topic, key: h.k, done, note });
     if (r) { setSt(r); setM((x) => x && { ...x, topics: x.topics.map((t) => (t.k !== topic ? t : { ...t, hand: t.hand.map((y) => (y.k !== h.k ? y : { ...y, ...(r.hand[`${topic}:${h.k}`] || { done: false }) })) })) }); if (h.measured) meten(true); }
   };
@@ -144,7 +147,7 @@ export default function Hardening() {
     <Hero icon={ShieldCheck} titel="Tenanthardening" sub="Onderwerpen kiezen, nulmeting, functioneel en technisch ontwerp, inrichten en opleveren, met nette PDF's voor de klant."
       acties={<Btn icon={RefreshCw} disabled={meet || !st.topics.length} onClick={() => { if (!vuil) laadStand(true); meten(false); }}>{meet ? 'Meten...' : 'Opnieuw meten'}</Btn>}>
       <Kpi icon={ListChecks} n={st.topics.length} l="onderwerpen gekozen" s={`van ${cat.topics.length}`} k={st.topics.length ? 'b' : 'o'} />
-      <Kpi icon={ShieldCheck} n={m && !m.error ? `${m.score}%` : '-'} l="score nu" s={st.nul ? `nulmeting ${st.nul.score}% (${datum(st.nul.at)})` : 'nog geen nulmeting'} k={m?.score >= 85 ? 'g' : m?.score >= 60 ? 'o' : 'r'} />
+      <Kpi icon={ShieldCheck} n={m && !m.error ? pct(m.score) : '-'} l="score nu" s={st.nul ? `nulmeting ${pct(st.nul.score)} (${datum(st.nul.at)})` : 'nog geen nulmeting'} k={m?.score >= 85 ? 'g' : m?.score >= 60 || (m && m.score === null) ? 'o' : 'r'} />
       <Kpi icon={ClipboardCheck} n={handOpen} l="handmatige stappen open" s={m ? '' : 'na meten'} k={handOpen ? 'o' : 'g'} />
       <Kpi icon={FileCheck2} n={Object.keys(st.docs || {}).length} l="documenten" s={Object.keys(st.docs || {}).map((k) => DOC[k]).join(', ') || 'nog geen'} k="b" />
     </Hero>
@@ -180,10 +183,10 @@ export default function Hardening() {
 
     {stap === 'ontwerp' && <>
       <div className="stdi-raster">
-        <div className="stdi-deel"><header><span className="stdi-ic"><Flag size={18} /></span><b>Nulmeting</b>{st.nul && <em>{st.nul.score}%</em>}</header>
+        <div className="stdi-deel"><header><span className="stdi-ic"><Flag size={18} /></span><b>Nulmeting</b>{st.nul && <em>{pct(st.nul.score)}</em>}</header>
           <p>Meet de gekozen onderwerpen vers en legt de stand vast vóór het inrichten (vervangt een eerdere nulmeting). PDF met alle punten en overzichten (postvakken, Teams, kwetsbaarheden, patchstatus).</p>
           {docRegel('nul')}
-          <footer><span /><Btn v="p" icon={Flag} disabled={!!bezig || !st.topics.length} onClick={() => doc('th.nulmeting', {}, st.nul ? `Er is al een nulmeting van ${datum(st.nul.at)} (${st.nul.score}%). Een nieuwe vervangt die.` : '')}>{bezig === 'th.nulmeting' ? 'Bezig...' : 'Nulmeting (PDF)'}</Btn></footer></div>
+          <footer><span /><Btn v="p" icon={Flag} disabled={!!bezig || !st.topics.length} onClick={() => doc('th.nulmeting', {}, st.nul ? `Er is al een nulmeting van ${datum(st.nul.at)} (${pct(st.nul.score)}). Een nieuwe vervangt die.` : '')}>{bezig === 'th.nulmeting' ? 'Bezig...' : 'Nulmeting (PDF)'}</Btn></footer></div>
         <div className="stdi-deel"><header><span className="stdi-ic"><FileText size={18} /></span><b>Functioneel ontwerp</b></header>
           <p>Per onderwerp waarom, wat het oplevert, wat medewerkers merken, de gemaakte keuzes en de aanpak, met een akkoordblok voor de klant.</p>
           {docRegel('fo')}
@@ -220,7 +223,7 @@ export default function Hardening() {
           {docRegel('eind')}
           <footer><span /><Btn icon={FileText} disabled={!!bezig || !st.topics.length} onClick={() => doc('th.eindrapport', {})}>{bezig === 'th.eindrapport' ? 'Bezig...' : 'Eindrapport (PDF)'}</Btn></footer></div>
       </div>
-      {st.eind && <div className="hint">Laatste eindmeting: {datum(st.eind.at)}{st.eind.by ? ` door ${st.eind.by}` : ''}, score {st.eind.score}%{st.nul ? ` (nulmeting ${st.nul.score}%)` : ''}.</div>}
+      {st.eind && <div className="hint">Laatste eindmeting: {datum(st.eind.at)}{st.eind.by ? ` door ${st.eind.by}` : ''}, score {pct(st.eind.score)}{st.nul ? ` (nulmeting ${pct(st.nul.score)})` : ''}.</div>}
     </>}
   </>);
 }

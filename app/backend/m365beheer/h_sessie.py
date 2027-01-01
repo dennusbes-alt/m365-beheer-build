@@ -148,6 +148,12 @@ def _cachebestand(s) -> str:
     return f'klanten-{s.auth.home_tenant}.json'
 
 
+def _zichtbaar(s, lijst: list) -> list:
+    """De eigen tenant alleen voor wie hem mag beheren; ook in een lijst die eerder op deze pc is bewaard."""
+    from .rechten import mag_klant
+    return [k for k in lijst if mag_klant(s.auth, k.get('id'))]
+
+
 def _start_klanten(s, opnieuw: bool = False):
     """Start (of hergebruik) één lopende ophaalactie van het klantenoverzicht."""
     with s.lock:
@@ -167,7 +173,7 @@ def klanten(c: Ctx, b: dict) -> dict:
         d = lokaal.lees(_cachebestand(s))
         if isinstance(d, dict) and isinstance(d.get('customers'), list):
             _start_klanten(s)   # alvast verversen
-            return {'customers': d['customers'], 'home': s.auth.home_tenant, 'cached': True, 'cachedAt': d.get('at', '')}
+            return {'customers': _zichtbaar(s, d['customers']), 'home': s.auth.home_tenant, 'cached': True, 'cachedAt': d.get('at', '')}
     lijst, fout = _start_klanten(s, opnieuw=bool(b.get('fresh'))).result()
     if fout:
         c.log.append('FOUT bij ophalen klanten: ' + fout + ' (Je hebt hiervoor in de Justdata-tenant een rol nodig die GDAP-relaties mag lezen, bijv. Admin Agent.)')
@@ -276,7 +282,7 @@ def _klanten_ophalen(s) -> tuple[list[dict], str]:
         eigen_naam = (r['org'].get('value') or [{}])[0].get('displayName') or eigen_naam
     eigen = {'id': a.home_tenant, 'name': eigen_naam, 'domain': (s.beheerder.get('upn') or '@').split('@')[-1],
              'roles': [], 'end': '', 'days': None, 'missing': [], 'own': True, 'access': True, 'fixable': False}
-    s.klanten = [eigen] + [k for k in lijst if k['id'] != a.home_tenant]
+    s.klanten = _zichtbaar(s, [eigen] + [k for k in lijst if k['id'] != a.home_tenant])
     if fout and not lijst:
         return s.klanten, fout
     lokaal.schrijf(_cachebestand(s), {'at': datetime.now().strftime('%Y-%m-%d %H:%M'), 'customers': s.klanten})

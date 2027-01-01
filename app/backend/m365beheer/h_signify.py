@@ -71,7 +71,13 @@ OPENEN = True          # testmodus: geen Verkenner openen
 _S = requests.Session()
 _TOKEN: dict = {}
 _lock = threading.Lock()
+# deze mogen zonder gevolgen nog een keer; al het andere (aanmaken, versturen, herinneren) nooit vanzelf herhalen
+HERHAALBAAR = re.compile(r'^(get-|filter-|download-)')
 _STAND = {'gestart': False, 'laatst': 0.0, 'bezig': False}
+
+
+class GeenAntwoord(ApiFout):
+    """Signify gaf geen antwoord op aanmaken of versturen: misschien is het wel gelukt. Nooit vanzelf herhalen (dan krijgt de klant het dubbel)."""
 
 
 # ---------------------------------------------------------------- koppeling en verzoeken
@@ -130,6 +136,10 @@ def _req(op: str, body: dict, sl: dict | None = None, timeout: int = 90) -> dict
                         headers={'Authorization': 'Bearer ' + _token(sl, vers=poging > 0 and r is not None and r.status_code == 401),
                                  'Content-Type': 'application/json', 'X-Language': 'en'})
         except requests.RequestException as e:
+            from .h_autotask import _nooit_verstuurd
+            if not HERHAALBAAR.match(op) and not _nooit_verstuurd(e):
+                raise GeenAntwoord(f'Signify gaf geen antwoord ({type(e).__name__}). Misschien is het wel gelukt: kijk dat eerst na in Signify '
+                                   'voordat je het opnieuw doet.') from e
             if poging < 2:
                 time.sleep(1 + poging)
                 continue
@@ -144,6 +154,9 @@ def _req(op: str, body: dict, sl: dict | None = None, timeout: int = 90) -> dict
             time.sleep(wacht)
             continue
         break
+    if r.status_code in (502, 503, 504) and not HERHAALBAAR.match(op):
+        raise GeenAntwoord(f'Signify gaf geen antwoord ({r.status_code}). Misschien is het wel gelukt: kijk dat eerst na in Signify voordat je het opnieuw doet.',
+                           r.status_code)
     try:
         j = r.json() if r.content else {}
     except ValueError:
@@ -162,26 +175,26 @@ def _alle(vers: bool = False) -> dict:
         d = json.loads(w) if w else {}
     except ValueError:
         d = {}
-    return d if isinstance(d, dict) else {}
+    return {k: v for k, v in d.items() if isinstance(v, dict)} if isinstance(d, dict) else {}
 
 
 def _bijwerken(did, fn) -> dict:
-    """Vers lezen, één envelop aanpassen (fn(rec) -> rec of None = weg) en terugschrijven."""
-    with _lock_docs:
-        d = _alle(vers=True)
+    """Vers lezen, één envelop aanpassen (fn(rec) -> rec of None = weg) en met versie terugschrijven. Was een collega net eerder, dan
+    opnieuw (fn kan dus vaker lopen): zo verwerken twee apps dezelfde getekende envelop niet allebei."""
+    from .h_afwijkingen import muteer
+
+    def doe(d: dict) -> dict:
         rec = d.get(str(did))
-        nieuw = fn(dict(rec) if rec else None)
+        nieuw = fn(dict(rec) if isinstance(rec, dict) else None)
         if nieuw is None:
             d.pop(str(did), None)
         else:
             d[str(did)] = nieuw
         grens = (datetime.now() - timedelta(days=800)).isoformat()   # heel oude afgeronde enveloppen opruimen
-        d = {k: v for k, v in d.items() if v.get('status') in LOPEND or str(v.get('sentAt') or '') >= grens}
-        GEDEELD.schrijf_raw(DOCS, json.dumps(d, ensure_ascii=False, separators=(',', ':')))
+        for k in [k for k, v in d.items() if not isinstance(v, dict) or (v.get('status') not in LOPEND and str(v.get('sentAt') or '') < grens)]:
+            d.pop(k)
         return nieuw or {}
-
-
-_lock_docs = threading.Lock()
+    return muteer(DOCS, doe)
 
 
 def _gebeurtenis(rec: dict, tekst: str, at: str | None = None) -> dict:
@@ -266,12 +279,8 @@ def sa_sign_instellingen(c: Ctx, b: dict) -> dict:
                 nieuw[k] = max(lo, min(hi, int(nieuw[k] or 0)))
             except (TypeError, ValueError):
                 raise ApiFout('Vul een getal in.')  # noqa: B904
-    w = GEDEELD.lees_raw(INST, 0)
-    try:
-        huidig = json.loads(w) if w else {}
-    except ValueError:
-        huidig = {}
-    GEDEELD.schrijf_raw(INST, json.dumps({**huidig, **nieuw}, ensure_ascii=False, separators=(',', ':')))
+    from .h_afwijkingen import muteer
+    muteer(INST, lambda d: d.update(nieuw))
     c.L('Signify-instellingen bijgewerkt.')
     return {'settings': instellingen()}
 
@@ -309,6 +318,34 @@ def _ontvangers(klant: dict, justdata: dict | None, kopie: list[str], n_bestande
     return rij
 
 
+def _toch_verstuurd(did: int) -> dict:
+    """Geen antwoord op het versturen: bij Signify nakijken of de envelop toch de deur uit is (anders stuurt iemand hem nog een keer)."""
+    try:
+        stand = str((_status_ophalen([did]).get(str(did)) or {}).get('documentStatus') or '')
+    except ApiFout as e:
+        raise ApiFout(f'Signify gaf geen antwoord bij het versturen en is nu niet na te kijken ({str(e)[:120]}). Kijk eerst in Signify of de envelop is '
+                      'verstuurd voordat je het opnieuw doet.') from e
+    if stand in ('', 'DRAFT'):
+        raise ApiFout('Signify gaf geen antwoord bij het versturen. De envelop staat als concept in Signify en is niet verstuurd: verwijder hem hier en verstuur opnieuw.')
+    return {'documentStatus': stand}
+
+
+def _delen(did: int) -> dict:
+    try:
+        return _req('share-document', {'documentId': did})
+    except GeenAntwoord:
+        return _toch_verstuurd(did)
+
+
+def _trek_in(did: int, reden: str) -> None:
+    """Envelop intrekken. Staat hij niet meer in Signify (daar verwijderd), dan valt er niets meer in te trekken: geen fout."""
+    try:
+        _req('recall-document', {'documentId': did, 'message': reden[:500]})
+    except ApiFout as e:
+        if 'not found' not in str(e).lower():
+            raise
+
+
 def _details(did: int, ontv_fn, inst: dict, bericht: str, klant_naam: str) -> tuple[dict, list[str]]:
     """set-document-details met terugval: eerst alles, dan zonder extra's, dan zonder automatische veldplaatsing."""
     extra = {'messageForRecipients': bericht[:2000], 'tags': ['Justdata', klant_naam[:60]]}
@@ -333,6 +370,8 @@ def _details(did: int, ontv_fn, inst: dict, bericht: str, klant_naam: str) -> tu
                                    if not velden else 'Signify nam de parafen per pagina niet over; alleen de handtekening staat klaar.' if velden == 'teken'
                                    else 'Herinneringen/vervaldatum/taal zijn niet overgenomen door Signify (standaard van het account).')
             return r, opmerkingen
+        except GeenAntwoord:
+            return _toch_verstuurd(did), opmerkingen
         except ApiFout as e:
             laatste = str(e)
             if e.status in (401, 403) or 'not found' in laatste.lower():
@@ -376,7 +415,7 @@ def sa_sign_versturen(c: Ctx, b: dict) -> dict:
         justdata = {'name': jn, 'email': jm}
     kopie = [m.strip() for m in re.split(r'[,;\s]+', str(inst.get('kopie') or '')) if _mail_ok(m.strip())]
     kopie = [m for m in kopie if m.lower() not in {klant['email'].lower(), (justdata or {}).get('email', '').lower()}]
-    CD._bewaar(cid, data, kans=kid)
+    CD._bewaar(cid, data, kans=kid, scherm=True)
     k, jj = dict(data), dict(j)
     klantnaam = k.get('naam') or b.get('company') or f'klant {cid}'
     bestanden, namen = [], []
@@ -403,7 +442,7 @@ def sa_sign_versturen(c: Ctx, b: dict) -> dict:
                                   inst, bericht, klantnaam)
         status = r.get('documentStatus') or 'SHARED'
         if status == 'DRAFT':   # niet automatisch gedeeld: alsnog delen
-            r = _req('share-document', {'documentId': did})
+            r = _delen(did)
             status = r.get('documentStatus') or 'SHARED'
     except ApiFout as e:
         fout = str(e)[:400]
@@ -414,21 +453,29 @@ def sa_sign_versturen(c: Ctx, b: dict) -> dict:
     ontv = [{'id': x.get('id'), 'name': x.get('name'), 'email': x.get('email'), 'role': x.get('role'), 'status': x.get('status'), 'order': x.get('orderNumber')}
             for x in (r.get('recipients') or [])]
     wie_t = klant['name'] + (f" en {justdata['name']}" if justdata else '')
-    _bijwerken(did, lambda x: _gebeurtenis({**(x or rec), 'status': status, 'recipients': ontv, 'error': '', 'notes': opmerkingen,
-                                            'checkedAt': datetime.now().isoformat(timespec='seconds')}, f"Verstuurd ter ondertekening naar {wie_t}"))
+    try:   # de envelop is de deur uit: vanaf hier geen foutmelding meer, anders verstuurt iemand hem nog een keer
+        _bijwerken(did, lambda x: _gebeurtenis({**(x or rec), 'status': status, 'recipients': ontv, 'error': '', 'notes': opmerkingen,
+                                                'checkedAt': datetime.now().isoformat(timespec='seconds')}, f"Verstuurd ter ondertekening naar {wie_t}"))
+    except ApiFout as e:
+        log.info('Signify %s verstuurd, stand niet bewaard: %s', did, e)
+        opmerkingen.append('De envelop is verstuurd, maar de stand kon net niet worden bewaard; die komt vanzelf goed. Verstuur hem niet nog eens.')
     if s.get('saveContact'):
         try:
             from . import h_autotask as A
             CD._contact_mail(A._at(), cid, {'name': klant['name'], 'email': klant['email'], 'contactId': s.get('contactId')})
         except ApiFout as e:
             log.info('Signify: contactpersoon bijwerken: %s', e)
-    CD._bewaar(cid, history={'at': datetime.now().isoformat(timespec='minutes'), 'by': _wie(c), 'docs': docs, 'formats': ['signify'], 'concept': False,
-                             'attached': False, 'signify': did}, kans=kid)
+    try:
+        CD._bewaar(cid, history={'at': datetime.now().isoformat(timespec='minutes'), 'by': _wie(c), 'docs': docs, 'formats': ['signify'], 'concept': False,
+                                 'attached': False, 'signify': did}, kans=kid)
+    except ApiFout as e:
+        log.info('Signify %s verstuurd, historie niet bewaard: %s', did, e)
+        opmerkingen.append('De envelop is verstuurd, maar staat nog niet in de lijst met versies van deze klant.')
     if b.get('replaces'):   # opnieuw versturen (v2.104.13): de oude envelop intrekken zodat er maar één te tekenen is
         oud = int(b['replaces'])
         try:
             if (_alle(vers=True).get(str(oud)) or {}).get('status') == 'SHARED':
-                _req('recall-document', {'documentId': oud, 'message': 'Vervangen door een nieuwe versie die u net heeft ontvangen.'})
+                _trek_in(oud, 'Vervangen door een nieuwe versie die u net heeft ontvangen.')
             _bijwerken(oud, lambda r: _gebeurtenis({**r, 'status': 'CANCELED' if r.get('status') == 'SHARED' else r.get('status'), 'replacedBy': did},
                                                    f"Vervangen door een nieuwe envelop ({_wie(c) or 'Justdata'})") if r else None)
         except ApiFout as e:
@@ -459,7 +506,8 @@ def _status_ophalen(ids: list[int]) -> dict:
     for i in range(0, len(ids), 50):
         r = _req('get-documents-status', {'documentIds': ids[i:i + 50]})
         for x in r.get('documentsStatus') or []:
-            uit[str(x.get('documentId'))] = x
+            if isinstance(x, dict):
+                uit[str(x.get('documentId'))] = x
     return uit
 
 
@@ -519,7 +567,8 @@ def _archiveren(did: str, wie: str = 'app') -> dict:
     """Getekende documenten en bewijsrapport als bijlage in Autotask; documenten 'getekend' in de contractdocumenten."""
     from . import h_autotask as A
     from . import h_contractdocs as CD
-    nu = datetime.now()
+    import uuid
+    nu, mijn = datetime.now(), uuid.uuid4().hex[:8]
 
     def claim(rec):
         if not rec or rec.get('archived'):
@@ -527,10 +576,10 @@ def _archiveren(did: str, wie: str = 'app') -> dict:
         bezig = rec.get('archiving') or {}
         if bezig and str(bezig.get('at') or '') > (nu - timedelta(minutes=10)).isoformat():
             return rec
-        rec['archiving'] = {'by': wie, 'at': nu.isoformat(timespec='seconds')}
+        rec['archiving'] = {'by': wie, 'at': nu.isoformat(timespec='seconds'), 'id': mijn}
         return rec
     rec = _bijwerken(did, claim)
-    if not rec or rec.get('archived') or (rec.get('archiving') or {}).get('at') != nu.isoformat(timespec='seconds'):
+    if not rec or rec.get('archived') or (rec.get('archiving') or {}).get('id') != mijn:
         return rec
     fouten = []
     bestanden = []
@@ -541,6 +590,8 @@ def _archiveren(did: str, wie: str = 'app') -> dict:
                 if not naam.lower().endswith('.pdf'):
                     naam += '.pdf'
                 bestanden.append((re.sub(r'\.pdf$', ' (getekend).pdf', naam, flags=re.I), base64.b64decode(x['base64'])))
+        if not bestanden:   # niets ontvangen is niet verwerkt: later opnieuw
+            raise ApiFout('Signify gaf het getekende document nog niet terug. De app probeert het vanzelf opnieuw.')
         bewijs = _req('download-evidence-report', {'documentId': int(did)}, timeout=180)
         if bewijs.get('base64'):
             bestanden.append((f"Bewijs van ondertekening - {str(rec.get('company') or '').rstrip('. ')}.pdf", base64.b64decode(bewijs['base64'])))
@@ -662,15 +713,18 @@ def sa_sign_herinneren(c: Ctx, b: dict) -> dict:
             via = 'signify'
             log.info('Signify herinnering via %s gelukt', ep)
             break
+        except GeenAntwoord:   # misschien al verstuurd: dan niet ook nog een eigen e-mail erachteraan
+            raise ApiFout('Signify gaf geen antwoord; de herinnering is misschien wel verstuurd. Kijk het na in de Signify-portal voordat je er nog een stuurt.') from None
         except ApiFout as e:
             log.info('Signify herinnering via %s: %s', ep, str(e)[:200])
     if not via:
         if not wacht:
             raise ApiFout('Signify stuurt geen herinnering via de API en de app weet niet wie nog moet tekenen. Stuur de herinnering vanuit de Signify-portal.')
         van = M.afzender(c.staat)
+        wacht = [o for o in wacht if _mail_ok(o.get('email'))]
+        if not wacht:
+            raise ApiFout('Er is geen herinnering gestuurd: van de ondertekenaar is geen geldig e-mailadres bekend. Stuur de herinnering vanuit de Signify-portal.')
         for o in wacht:
-            if not _mail_ok(o.get('email')):
-                continue
             datum = '-'.join(reversed(str(rec.get('sentAt') or '')[:10].split('-')))
             tekst = (f"Beste {str(o.get('name') or '').split(' ')[0] or 'relatie'},\n\nOp {datum} "
                      f"stuurden we je via Signify '{rec.get('title')}' ter ondertekening. We hebben je handtekening nog niet ontvangen.\n\n"
@@ -680,8 +734,11 @@ def sa_sign_herinneren(c: Ctx, b: dict) -> dict:
             M.verstuur(van, [o['email']], f"Herinnering: {rec.get('title')} ter ondertekening", M.opmaak('Herinnering', f"{rec.get('title')} wacht op je handtekening.", tekst=tekst))
         via = 'mail'
     namen = ', '.join(o.get('name') or o.get('email') or '' for o in wacht) or 'de ondertekenaar'
-    _bijwerken(did, lambda r: _gebeurtenis({**r, 'reminders': [*(r.get('reminders') or []), {'at': datetime.now().isoformat(timespec='seconds'), 'by': _wie(c), 'via': via}]},
-                                           f"Herinnering aan {namen} ({'via Signify' if via == 'signify' else 'per e-mail'}) door {_wie(c) or 'Justdata'}") if r else None)
+    try:
+        _bijwerken(did, lambda r: _gebeurtenis({**r, 'reminders': [*(r.get('reminders') or []), {'at': datetime.now().isoformat(timespec='seconds'), 'by': _wie(c), 'via': via}]},
+                                               f"Herinnering aan {namen} ({'via Signify' if via == 'signify' else 'per e-mail'}) door {_wie(c) or 'Justdata'}") if r else None)
+    except ApiFout as e:   # de herinnering is de deur uit
+        raise ApiFout(f'De herinnering aan {namen} is verstuurd, maar de app kon dat niet vastleggen: {str(e)[:160]} Stuur hem niet nog eens.', e.status) from e
     try:
         if rec.get('companyId'):
             CD._bewaar(int(rec['companyId']), status=(rec.get('docs') or [], {'at': datetime.now().isoformat(timespec='minutes'), 'by': _wie(c), 'kind': 'herinnerd',
@@ -698,7 +755,9 @@ def sa_sign_intrekken(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     did = int(b['documentId'])
     reden = str(b.get('message') or '').strip() or 'Ingetrokken door Justdata.'
-    _req('recall-document', {'documentId': did, 'message': reden[:500]})
+    if (_alle(vers=True).get(str(did)) or {}).get('status') == 'FINISHED':
+        raise ApiFout('Dit document is al getekend en kan niet meer worden ingetrokken.')
+    _trek_in(did, reden)
     rec = _bijwerken(did, lambda r: _gebeurtenis({**r, 'status': 'CANCELED', 'canceledBy': _wie(c), 'cancelReason': reden, 'checkedAt': datetime.now().isoformat(timespec='seconds')},
                                                  f"Ingetrokken door {_wie(c) or 'Justdata'}: {reden}") if r else None)
     _naar_offerte(rec)
@@ -714,11 +773,7 @@ def weghalen(c: Ctx, did: int, reden: str = '', force: bool = False) -> dict:
         raise ApiFout('Dit document is getekend: dat is het bewijs van de afspraken en blijft bewaard. Alleen de directie kan het toch weghalen.')
     reden = reden or 'Ingetrokken door Justdata; er volgt zo nodig een nieuwe versie.'
     if rec.get('status') == 'SHARED':
-        try:
-            _req('recall-document', {'documentId': did, 'message': reden[:500]})
-        except ApiFout as e:
-            if 'not found' not in str(e).lower():
-                raise
+        _trek_in(did, reden)
     try:
         _req('delete-document', {'documentId': did, 'message': reden[:500]})
     except ApiFout as e:
@@ -748,6 +803,16 @@ def sa_sign_verwijderen(c: Ctx, b: dict) -> dict:
     return weghalen(c, int(b['documentId']), str(b.get('message') or '').strip(), force)
 
 
+def _schrijf(map_, naam: str, inhoud: bytes) -> str:
+    """Bestand wegschrijven; staat hetzelfde bestand nog open in een PDF-lezer, dan onder een andere naam."""
+    try:
+        (map_ / naam).write_bytes(inhoud)
+    except PermissionError:
+        naam = re.sub(r'(\.\w+)?$', lambda m: f' {datetime.now():%H%M%S}{m[0]}', naam, count=1)
+        (map_ / naam).write_bytes(inhoud)
+    return naam
+
+
 @api('sa.sign.downloaden')
 def sa_sign_downloaden(c: Ctx, b: dict) -> dict:
     from .h_contractdocs import _map
@@ -762,15 +827,14 @@ def sa_sign_downloaden(c: Ctx, b: dict) -> dict:
             naam = re.sub(r'[\\/:*?"<>|]+', '_', str(x.get('fileName') or f'document {did}.pdf'))
             if rec.get('status') == 'FINISHED':
                 naam = re.sub(r'(\.pdf)?$', ' (getekend).pdf', naam, count=1, flags=re.I)
-            (map_ / naam).write_bytes(base64.b64decode(x['base64']))
-            namen.append(naam)
+            namen.append(_schrijf(map_, naam, base64.b64decode(x['base64'])))
+    if not namen:
+        raise ApiFout('Signify gaf geen document terug. Probeer het later opnieuw of open het in Signify.')
     if rec.get('status') == 'FINISHED':
         bewijs = _req('download-evidence-report', {'documentId': did}, timeout=180)
         if bewijs.get('base64'):
-            naam = f'Bewijs van ondertekening {did}.pdf'
-            (map_ / naam).write_bytes(base64.b64decode(bewijs['base64']))
-            namen.append(naam)
-    if OPENEN and namen:
+            namen.append(_schrijf(map_, f'Bewijs van ondertekening {did}.pdf', base64.b64decode(bewijs['base64'])))
+    if OPENEN:
         _openen(map_)
     return {'folder': str(map_), 'files': namen}
 
@@ -780,6 +844,11 @@ def sa_sign_verwerken(c: Ctx, b: dict) -> dict:
     """Getekend document (opnieuw) in Autotask zetten, bijv. na een fout."""
     _zet_auth(c)
     did = str(int(b['documentId']))
+    was = _alle(vers=True).get(did)
+    if not was:
+        raise ApiFout('Deze envelop staat niet (meer) in de app.')
+    if was.get('status') != 'FINISHED':   # nooit een document als 'getekend' bewaren dat nog niet getekend is
+        raise ApiFout('Dit document is nog niet door iedereen getekend. Klik op Vernieuwen om de stand op te halen.')
     _bijwerken(did, lambda r: {**r, 'archived': None, 'archiving': None} if r else None)
     rec = _archiveren(did, _wie(c))
     return {'item': _vorm(rec) if rec else None}

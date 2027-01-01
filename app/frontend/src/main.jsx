@@ -7,6 +7,7 @@ import './styles.css';
 import './ontwerp.css';   // v2.158: nieuwe opmaak zonder cascade-laag, gaat altijd over styles.css (@layer oud) heen
 import './tooltip.js';
 import './schrijfhulp.js';
+import './klembord.js';
 import App from './App.jsx';
 
 createRoot(document.getElementById('root')).render(<StrictMode><App /></StrictMode>);

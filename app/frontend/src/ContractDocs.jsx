@@ -39,12 +39,13 @@ export async function klantKiezenOfNieuw(titel, uitleg) {
 
 export function KlantKiezen({ close, titel = 'Contractdocumenten: klant kiezen', uitleg, nieuw = false }) {
   const [q, setQ] = useState('');
-  const [lijst, setLijst] = useState([]);
+  const [lijst, setLijst] = useState(null);   // null = nog niet gezocht of zoeken mislukt: dan nooit 'geen klant gevonden' (anders maak je hem dubbel aan)
   const t = useRef(null);
   useEffect(() => {
     clearTimeout(t.current);
-    if (q.trim().length < 2) { setLijst([]); return undefined; }
-    t.current = setTimeout(() => api('sd.bedrijven', { q: q.trim() }, { quiet: true }).then((r) => setLijst(r.companies || [])).catch(() => {}), 300);
+    setLijst(null);
+    if (q.trim().length < 2) return undefined;
+    t.current = setTimeout(() => api('sd.bedrijven', { q: q.trim() }, { quiet: true }).then((r) => setLijst(r.companies || [])).catch((e) => toast(`Klanten zoeken lukte niet: ${e.message}`, 'e')), 300);
     return () => clearTimeout(t.current);
   }, [q]);
   return (
@@ -53,8 +54,8 @@ export function KlantKiezen({ close, titel = 'Contractdocumenten: klant kiezen',
       <div className="hint" style={{ marginTop: 0 }}>{uitleg || <>Voor welke klant maak je de NDA, verwerkersovereenkomst en SLA? Nieuwe klant? Klik op <b>Nieuwe klant</b>: die wordt eerst in Autotask aangemaakt.</>}</div>
       <div className="ts-zoek"><Search size={14} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek klant in Autotask..." /></div>
       <div className="list" style={{ maxHeight: 320, marginTop: 8 }}>
-        {lijst.map((c) => <div key={c.id} className="li" onClick={() => close(c)}><span className="m"><b>{c.name}</b></span></div>)}
-        {q.trim().length >= 2 && !lijst.length && <div className="hint" style={{ padding: 10 }}>Geen klant gevonden.{nieuw ? ' Maak hem aan met Nieuwe klant.' : ''}</div>}
+        {(lijst || []).map((c) => <div key={c.id} className="li" onClick={() => close(c)}><span className="m"><b>{c.name}</b></span></div>)}
+        {lijst && !lijst.length && <div className="hint" style={{ padding: 10 }}>Geen klant gevonden.{nieuw ? ' Maak hem aan met Nieuwe klant.' : ''}</div>}
       </div>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         {nieuw && <Btn v="p" icon={Plus} onClick={() => close({ nieuw: true, naam: q.trim() })}>Nieuwe klant{q.trim() ? `: ${q.trim()}` : ''}</Btn>}</div>
@@ -65,7 +66,7 @@ export function KlantKiezen({ close, titel = 'Contractdocumenten: klant kiezen',
 export function ContractDocsKaart({ o }) {
   const [s, setS] = useState(null);
   const [gen, setGen] = useState(0);
-  const laad = () => { setGen((g) => g + 1); if (o.companyId) api('sa.docs.lees', { companyId: o.companyId, opportunityId: o.id }, { quiet: true }).then(setS).catch(() => setS({ error: true })); };
+  const laad = () => { setGen((g) => g + 1); if (o.companyId) api('sa.docs.lees', { companyId: o.companyId, opportunityId: o.id }, { quiet: true }).then(setS).catch((e) => setS({ error: e.message })); };
   useEffect(laad, [o.companyId]);
   if (!o.companyId) return null;
   const laatst = s?.history?.[0];
@@ -77,7 +78,7 @@ export function ContractDocsKaart({ o }) {
         <Btn s v="p" style={{ marginLeft: 'auto' }} onClick={open}>{laatst ? 'Bekijken / opnieuw maken' : 'Documenten maken'}</Btn>
       </div>
       <div className="hint" style={{ marginTop: 6 }}>NDA, verwerkersovereenkomst en SLA, specifiek voor {o.company}. Alle versies en de stand van ondertekenen: Sales &gt; Contractdocumenten.</div>
-      {!s ? <div className="hint">Laden...</div> : s.error ? null : (
+      {!s ? <div className="hint">Laden...</div> : s.error ? <Msg kind="warn">De stand kon niet worden opgehaald: {s.error}</Msg> : (
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           {(s.docs || []).filter(contractdoc).map((d) => s.signed?.[d.key] ? <Chip key={d.key} k="g">{DOC_KORT[d.key]} getekend</Chip>
             : laatst?.docs?.includes(d.key) ? <Chip key={d.key} k="b">{DOC_KORT[d.key]} gemaakt</Chip> : <Chip key={d.key}>{DOC_KORT[d.key]} nog niet</Chip>)}
@@ -494,17 +495,26 @@ const tijd = (s) => (s ? `${datumNl(s)} ${String(s).slice(11, 16)}`.trim() : '')
 
 // Per document: stand (Signify automatisch, anders de laatste handmatige of e-mailstatus), de hele historie en de acties
 // herinnering / opnieuw versturen / status bijwerken. staat = docState uit sa.docs.lees of sa.docs.overzicht.
-export function DocStatus({ companyId, company, opportunityId, staat, docs, namen = DOC_KORT, herlaad, compact }) {
+export function DocStatus({ companyId, company, opportunityId, staat, docs, namen = DOC_KORT, herlaad, compact, aanvullen }) {
   const [open, setOpen] = useState({});
   const lijst = (docs || Object.keys(staat || {})).filter((k) => staat?.[k] || !compact);
   if (!lijst.length) return null;
-  const metGegevens = async (fn) => {
+  // Ontbreekt er nog iets in dit document, dan eerst dat aanvullen: anders schrijf je een hele mail en weigert het versturen pas daarna
+  const metGegevens = async (k, fn) => {
     const s = await api('sa.docs.lees', { companyId, opportunityId }).catch((e) => { toast(e.message, 'e'); return null; });
+    const mist = (s?.missing || []).filter((m) => m.docs.includes(k));
+    if (mist.length) {
+      if (await ask(`In dit document ontbreekt nog:\n${mist.map((m) => `- ${m.label}`).join('\n')}\n\nVul dit eerst aan; daarna kun je het versturen.`, 'Nu aanvullen', false, 'Nog niet compleet')) {
+        await (aanvullen || contractDocs)({ companyId, company, opportunityId });   // de offerte heeft een eigen venster
+        if (herlaad) herlaad();
+      }
+      return;
+    }
     if (s) { const r = await fn(s); if (r && herlaad) herlaad(); }
   };
-  const perMail = (k, reminder) => metGegevens((s) => openModal((close) => <MailVersturen companyId={companyId} company={company} opportunityId={opportunityId}
+  const perMail = (k, reminder) => metGegevens(k, (s) => openModal((close) => <MailVersturen companyId={companyId} company={company} opportunityId={opportunityId}
     data={s.data} docs={[k]} docNamen={namen} reminder={reminder} close={close} />, { xl: true }));
-  const viaSignify = (k, st) => metGegevens((s) => openModal((close) => <SignifyVersturen companyId={companyId} company={company} opportunityId={opportunityId}
+  const viaSignify = (k, st) => metGegevens(k, (s) => openModal((close) => <SignifyVersturen companyId={companyId} company={company} opportunityId={opportunityId}
     data={s.data} docs={[k]} docNamen={namen} replaces={st?.via === 'signify' && st?.state === 'wacht' ? st.envelope : null} close={close} />, { xl: true }));
   const herinnerSignify = async (st) => {
     const r = await act('sa.sign.herinneren', { documentId: st.envelope }, { msg: 'Herinnering sturen...' });

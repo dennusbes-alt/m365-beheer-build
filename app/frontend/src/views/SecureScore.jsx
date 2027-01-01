@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Camera, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, LayoutTemplate, RefreshCw, RotateCcw, ShieldCheck, ShieldHalf, Wand, XCircle, Zap } from 'lucide-react';
 import { act, api } from '../api.js';
+import { metKlantlogin } from '../klantlogin.js';
 import { Msg, ask, openModal, toast } from '../overlays.jsx';
 import { FortifyUitleg } from '../Siem.jsx';
 import { Btn, Card, Chip, Loading, SearchBox, Tabs, csv, datum, useFilter, MeerMenu } from '../ui.jsx';
@@ -89,7 +90,7 @@ export default function SecureScore() {
     const tekst = acties.map((a) => `• ${a.title} (+${a.gainPct.toFixed(1)}%)\n  Wat verandert: ${a.fix.what}\n  Negatieve impact: ${a.fix.impact}`).join('\n\n');
     if (!await ask(`${acties.length === 1 ? 'Deze aanpassing' : `Deze ${acties.length} aanpassingen`} direct doorvoeren bij de klant?\n\n${tekst}\n\nMicrosoft werkt de Secure Score binnen 24-48 uur bij.`,
       'Toepassen', true, 'Secure Score verhogen')) return;
-    for (const a of acties) await act('ss.apply', { id: a.id }, { msg: `${a.title} toepassen...` });
+    for (const a of acties) await metKlantlogin('ss.apply', { id: a.id }, { msg: `${a.title} toepassen...` });
     setKies([]);
     laad(true);
   };
@@ -101,14 +102,14 @@ export default function SecureScore() {
   };
   const viaFortify = async (acties) => {
     const tekst = acties.map((a) => `• ${a.title} (+${a.gainPct.toFixed(1)}%)\n  Impact voor gebruikers: ${IMPACT[a.userImpact]?.[0] || a.userImpact || 'onbekend'}. ${a.fix ? a.fix.impact : a.impactNl || ''}`).join('\n\n');
-    portaal(fk.actionsUrl);
+    if (!await portaal(fk.actionsUrl)) return;
     if (!await ask(`Fortify is geopend bij ${fk.customer} (${fk.platformName}).\n\nZoek in Fortify > Actions ${acties.length === 1 ? 'deze actie' : 'deze acties'}, lees de User Impact en klik Apply Action:\n\n${tekst}\n\nGedaan? Dan legt de app vast dat ${acties.length === 1 ? 'hij' : 'ze'} via Fortify ${acties.length === 1 ? 'is' : 'zijn'} toegepast. Microsoft bevestigt het binnen 24-48 uur.`,
       'Toegepast in Fortify', false, 'Via Fortify toepassen')) return;
     if (await fortLog(acties, 'apply')) toast('Vastgelegd. De Secure Score bevestigt het binnen 24-48 uur.', 'g');
   };
   const negeren = async (acties) => {
     const note = await openModal((close) => <FortifyNegeren acties={acties} close={close} />, { wide: true });
-    if (note && await fortLog(acties, 'dismiss', note)) portaal(fk.actionsUrl);
+    if (note && await portaal(fk.actionsUrl)) await fortLog(acties, 'dismiss', note);   // opent Fortify niet, dan ook niets vastleggen
   };
   const heleScore = async () => {
     const open_ = d.actions.filter((a) => !a.done && a.state === 'Default' && !reg[a.id]);
@@ -117,7 +118,7 @@ export default function SecureScore() {
       + `Zo doe je het veilig:\n1. Maak eerst een Snapshot (Fortify > Snapshots), dan kun je terug.\n2. Informeer de klant: ${zwaar.length} acties hebben gemiddelde of hoge impact voor gebruikers (o.a. ${zwaar.slice(0, 3).map((a) => a.title).join('; ') || '-'}).\n`
       + `3. Fortify > Templates: pas de vaste Justdata-template toe op deze klant, of kies in Actions alles voor deze klant en klik Apply Action.\n4. Acties die je bewust niet doet: Dismiss met reden (en hier 'In Fortify negeren').\n5. Controleer over 1-2 dagen deze Secure Score.\n\nNa het klikken opent Fortify bij Templates en legt de app de open acties vast als 'via Fortify-template'.`,
       'Templates openen en vastleggen', false, 'Hele Secure Score via Fortify')) return;
-    portaal(fk.templatesUrl);
+    if (!await portaal(fk.templatesUrl)) return;
     if (open_.length && await fortLog(open_, 'template')) toast('Vastgelegd. Wat Microsoft na 1-2 dagen nog niet als voltooid ziet, krijgt een oranje label.', 'g');
   };
   const export_ = () => csv('secure-score-acties.csv', [['Actie', 'Categorie', 'Punten', 'Max', 'Winst %', 'Impact gebruikers', 'Werk', 'Direct toe te passen', 'Negatieve impact'],
@@ -151,7 +152,8 @@ export default function SecureScore() {
         </div>
         <FortifyUitleg kort />
       </div>}
-      {fk && !fort && fk.configured && fk.canLink && <Msg kind="info">Heeft deze klant Kaseya SIEM of SaaS Alerts? Dan kan de Secure Score ook via Fortify. De app vond deze klant niet in die platforms; koppel hem onder Bewaking &gt; Kaseya SIEM &gt; Fortify en Secure Score &gt; Koppelen.</Msg>}
+      {fk && !fort && fk.problem && <Msg kind="warn">Fortify voor deze klant kon niet worden bepaald: {fk.problem}</Msg>}
+      {fk && !fort && !fk.problem && fk.configured && fk.canLink && <Msg kind="info">Heeft deze klant Kaseya SIEM of SaaS Alerts? Dan kan de Secure Score ook via Fortify. De app vond deze klant niet in die platforms; koppel hem onder Bewaking &gt; Kaseya SIEM &gt; Fortify en Secure Score &gt; Koppelen.</Msg>}
 
       <Card title="Acties" icon={ShieldCheck} right={<div className="btns">
         <Btn s onClick={export_}>CSV</Btn>

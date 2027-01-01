@@ -17,6 +17,20 @@ def _s(v) -> str:
     return '' if v is None else str(v)
 
 
+def prioriteit(c: Ctx, regel: str, v, nieuw: bool) -> int:
+    """Prioriteit van een regel ('TransportRule', 'AntiPhishRule', ...) vooraf nakijken: Microsoft weigert een te hoog getal in het Engels."""
+    try:
+        n = int(str(v).strip())
+    except ValueError:
+        raise ApiFout('Vul bij prioriteit een heel getal in.')
+    aantal = len(c.x.run(f'Get-{regel}'))
+    hoogste = aantal if nieuw else max(aantal - 1, 0)
+    if not 0 <= n <= hoogste:
+        raise ApiFout(f'Prioriteit {n} kan niet. ' + (f'Kies 0 (hoogste) t/m {hoogste}' if hoogste else 'Alleen 0 kan: er zijn geen andere regels')
+                      + (', of laat het veld leeg.' if nieuw else '.'))
+    return n
+
+
 def _lijst(v) -> list[str]:
     if isinstance(v, list):
         return [str(x) for x in v if str(x).strip()]
@@ -214,7 +228,7 @@ def rules_create(c: Ctx, b: dict) -> dict:
     if b.get('stop'):
         p['StopRuleProcessing'] = True
     if b.get('priority') not in (None, ''):
-        p['Priority'] = int(b['priority'])
+        p['Priority'] = prioriteit(c, 'TransportRule', b['priority'], True)
     if b.get('comments'):
         p['Comments'] = str(b['comments'])
     if not any(k in p for k in (*[v[0] for v in ACTIES.values()], 'ApplyHtmlDisclaimerText', 'DeleteMessage')):
@@ -231,7 +245,7 @@ def rules_set(c: Ctx, b: dict) -> dict:
         c.x.run('Enable-TransportRule' if b['enabled'] else 'Disable-TransportRule', Identity=rid)
         c.L(f"Regel {'ingeschakeld' if b['enabled'] else 'uitgeschakeld'}.")
     if b.get('priority') not in (None, ''):
-        c.x.run('Set-TransportRule', Identity=rid, Priority=int(b['priority']))
+        c.x.run('Set-TransportRule', Identity=rid, Priority=prioriteit(c, 'TransportRule', b['priority'], False))
         c.L(f"Prioriteit gewijzigd naar {b['priority']}.")
     return {}
 
@@ -240,7 +254,7 @@ def rules_set(c: Ctx, b: dict) -> dict:
 def rules_delete(c: Ctx, b: dict) -> dict:
     for rid in b.get('ids') or [b.get('id')]:
         try:
-            c.x.run('Remove-TransportRule', Identity=rid)
+            c.x.run('Remove-TransportRule', Identity=rid, Confirm=False)
             c.L(f'Regel verwijderd: {rid}')
         except ApiFout as e:
             c.L(f'FOUT {rid}: {e}')
@@ -267,9 +281,15 @@ def connectors_create(c: Ctx, b: dict) -> dict:
     naam = str(b.get('name') or '').strip()
     if not naam:
         raise ApiFout('Geef de connector een naam.')
+    eigen = b.get('type') == 'OnPremises'
+    if b.get('dir') == 'Uitgaand':   # Microsoft weigert deze anders met een Engelse melding
+        if eigen and not _lijst(b.get('smarthosts')):
+            raise ApiFout('Vul de eigen mailserver (smarthost) in waar de e-mail naartoe moet.')
+    elif eigen and not _lijst(b.get('ips')):
+        raise ApiFout('Vul de IP-adressen van de eigen mailserver in; daaraan herkent Exchange die server.')
     if b.get('dir') == 'Uitgaand':
         p = {'Name': naam, 'ConnectorType': b.get('type') or 'Partner', 'Enabled': bool(b.get('enabled', True)),
-             'RecipientDomains': _lijst(b.get('domains')) or None, 'Comment': b.get('comment') or None}
+             'RecipientDomains': _lijst(b.get('domains')) or ['*'], 'Comment': b.get('comment') or None}
         hosts = _lijst(b.get('smarthosts'))
         if hosts:
             p.update(SmartHosts=hosts, UseMXRecord=False)
@@ -301,7 +321,7 @@ def connectors_set(c: Ctx, b: dict) -> dict:
 @api('connectors.delete')
 def connectors_delete(c: Ctx, b: dict) -> dict:
     cmd = 'Remove-OutboundConnector' if b.get('dir') == 'Uitgaand' else 'Remove-InboundConnector'
-    c.x.run(cmd, Identity=b['id'])
+    c.x.run(cmd, Identity=b['id'], Confirm=False)
     c.L('Connector verwijderd.')
     return {}
 
@@ -436,12 +456,8 @@ def quar_release(c: Ctx, b: dict) -> dict:
                 c.x.run('New-TenantAllowBlockListItems', ListType='Sender', Entries=afz, Allow=True, RemoveAfter=45,
                         Notes='Toegestaan bij vrijgeven uit quarantaine (Justdata beheer)')
                 toegestaan = afz
-            except ApiFout as e:
-                try:
-                    c.x.run('New-TenantAllowBlockListItems', ListType='Sender', Entries=afz, Allow=True, NoExpiration=True)
-                    toegestaan = afz
-                except ApiFout as e2:
-                    fout.append(f'Vrijgegeven, maar de afzender kon niet worden toegestaan: {str(e2 or e)[:200]}')
+            except ApiFout as e:   # zonder einddatum toestaan mag bij afzenders niet van Microsoft: dus geen tweede poging
+                fout.append(f'Vrijgegeven, maar de afzender kon niet worden toegestaan: {str(e)[:200]}')
     if ok:
         c.L(f'{ok} bericht(en) vrijgegeven uit quarantaine' + (' (afzender voortaan toegestaan)' if b.get('allowSender') and (toegestaan or not zonder_extra) else '') + '.')
     if fout and not ok:
@@ -464,4 +480,4 @@ def quar_delete(c: Ctx, b: dict) -> dict:
     if fout and not ok:
         raise ApiFout(fout[0])
     c.L(f'{ok} bericht(en) uit quarantaine verwijderd.')
-    return {'ok': ok, 'failed': len(fout)}
+    return {'ok': ok, 'failed': len(fout), 'errors': fout[:5]}

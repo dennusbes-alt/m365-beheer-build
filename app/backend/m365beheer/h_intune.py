@@ -9,6 +9,7 @@ GDAP-rol bij de klant: Intune Administrator.
 from __future__ import annotations
 
 import logging
+import time
 
 import requests
 
@@ -289,9 +290,10 @@ def in_store_search(c: Ctx, b: dict) -> dict:
     try:
         r = requests.post('https://storeedgefd.dsx.mp.microsoft.com/v9.0/manifestSearch', timeout=20,
                           json={'Query': {'KeyWord': q, 'MatchType': 'Substring'}})
+        r.raise_for_status()
         data = (r.json() or {}).get('Data') or []
-    except (requests.exceptions.RequestException, ValueError) as e:
-        raise ApiFout(f'Microsoft Store niet bereikbaar: {type(e).__name__}') from None
+    except (requests.exceptions.RequestException, ValueError, AttributeError) as e:
+        raise ApiFout(f'De Microsoft Store is nu niet bereikbaar. Probeer het zo opnieuw. ({type(e).__name__})') from None
     return {'results': [{'id': d.get('PackageIdentifier'), 'name': d.get('PackageName'), 'publisher': d.get('Publisher')} for d in data[:30] if d.get('PackageIdentifier')]}
 
 
@@ -302,8 +304,8 @@ def _office_product(c: Ctx) -> str:
     return p[0].lower() + p[1:]
 
 
-def app_toewijzen(c: Ctx, aid: str, naam: str, doelen: list) -> None:
-    """Een (net toegevoegde) app toewijzen. Intune staat dat pas toe als de app is gepubliceerd; dat duurt soms een minuut (v2.169.4)."""
+def wacht_op_publicatie(c: Ctx, aid: str) -> None:
+    """Intune staat toewijzen pas toe als een nieuwe app is gepubliceerd; dat duurt soms een minuut (v2.169.4)."""
     for _ in range(45):
         try:
             if (c.g.get(f'{BETA}/deviceAppManagement/mobileApps/{aid}') or {}).get('publishingState') in ('published', None):
@@ -312,6 +314,11 @@ def app_toewijzen(c: Ctx, aid: str, naam: str, doelen: list) -> None:
             if e.status != 404:   # net gemaakt: nog niet overal bekend
                 raise _fout(e) from e
         time.sleep(2)
+
+
+def app_toewijzen(c: Ctx, aid: str, naam: str, doelen: list) -> None:
+    """Een (net toegevoegde) app toewijzen zodra hij is gepubliceerd."""
+    wacht_op_publicatie(c, aid)
     for i in range(6):
         try:
             in_app_assign(c, {'id': aid, 'name': naam, 'assignments': doelen})
@@ -449,9 +456,14 @@ ESP_VELDEN = {'showInstallationProgress', 'blockDeviceSetupRetryByUser', 'allowD
 
 @api('in.whfb.set')
 def in_whfb_set(c: Ctx, b: dict) -> dict:
-    v = {k: b['values'][k] for k in WHFB_VELDEN if k in (b.get('values') or {})}
-    if v.get('pinMinimumLength') and int(v['pinMinimumLength']) < 4:
-        raise ApiFout('De pincode moet minimaal 4 tekens zijn.')
+    v = {k: b['values'][k] for k in WHFB_VELDEN if (b.get('values') or {}).get(k) is not None}   # wat Microsoft leeg teruggaf niet als leeg terugsturen
+    for k, standaard in (('pinMinimumLength', 6), ('pinMaximumLength', 127)):   # leeg gemaakt getal: het scherm toont dan de standaard
+        if k in v:
+            v[k] = int(v[k] or standaard)
+            if not 4 <= v[k] <= 127:
+                raise ApiFout('De pincode moet 4 tot 127 tekens zijn.')
+    if v.get('pinMinimumLength', 4) > v.get('pinMaximumLength', 127):
+        raise ApiFout('De minimale pinlengte is groter dan de maximale.')
     _patch_conf(c, b['id'], '#microsoft.graph.deviceEnrollmentWindowsHelloForBusinessConfiguration', v)
     c.L('Windows Hello for Business bijgewerkt: ' + {'enabled': 'ingeschakeld', 'disabled': 'uitgeschakeld', 'notConfigured': 'niet geconfigureerd'}.get(v.get('state'), 'instellingen gewijzigd') + '.')
     return {}
@@ -459,7 +471,9 @@ def in_whfb_set(c: Ctx, b: dict) -> dict:
 
 @api('in.esp.set')
 def in_esp_set(c: Ctx, b: dict) -> dict:
-    v = {k: b['values'][k] for k in ESP_VELDEN if k in (b.get('values') or {})}
+    v = {k: b['values'][k] for k in ESP_VELDEN if (b.get('values') or {}).get(k) is not None}
+    if 'installProgressTimeoutInMinutes' in v:
+        v['installProgressTimeoutInMinutes'] = int(v['installProgressTimeoutInMinutes'] or 60)   # leeg gemaakt: het scherm toont dan 60
     _patch_conf(c, b['id'], '#microsoft.graph.windows10EnrollmentCompletionPageConfiguration', v)
     c.L(f"Inschrijvingsstatuspagina '{b.get('name', '')}' bijgewerkt.")
     return {}
@@ -525,7 +539,14 @@ def in_android_create(c: Ctx, b: dict) -> dict:
         p = c.g.post(BETA + '/deviceManagement/androidDeviceOwnerEnrollmentProfiles',
                      {'displayName': b.get('name') or ANDROID_MODUS[modus], 'description': b.get('description') or '', 'enrollmentMode': modus,
                       'enrollmentTokenType': 'default'})
-        c.g.post(f"{BETA}/deviceManagement/androidDeviceOwnerEnrollmentProfiles/{p['id']}/createToken", {'tokenValidityInSeconds': int(b.get('days') or 90) * 86400})
+        try:
+            c.g.post(f"{BETA}/deviceManagement/androidDeviceOwnerEnrollmentProfiles/{p['id']}/createToken", {'tokenValidityInSeconds': int(b.get('days') or 90) * 86400})
+        except ApiFout:   # zonder token is het profiel niet te gebruiken: niet half laten staan, anders komt er bij elke poging een bij
+            try:
+                c.g.delete(f"{BETA}/deviceManagement/androidDeviceOwnerEnrollmentProfiles/{p['id']}")
+            except ApiFout as e:
+                c.L(f"FOUT Het Android-profiel '{p.get('displayName') or ANDROID_MODUS[modus]}' is zonder token blijven staan; verwijder het zelf. {str(e)[:150]}")
+            raise
     except ApiFout as e:
         raise _fout(e)
     c.L(f"Android-inschrijvingsprofiel '{b.get('name') or ANDROID_MODUS[modus]}' aangemaakt.")

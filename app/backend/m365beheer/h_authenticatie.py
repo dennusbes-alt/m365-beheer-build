@@ -1,6 +1,8 @@
 """Authenticatiemethoden: beleid per methode (aan/uit, groepen) en selfservice-wachtwoordherstel (SSPR)."""
 from __future__ import annotations
 
+import re
+
 from .clients import ApiFout, parallel
 from .context import Ctx, api
 
@@ -113,21 +115,47 @@ def _merksite(host: str) -> bool:
     return False
 
 
-@api('open.url')
-def open_url(c: Ctx, b: dict) -> dict:
-    """Een Microsoft-beheerpagina openen in de standaardbrowser (alleen Microsoft-domeinen)."""
-    import webbrowser
+def _portaal_host(c: Ctx, host: str) -> bool:
+    """Het portaaladres van Kaseya SIEM / SaaS Alerts dat de app-beheerder zelf instelde: precies die host, geen subdomeinen."""
     from urllib.parse import urlparse
-    url = str(b.get('url') or '')
-    u = urlparse(url)
-    host = (u.hostname or '').lower()
+    try:
+        from .h_backup import _zet_auth
+        from .h_siem import _koppeling
+        _zet_auth(c)
+        return bool(host) and any((urlparse(str(sl.get('portal') or '')).hostname or '').lower() == host for sl in _koppeling().values())
+    except Exception:  # noqa: BLE001 - instellingen niet te lezen: dan alleen de vaste lijst
+        return False
+
+
+def url_toegestaan(c: Ctx, url: str) -> bool:
+    """Mag de app deze link openen? Alleen https, en de host staat exact in de lijst of is een echt subdomein van een bekende dienst."""
+    from urllib.parse import urlparse
+    try:
+        u = urlparse(url)
+        host = (u.hostname or '').lower()
+    except ValueError:
+        return False
+    if u.scheme != 'https' or not host or '@' in u.netloc or '\\' in u.netloc:   # '@' en '\\' laten een ander adres zien dan er opent
+        return False
     toegestaan = {'portal.azure.com', 'entra.microsoft.com', 'admin.microsoft.com', 'security.microsoft.com', 'admin.exchange.microsoft.com',
                   'partner.microsoft.com', 'intune.microsoft.com', 'endpoint.microsoft.com', 'purview.microsoft.com',
                   'compliance.microsoft.com', 'learn.microsoft.com', 'unifi.ui.com', 'kubus.justdata.nl',
-                  'identity.apple.com', 'business.apple.com'}
+                  'identity.apple.com', 'business.apple.com', 'postnl.nl', 'gls-group.com', 'dpdgroup.com', 'www.dpdgroup.com'}
+    # Toestemmingslink van Microsoft voor een app bij de klant (migraties, mappen): alleen die ene pagina, niet heel de aanmeldsite
+    if host == 'login.microsoftonline.com':
+        return bool(re.fullmatch(r'/[0-9a-zA-Z.-]+(/v2\.0)?/adminconsent', u.path))
     # Servicedesk: tickets in Autotask en kennisdocumenten in IT Glue
-    if u.scheme != 'https' or not (host in toegestaan or host.endswith(('.sharepoint.com', '.autotask.net', '.itglue.com', '.centrastage.net', '.datto.com', '.infocyte.com', '.dattobackup.com', '.backup.net', '.inkyphishfence.com', '.backupify.com', '.signifyapp.com', 'postnl.nl', '.postnl.nl', '.dhl.com', '.dhl.nl', '.dhl.de', '.dpd.nl', '.dpd.com', '.ups.com', '.gls-info.nl', '.gls-group.eu', '.gls-group.com', '.fedex.com', '.trunkrs.nl', '.budbee.com', '.dhlparcel.nl', '.dhlecommerce.nl', '.sendcloud.sc', '.sendcloud.com', '.myparcel.me', '.myparcel.nl'))):
-        if u.scheme != 'https' or not _merksite(host):
-            raise ApiFout('Deze link mag de app niet openen.')
-    webbrowser.open(url)
+    return (host in toegestaan or host.endswith(('.sharepoint.com', '.autotask.net', '.itglue.com', '.centrastage.net', '.datto.com', '.infocyte.com', '.dattobackup.com', '.backup.net', '.inkyphishfence.com', '.backupify.com', '.signifyapp.com', '.kaseyasiem.com', '.saasalerts.com', '.postnl.nl', '.dhl.com', '.dhl.nl', '.dhl.de', '.dpd.nl', '.dpd.com', '.ups.com', '.gls-info.nl', '.gls-group.eu', '.gls-group.com', '.fedex.com', '.trunkrs.nl', '.budbee.com', '.dhlparcel.nl', '.dhlecommerce.nl', '.sendcloud.sc', '.sendcloud.com', '.myparcel.me', '.myparcel.nl'))
+            or _merksite(host) or _portaal_host(c, host))
+
+
+@api('open.url')
+def open_url(c: Ctx, b: dict) -> dict:
+    """Een beheerpagina openen in de standaardbrowser (alleen bekende diensten, zie url_toegestaan)."""
+    import webbrowser
+    url = str(b.get('url') or '')
+    if not url_toegestaan(c, url):
+        raise ApiFout('Deze link mag de app niet openen.')
+    if webbrowser.open(url) is False:
+        raise ApiFout('De browser kon niet worden geopend. Open de pagina zelf in je browser.')
     return {}

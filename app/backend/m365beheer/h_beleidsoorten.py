@@ -218,6 +218,11 @@ def _app_noot(x: dict) -> tuple[str, bool]:
 
 
 class Apps(GraphCol):
+    def na_zet(self, c, item, pad, pid, nm, bestond):
+        if not bestond and item.get('assign') and nm.assign:   # een nieuwe app is pas toe te wijzen als Intune hem heeft gepubliceerd
+            from .h_intune import wacht_op_publicatie
+            wacht_op_publicatie(c, pid)
+
     def zoek(self, lijst, item):
         t = item['body'].get('@odata.type')
         return next((x for x in lijst if self.naam(x) == item['name'] and x.get('@odata.type') == t), None)
@@ -587,6 +592,8 @@ class Cmdlets(Soort):
     def neutraal(self, c, x, ids, nm, w, item):
         dom = _domeinen(c)
         item['body'] = _ps_schoon(x, dom, w)
+        if self.key == 'pret' and x.get('Enabled') is False:   # staat uit: bij de doelklant ook uit, anders gaat het daar meteen bewaren of wissen
+            item['body']['Enabled'] = False
         item['default'] = bool(x.get('IsDefault'))
         item['srcname'] = self.naam(x)
         item['state'] = str(x.get('State') or '')
@@ -650,6 +657,8 @@ class Cmdlets(Soort):
                     if eigen is None:
                         eigen = [str(d.get('DomainName') or d.get('Name')) for d in run('Get-AcceptedDomain') or [] if d.get('DomainName') or d.get('Name')]
                     rp[k] = sorted({*[d for d in rp[k] if d != '@eigen'], *eigen})
+            if self.key == 'pdlp' and str(r.get('state') or '').lower() == 'disabled':   # geen Disable-cmdlet voor DLP-regels: als parameter meegeven
+                rp['Disabled'] = True
             rnaam = r['name'] if item['name'] == item.get('srcname', item['name']) else f"{r['name']} (kopie)"
             oud = next((x for x in bestaand if x.get('Name') == rnaam), None) or (bestaand[0] if len(bestaand) == 1 and len(item['rules']) == 1 else None)
             if oud:

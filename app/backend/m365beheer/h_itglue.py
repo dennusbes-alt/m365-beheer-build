@@ -85,6 +85,8 @@ def _req(methode: str, pad: str, params=None, body=None, sleutel: str | None = N
         try:
             r = _S.request(methode, url, params=params, json=body, headers=h, timeout=60)
         except requests.exceptions.RequestException as e:
+            if methode == 'POST' and not isinstance(e, requests.exceptions.ConnectTimeout):   # kan al verwerkt zijn: nooit een tweede document maken
+                raise ApiFout(f'IT Glue gaf geen antwoord ({type(e).__name__}). Misschien staat het er wel: kijk eerst in IT Glue voordat je het opnieuw doet.') from None
             if poging == 3:
                 raise ApiFout(f'IT Glue niet bereikbaar: {type(e).__name__}') from None
             time.sleep(1 + poging)
@@ -202,6 +204,8 @@ def ophalen_index() -> dict:
     # De lijst geeft titel en (bij oudere documenten) de inhoud; nieuwere documenten bestaan uit secties: daarvan telt de titel.
     from .h_itgluemap import map_ids
 
+    from .h_docklant import in_mappen
+
     def docs_van(o):
         try:
             uit = [d for d in _alle(f"/organizations/{o['id']}/relationships/documents", {'filter[document_folder_id]': 'null', 'filter[archived]': 'false'}, 5000)]
@@ -209,6 +213,8 @@ def ophalen_index() -> dict:
             log.info('IT Glue-documenten van %s: %s', o['name'], e)
             return []
         gezien = {str(d['id']) for d in uit}
+        if in_mappen(uit):   # IT Glue gaf meteen ook alles uit de mappen: niet nog eens per map vragen
+            return uit
         for fid in map_ids(o['id']):   # v2.116: ook de documenten in de vaste mappen (en projectmappen) van de app
             try:
                 for d in _alle(f"/organizations/{o['id']}/relationships/documents", {'filter[document_folder_id]': fid, 'filter[archived]': 'false'}, 2000):
@@ -362,16 +368,64 @@ def orgs_snel() -> list[dict]:
     return lijst
 
 
-def _organisatie(naam: str) -> dict | None:
+ORG_KOPPELING = 'itglue-orgkoppeling'   # {klantnaam (kleine letters): organisatie-id}: met de hand gekozen, gedeeld
+
+
+class GeenOrg(ApiFout):
+    """Geen of meer dan een IT Glue-organisatie bij deze klantnaam: de gebruiker moet kiezen (zie org_keuze)."""
+    def __init__(self, naam: str, lijken: list[dict]):
+        self.naam = naam
+        namen = ', '.join(o['name'] for o in lijken[:4])
+        super().__init__(f"Er zijn meer IT Glue-organisaties die op '{naam}' lijken ({namen}). Kies de juiste; de app gokt niet." if lijken
+                         else f"Geen IT Glue-organisatie gevonden voor '{naam}'. De naam in IT Glue moet gelijk zijn aan die in Autotask.")
+
+
+def _kandidaten(naam: str) -> list[dict]:
+    """Organisaties bij deze naam: de eerder gekozen koppeling, anders precies dezelfde naam, anders alles wat erop lijkt."""
     from .h_klantrapport import _zelfde
+    n = str(naam or '').strip().lower()
+    if not n:
+        return []
     orgs = orgs_snel()
-    return next((o for o in orgs if o['name'].strip().lower() == naam.strip().lower()), None) or next((o for o in orgs if _zelfde(o['name'], naam)), None)
+    vast = str(GEDEELD.lees_json(ORG_KOPPELING, 300).get(n) or '')
+    return ([o for o in orgs if vast and str(o['id']) == vast] or [o for o in orgs if o['name'].strip().lower() == n]
+            or [o for o in orgs if _zelfde(o['name'], naam)])
+
+
+def _organisatie(naam: str) -> dict | None:
+    """De IT Glue-organisatie van deze klant, alleen als het er precies een is: nooit iets bij de verkeerde klant vastleggen."""
+    k = _kandidaten(naam)
+    return k[0] if len(k) == 1 else None
+
+
+def eis_organisatie(naam: str, org_id=None) -> dict:
+    """De organisatie, of GeenOrg. org_id = door de gebruiker gekozen: die keuze onthouden voor deze klantnaam."""
+    if org_id:
+        o = next((x for x in orgs_snel() if str(x['id']) == str(org_id)), None)
+        if not o:
+            raise ApiFout('De gekozen IT Glue-organisatie bestaat niet (meer). Kies opnieuw.')
+        n = str(naam or '').strip().lower()
+        if n and str((_organisatie(naam) or {}).get('id')) != str(o['id']):
+            from .h_afwijkingen import muteer
+            with _lock:
+                muteer(ORG_KOPPELING, lambda k: k.update({n: str(o['id'])}))
+        return o
+    o = _organisatie(naam)
+    if not o:
+        raise GeenOrg(str(naam or ''), _kandidaten(naam))
+    return o
+
+
+def org_keuze(e: GeenOrg) -> dict:
+    """Antwoord waarmee het scherm de gebruiker laat kiezen (OrgKiezen.jsx); daarna dezelfde aanroep met orgId."""
+    lijken = {str(o['id']) for o in _kandidaten(e.naam)}
+    return {'chooseOrg': True, 'company': e.naam, 'text': str(e),
+            'orgs': [{'id': str(o['id']), 'name': o['name'], 'match': str(o['id']) in lijken}
+                     for o in sorted(orgs_snel(), key=lambda o: (str(o['id']) not in lijken, o['name'].lower())) if o['name']]}
 
 
 def vastleggen(klant: str, titel: str, probleem: str, oplossing: str, ticket: str = '', trefwoorden: str = '') -> dict:
-    org = _organisatie(klant) if klant else None
-    if not org:
-        raise ApiFout(f"Geen IT Glue-organisatie gevonden voor '{klant}'. Controleer de naam in IT Glue (moet gelijk zijn aan die in Autotask).")
+    org = eis_organisatie(klant)
     from . import h_itgluemap as MAP
     try:   # v2.116: oplossingen uit tickets als document in 9. Servicedesk van de klant
         x = MAP.bewaar(org['id'], 'servicedesk', f'sd:{int(time.time() * 1000)}', titel,
@@ -393,10 +447,17 @@ def vastleggen(klant: str, titel: str, probleem: str, oplossing: str, ticket: st
 
 @api('ig.vastleggen')
 def ig_vastleggen(c: Ctx, b: dict) -> dict:
+    """{company, title, problem, solution, keywords, ticket, orgId?, kiezen?}: kiezen = geef bij geen of meer organisaties {chooseOrg, orgs} terug."""
     _zet_auth(c)
     titel, oplossing = str(b.get('title') or '').strip(), str(b.get('solution') or '').strip()
     if not titel or not oplossing:
         raise ApiFout('Vul een titel en de oplossing in.')
+    try:   # eerst de organisatie, dan pas nalezen: anders is het wachten voor niets
+        eis_organisatie(str(b.get('company') or ''), b.get('orgId'))
+    except GeenOrg as e:
+        if b.get('kiezen'):
+            return org_keuze(e)
+        raise
     from . import h_advies as AD
     from .h_kennis import nalezen
     if not AD.beschikbaar():

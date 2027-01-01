@@ -20,12 +20,13 @@ from datetime import date, datetime
 from . import h_pax8 as P
 from .clients import ApiFout
 from .context import Ctx, api
+from .h_afwijkingen import muteer
 from .h_backup import GEDEELD
-from .h_pax8inkoop import _alle_subs, _bedrijven_alle, _binnen_7_dagen, _eis, _fout, _ik, _logregel, _sub, _sub_vers
+from .h_pax8contract import BEZET_SEC, _toch_melden, autotask_bedrijf, pak, verwerken
+from .h_pax8inkoop import _alle_subs, _bedrijven_alle, _binnen_7_dagen, _eis, _fout, _ik, _logregel, _sub, _sub_vers, eis_beheer
 
 log = logging.getLogger('m365beheer')
 GEPLAND = 'pax8-gepland'
-_lock = threading.Lock()
 _UIT: dict = {'at': 0.0, 'busy': False}
 
 
@@ -91,7 +92,6 @@ def gebruik_erbij(c: Ctx, subs: list[dict]) -> None:
     licentie het meest gebruikt wordt (de klant weet dat vaak zelf niet). Lukt het niet (geen tenant, geen toegang), dan zonder."""
     from .h_licenties import _kern, _ms_licenties
     from .h_omgevingen import tenant_van
-    from .h_pax8contract import autotask_bedrijf
     per: dict = {}
     for s in subs:
         pid = s.get('companyId')
@@ -121,8 +121,9 @@ def gebruik_erbij(c: Ctx, subs: list[dict]) -> None:
 def px_inkoop_opzeg_uitvoeren(c: Ctx, b: dict) -> dict:
     """{items: [{id, mode: 'opzeggen'|'minder', qty?, when: 'nu'|'einde'|'JJJJ-MM-DD'}], ticketId?, requestId?, confirm}: per abonnement uitvoeren.
     Minderen buiten het 7-dagenvenster = geplande verlaging (direct na de verlenging uitgevoerd door de app)."""
-    from .h_pax8inkoop import _aanvraag_bijwerken, _aanvraag_vrij, px_inkoop_opzeggen, px_inkoop_wijzig
+    from .h_pax8inkoop import _aanvraag_na, _aanvraag_vrij, px_inkoop_opzeggen, px_inkoop_wijzig
     _eis(c)
+    eis_beheer(c)
     if not b.get('confirm'):
         raise ApiFout('Bevestig het opzeggen.')
     if b.get('requestId'):
@@ -156,19 +157,24 @@ def px_inkoop_opzeg_uitvoeren(c: Ctx, b: dict) -> dict:
         except ApiFout as e:
             uit.append({'id': sid, 'ok': False, 'text': f"{it.get('product') or sid}: {e}"})
     if b.get('requestId') and wat:   # licentieaanvraag (-N): het contract is hier al geregeld, afronden doet het niet nog eens
-        _aanvraag_bijwerken(c, str(b['requestId']), '', ' '.join(wat), ' '.join(x for x in contracten if x))
+        # lukte niet alles, dan blijft de aanvraag open voor de rest (anders stond hij op verwerkt)
+        let_op = _aanvraag_na(c, str(b['requestId']), ' '.join(wat), ' '.join(x for x in contracten if x), any(not x['ok'] for x in uit))
+        if let_op:
+            uit.append({'id': '', 'ok': False, 'text': let_op})
     return {'results': uit, 'what': ' '.join(wat)}
 
 
 def _plannen(c: Ctx, s: dict, n: int, ticket) -> str:
     naam, _ = _ik(c)
     eind = s.get('commitmentEnd') or ''
-    with _lock:
-        lijst = _gepland(True)
-        lijst = [x for x in lijst if not (x['id'] == s['id'] and not x.get('done'))]
+
+    def zet(lijst: list) -> None:
+        if any(x['id'] == s['id'] and not x.get('done') and _bezet(x) for x in lijst):
+            raise ApiFout('De app voert nu net een eerder klaargezette verlaging voor dit abonnement uit. Probeer het over een paar minuten opnieuw.')
+        lijst[:] = [x for x in lijst if not (x['id'] == s['id'] and not x.get('done'))][-399:]
         lijst.append({'id': s['id'], 'key': uuid.uuid4().hex[:8], 'companyId': s['companyId'], 'company': s['company'], 'product': s['product'], 'from': s['qty'], 'to': n,
                       'due': eind, 'by': naam, 'at': datetime.now().strftime('%Y-%m-%d %H:%M'), 'ticketId': ticket or None})
-        GEDEELD.schrijf_raw(GEPLAND, json.dumps(lijst[-400:]))
+    muteer(GEPLAND, zet, list)
     tekst = f"Pax8: {s['product']} bij {s['company']} van {s['qty']} naar {n} klaargezet; de app voert dit uit direct na de verlenging ({_nl(eind)})."
     _logregel(c, 'gepland', tekst, {'subscriptionId': s['id'], 'companyId': s['companyId'], 'company': s['company'], 'from': s['qty'], 'to': n, 'due': eind})
     return tekst
@@ -184,9 +190,16 @@ def px_inkoop_gepland(c: Ctx, b: dict) -> dict:
 @api('px.inkoop.gepland.weg')
 def px_inkoop_gepland_weg(c: Ctx, b: dict) -> dict:
     _eis(c)
-    with _lock:
-        lijst = [x for x in _gepland(True) if x.get('key') != b.get('key')]
-        GEDEELD.schrijf_raw(GEPLAND, json.dumps(lijst))
+    eis_beheer(c)
+
+    def weg(lijst: list) -> None:
+        x = next((x for x in lijst if x.get('key') == b.get('key')), None)
+        if not x or x.get('done'):
+            raise ApiFout('Deze verlaging staat niet meer klaar (al uitgevoerd of geannuleerd). Vernieuw de lijst.')
+        if _bezet(x):
+            raise ApiFout('De app geeft deze verlaging nu net door aan Pax8; annuleren kan niet meer. Vernieuw de lijst over een paar minuten.')
+        lijst.remove(x)
+    muteer(GEPLAND, weg, list)
     c.L('Geplande Pax8-verlaging geannuleerd.')
     return {}
 
@@ -204,6 +217,7 @@ def uitvoeren() -> int:
     for x in open_:
         if x.get('due') and _dag_na(x['due']) > vandaag:   # Pax8: pas na het einde van de termijn (+ ~24 uur) verlagen
             continue
+        mijn = False
         try:
             ruw = _sub_vers(x['id'])
             if str(ruw.get('status')) in ('Cancelled', 'Converted'):
@@ -211,14 +225,25 @@ def uitvoeren() -> int:
                 continue
             if not _binnen_7_dagen(ruw):
                 continue
+            stand = pak(GEPLAND, x['key'])
+            if stand == 'nee':   # al gedaan, geannuleerd of een collega is bezig
+                continue
+            mijn = True
+            ruw = _sub_vers(x['id'])   # opnieuw: een collega kan net klaar zijn
             if int(float(ruw.get('quantity') or 0)) <= int(x['to']):
-                _markeer(x['key'], f"al {int(float(ruw.get('quantity') or 0))} in Pax8, niets te doen")
+                twijfel = stand == 'onderbroken' or x.get('lastTry')   # misschien ging het aantal eerder wel naar Pax8, maar het contract niet mee
+                if twijfel:
+                    _toch_melden(*autotask_bedrijf(str(ruw.get('companyId') or x.get('companyId') or '')), [{'productId': ruw.get('productId'), 'productName': ruw.get('productName') or x.get('product'),
+                                 'term': P.sub_termijn(ruw), 'delta': int(x['to']) - int(x.get('from') or 0)}], {'ticketId': x.get('ticketId')}, x.get('by') or '', 'pax8-gepland', 'verlaging eerder onderbroken')
+                _markeer(x['key'], f"al {int(float(ruw.get('quantity') or 0))} in Pax8, niets te doen" + ('; controleer het contract in Autotask' if twijfel else ''))
                 continue
             P._req('PUT', f"/subscriptions/{x['id']}", body={'quantity': int(x['to'])})   # noqa: SLF001
-            na = _sub_vers(x['id'])
-            if int(float(na.get('quantity') or 0)) != int(x['to']):
+            try:
+                na = _sub_vers(x['id'])
+            except ApiFout:   # Pax8 nam de wijziging aan; alleen nalezen lukt even niet
+                na = {}
+            if na and int(float(na.get('quantity') or 0)) != int(x['to']):
                 raise ApiFout(f"Pax8 toont na het doorgeven {na.get('quantity')} i.p.v. {x['to']}")
-            from .h_pax8contract import verwerken
             contract = verwerken(str(ruw.get('companyId') or x.get('companyId') or ''), [{'productId': ruw.get('productId'), 'productName': ruw.get('productName') or x.get('product'),
                                                                                          'term': P.sub_termijn(ruw), 'delta': int(x['to']) - int(float(ruw.get('quantity') or x.get('from') or 0))}],
                                  {'ticketId': x.get('ticketId')} if x.get('ticketId') else None, door=x.get('by') or '', bron='pax8-gepland')
@@ -227,7 +252,7 @@ def uitvoeren() -> int:
             klaar += 1
         except Exception as e:   # noqa: BLE001
             log.info('Pax8: geplande verlaging nog niet gelukt: %s', _fout(e) if isinstance(e, ApiFout) else e)
-            _poging(x['key'], _fout(e) if isinstance(e, ApiFout) else str(e))
+            _poging(x['key'], _fout(e) if isinstance(e, ApiFout) else str(e), mijn)
     try:
         from .h_pax8inkoop import opzeggingen_nacontroleren
         opzeggingen_nacontroleren()
@@ -244,13 +269,18 @@ def _dag_na(d: str) -> str:
         return d
 
 
-def _poging(key: str, fout: str) -> None:
-    with _lock:
-        lijst = _gepland(True)
+def _bezet(x: dict) -> bool:
+    return bool(x.get('busy')) and time.time() - float(x['busy']) < BEZET_SEC
+
+
+def _poging(key: str, fout: str, los: bool = False) -> None:
+    def zet(lijst: list) -> None:
         for x in lijst:
             if x.get('key') == key:
                 x['lastTry'], x['lastError'] = datetime.now().strftime('%Y-%m-%d %H:%M'), fout[:200]
-        GEDEELD.schrijf_raw(GEPLAND, json.dumps(lijst[-400:]))
+                if los:
+                    x.pop('busy', None)
+    muteer(GEPLAND, zet, list)
 
 
 def _stand_verlaging(x: dict) -> dict:
@@ -303,12 +333,12 @@ def px_inkoop_toekomst(c: Ctx, b: dict) -> dict:
 
 
 def _markeer(key: str, uitkomst: str) -> None:
-    with _lock:
-        lijst = _gepland(True)
+    def zet(lijst: list) -> None:
         for x in lijst:
             if x.get('key') == key:
                 x['done'], x['result'] = True, uitkomst
-        GEDEELD.schrijf_raw(GEPLAND, json.dumps(lijst[-400:]))
+                x.pop('busy', None)
+    muteer(GEPLAND, zet, list)
 
 
 def uitvoeren_achter() -> None:
@@ -357,6 +387,7 @@ def _ongebruikt_klus(staat) -> None:
                 tid = k.get('tid')
                 t = m365.get(tid) if tid else None
                 if not t or t.get('access') is False:
+                    _ONG['done'] += 1
                     zonder.append({'pax8Id': pid, 'company': namen.get(pid, ''), 'companyId': k.get('companyId'),
                                    'reason': 'geen Microsoft 365-koppeling' if not tid else 'geen GDAP-toegang'})
                     return
@@ -410,11 +441,11 @@ def _ongebruikt_klus(staat) -> None:
 
 @api('px.inkoop.ongebruikt')
 def px_inkoop_ongebruikt(c: Ctx, b: dict) -> dict:
-    """{start?}: stand van de vergelijking Pax8 <-> Microsoft 365 (start de klus bij `start` of als er nog niets is)."""
+    """{start?}: stand van de vergelijking Pax8 <-> Microsoft 365 (start de klus bij `start` of als er nog niets is; na een fout alleen bij `start`)."""
     _eis(c)
     from .h_koppel import _vul
     _vul(c)
-    if (b.get('start') or _ONG['data'] is None) and not _ONG['busy']:
+    if (b.get('start') or (_ONG['data'] is None and not _ONG['step'].startswith('Fout'))) and not _ONG['busy']:
         _ONG.update(busy=True, step='Pax8-abonnementen ophalen...', done=0, total=0)
         threading.Thread(target=_ongebruikt_klus, args=(c.staat,), daemon=True, name='pax8-ongebruikt').start()
     return {'busy': _ONG['busy'], 'step': _ONG['step'], 'done': _ONG['done'], 'total': _ONG['total'], 'data': _ONG['data']}

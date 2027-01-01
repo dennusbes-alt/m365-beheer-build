@@ -70,8 +70,12 @@ function Bronnen({ laad }) {
   const [sites, setSites] = useState(null);
   const [lib, setLib] = useState({});   // drive-id -> {siteId, libs, lib}
   useEffect(() => { api('drive.sources', {}, { quiet: true }).then(setD).catch((e) => setFout(e.message)); }, []);
-  const zoekSites = () => api('drive.sites', { q: '*' }, { quiet: true }).then((r) => setSites(r.sites)).catch(() => setSites([]));
-  const kiesSite = async (did, siteId) => { const r = await api('drive.libraries', { siteId }, { quiet: true }).catch(() => ({ libraries: [] })); setLib({ ...lib, [did]: { siteId, libs: r.libraries, lib: r.libraries[0]?.id || '' } }); };
+  // Mislukt het, dan blijft de knop staan en zegt de melding waarom (eerst stond er een lege keuzelijst)
+  const zoekSites = async () => { const r = await act('drive.sites', { q: '*' }); if (r) setSites(r.sites); };
+  const kiesSite = async (did, siteId) => {
+    const r = siteId ? await act('drive.libraries', { siteId }) : { libraries: [] };
+    if (r) setLib({ ...lib, [did]: { siteId, libs: r.libraries, lib: r.libraries[0]?.id || '' } });
+  };
   const gebruikers = useMemo(() => [...(d?.users || []), ...extra.split(/[\s,;]+/).filter((x) => x.includes('@')).map((m) => ({ mail: m.toLowerCase(), name: m, target: '' }))], [d, extra]);
   const lijst = gebruikers.filter((u) => !q || `${u.name} ${u.mail}`.toLowerCase().includes(q.toLowerCase()));
   const start = async () => {

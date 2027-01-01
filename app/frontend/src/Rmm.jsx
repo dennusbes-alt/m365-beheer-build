@@ -1,20 +1,21 @@
 // Datto RMM: apparaten zoeken (ook op de ingelogde gebruiker), basisinformatie, en meekijken via web remote.
-// Meekijken gaat altijd op een ticket (bestaand of nieuw); de tijd van de sessie wordt geboekt (per kwartier naar boven) met een
+// Meekijken gaat op een ticket (bestaand of nieuw), of bij uitzondering zonder ticket (geen tijd, wel in het logboek); de tijd van de sessie wordt geboekt (per kwartier naar boven) met een
 // omschrijving van de medewerker, daarna afronden of open laten.
 import { useEffect, useState } from 'react';
-import { Cog, Database, Download, ListTree, FolderOpen, MonitorUp, SquareTerminal, Terminal, Building2, CheckCircle2, ChevronDown, Clock, KeyRound, ChevronRight, ExternalLink, Laptop, MonitorPlay, Pencil, Play, Printer, Trash2, RotateCcw, MonitorSmartphone, Search, Server, Ticket, UserPlus, Wifi, WifiOff, SearchX } from 'lucide-react';
+import { BellRing, Cog, Database, Download, ListTree, FolderOpen, MonitorUp, SquareTerminal, Terminal, Building2, CheckCircle2, ChevronDown, Clock, KeyRound, ChevronRight, ExternalLink, Laptop, MonitorPlay, Pencil, Play, Printer, Trash2, RotateCcw, MonitorSmartphone, Search, Server, Ticket, UserPlus, Wifi, WifiOff, SearchX, Zap } from 'lucide-react';
 import { act, api, lees, rust } from './api.js';
 import { ContactSnel } from './Contact.jsx';
 import { componentUitvoeren, hernoemen, justdataAccount, uitRmm, verplaatsen } from './DattoJobs.jsx';
 import { naarM365, useM365 } from './koppelingen.js';
 import { EdrBlok } from './Edr.jsx';
+import { Meldingen, MeldingenBlok, patchNu, SoftwareBlok } from './RmmMeldingen.jsx';
 import { printerToevoegen } from './PrintersApparaat.jsx';
 import { ApparaatKiezer } from './Apparaatkiezer.jsx';
 import { openConsole, useConsole } from './consoleKnop.js';
-import { doorgeven, naast, openBedrijf } from './store.jsx';
+import { doorgeven, naast, openBedrijf, startTab } from './store.jsx';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
 import { openAgent } from './Agent.jsx';
-import { Btn, Chip, Loading, SearchBox, Leeg, Vernieuw, MeerMenu, csv } from './ui.jsx';
+import { Btn, Chip, Loading, SearchBox, Leeg, SubNav, Vernieuw, MeerMenu, csv } from './ui.jsx';
 
 // ---------------------------------------------------------------- lopende sessies (balk onderin, ook als je verder werkt)
 // Alleen LOPENDE sessies; de backend is de bron (rmm.sessies). Klaar (knop of venster dicht) = sessie weg en de tijd staat op de timer
@@ -129,8 +130,6 @@ function TicketKiezen({ d, close, wat = 'Meekijken' }) {
   const [contacten, setContacten] = useState([]);
   const [v, setV] = useState({ contactId: '', title: '', description: '' });
   const [nieuwContact, setNieuwContact] = useState(false);
-  const [directie, setDirectie] = useState(false);
-  useEffect(() => { api('app.rol', {}, { quiet: true }).then((x) => setDirectie(!!x?.directie)).catch(() => {}); }, []);
   useEffect(() => {
     if (!bedrijf) return;
     api('at.tickets', { companyId: bedrijf.id, fresh: true }, { quiet: true }).then((r) => setTickets(r.tickets || [])).catch(() => setTickets([]));
@@ -177,8 +176,8 @@ function TicketKiezen({ d, close, wat = 'Meekijken' }) {
         ) : <div className="hint">Geen open tickets bij dit bedrijf. Maak een nieuw ticket.</div>}
       </>)}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        {directie && <button className="btn" onClick={() => close({ geen: true, company: bedrijf?.name || dev.site || '' })}
-          title="Alleen de directie: meekijken zonder ticket; er wordt geen tijd geboekt">{wat === 'Meekijken' ? 'Zonder ticket meekijken' : 'Zonder ticket openen'}</button>}</div>
+        <button className="btn" onClick={() => close({ geen: true, company: bedrijf?.name || dev.site || '' })}
+          title="Voor een enkele keer: er wordt geen tijd geboekt. Het komt wel in het logboek.">{wat === 'Meekijken' ? 'Zonder ticket meekijken' : 'Zonder ticket openen'}</button></div>
     </>);
 }
 
@@ -256,9 +255,19 @@ function IntuneKnop({ x, bedrijf }) {
 }
 
 const DAGEN = [30, 60, 90, 120, 180, 365];
+const opWindows = (x) => !x.os || /windows/i.test(x.os);
 
-// ---------------------------------------------------------------- tabblad Servicedesk > Apparaten
+// ---------------------------------------------------------------- scherm Computers: apparaten en open monitormeldingen
 export function Apparaten() {
+  const [tab, setTab] = useState(() => { const t = startTab('rmm', 'apparaten'); return doorgeven.rmmZoek || t !== 'meldingen' ? 'apparaten' : t; });
+  return (
+    <>
+      <SubNav value={tab} onChange={setTab} items={[['apparaten', 'Apparaten', MonitorSmartphone], ['meldingen', 'Meldingen', BellRing, 0, 'Open monitormeldingen uit Datto RMM van alle klanten']]} style={{ marginBottom: 12 }} />
+      {tab === 'meldingen' ? <Meldingen onApparaat={(a) => { doorgeven.rmmZoek = a.device; setTab('apparaten'); }} /> : <ApparatenLijst />}
+    </>);
+}
+
+function ApparatenLijst() {
   const [q, setQ] = useState(() => { const z = doorgeven.rmmZoek; delete doorgeven.rmmZoek; return z || ''; });   // vanuit een koppeling (Intune)
   const [zoekNaam] = useState(q);
   const [d, setD] = useState(null);
@@ -358,9 +367,9 @@ export function Apparaten() {
       <div>
         {vink.size > 0 && <div className="btns sdq-bulk" style={{ alignItems: 'center', margin: '8px 0', background: 'var(--acl)' }}>
           <b>{vink.size} geselecteerd</b>
-          <Btn s v="p" icon={Pencil} onClick={() => hernoemen(gekozenApp())}>Hernoemen</Btn>
+          <Btn s v="p" icon={Pencil} disabled={!gekozenApp().some(opWindows)} title={gekozenApp().some(opWindows) ? undefined : 'Alleen voor Windows-computers'} onClick={() => hernoemen(gekozenApp())}>Hernoemen</Btn>
           <Btn s icon={Play} onClick={() => componentUitvoeren(null, gekozenApp())}>Datto-component uitvoeren</Btn>
-          <Btn s icon={KeyRound} onClick={() => justdataAccount(gekozenApp())}>Wachtwoord justdata resetten</Btn>
+          <Btn s icon={KeyRound} disabled={!gekozenApp().some(opWindows)} title={gekozenApp().some(opWindows) ? undefined : 'Alleen voor Windows-computers'} onClick={() => justdataAccount(gekozenApp())}>Wachtwoord justdata resetten</Btn>
           <Btn s icon={Building2} onClick={async () => { if (await verplaatsen(gekozenApp())) { setVink(new Set()); laad(true); } }}>Naar andere klant</Btn>
           {magWeg && <Btn s v="d" icon={Trash2} onClick={verwijder}>Definitief verwijderen</Btn>}
           <button className="linkknop" onClick={() => setVink(new Set())}>selectie wissen</button></div>}
@@ -398,7 +407,8 @@ export function Apparaten() {
             <div className="ap-groep-l">Beheer</div>
             <div className="btns">
               <Btn icon={Play} onClick={() => componentUitvoeren(null, [x])}>Datto-component uitvoeren</Btn>
-              <Btn icon={Pencil} onClick={() => hernoemen([x])}>Hernoemen</Btn>
+              <Btn icon={Pencil} disabled={!opWindows(x)} title={opWindows(x) ? undefined : 'Alleen voor Windows-computers'} onClick={() => hernoemen([x])}>Hernoemen</Btn>
+              <Btn icon={Zap} disabled={!opWindows(x) || !x.online} title={!opWindows(x) ? 'Alleen voor Windows-computers' : !x.online ? 'Het apparaat is offline' : 'Datto de goedgekeurde updates nu laten installeren; de computer kan daarna herstarten (directie)'} onClick={() => patchNu(x.uid, x.name)}>Updates nu installeren</Btn>
               {/* v2.159: de minder gebruikte acties onder Meer (alleen Windows: grijs bij andere computers) */}
               <MeerMenu s={false} items={[
                 { icon: KeyRound, label: 'Wachtwoord justdata resetten', disabled: !!x.os && !/windows/i.test(x.os), onClick: () => justdataAccount([x]),
@@ -409,7 +419,9 @@ export function Apparaten() {
               ]} />
             </div>
             {det && !det.window && <div className="hint">Web remote opent in de browser; klik onderin op Klaar als je klaar bent.</div>}
-            <EdrBlok hostname={x.name} />
+            <MeldingenBlok uid={x.uid} />
+            <EdrBlok hostname={x.name} rmmUid={x.uid} />
+            <SoftwareBlok uid={x.uid} naam={x.name} />
             </div>
           </div>)}
       </div>

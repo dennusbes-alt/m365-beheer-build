@@ -341,16 +341,29 @@ def _maandag(d: date) -> date:
     return d - timedelta(days=d.weekday())
 
 
+_FEEST: dict = {}
+
+
+def is_werkdag(d: date) -> bool:
+    """Maandag t/m vrijdag, behalve de algemeen erkende feestdagen (zelfde lijst als de SLA)."""
+    if d.year not in _FEEST:
+        from .h_sla import feestdagen
+        _FEEST[d.year] = {x for _, x in feestdagen(d.year)}
+    return d.weekday() < 5 and d not in _FEEST[d.year]
+
+
 def eerste_werkdag(d: date | None = None) -> date:
-    """Vandaag, of in het weekend de maandag erna."""
+    """Vandaag, of in het weekend en op een feestdag de eerste werkdag erna."""
     d = d or date.today()
-    return d + timedelta(days=7 - d.weekday()) if d.weekday() >= 5 else d
+    while not is_werkdag(d):
+        d += timedelta(days=1)
+    return d
 
 
 def _werkdagen(van: date, tot: date) -> list[date]:
     uit, d = [], van
     while d <= tot:
-        if d.weekday() < 5:
+        if is_werkdag(d):
             uit.append(d)
         d += timedelta(days=1)
     return uit
@@ -688,24 +701,35 @@ def cap_reserveer(c: Ctx, b: dict) -> dict:
     if not onderwerp:
         raise ApiFout('Geef aan waarvoor de tijd is.')
     ik = A._ik(at)   # noqa: SLF001
-    gemaakt = 0
-    for x in b.get('blocks') or []:
-        s = datetime.fromisoformat(f"{x['date'][:10]}T{x['from']}").astimezone()
-        e = datetime.fromisoformat(f"{x['date'][:10]}T{x['to']}").astimezone()
-        if e <= s:
-            continue
-        _graph('POST', f'/users/{mail}/events', {
-            'subject': onderwerp, 'showAs': 'busy', 'categories': ['Capaciteit'], 'isReminderOn': False,
-            'body': {'contentType': 'text', 'content': f"Ingepland via de capaciteitsplanner door {ik.get('name')}.\n{b.get('note') or ''}".strip()},
-            'start': {'dateTime': s.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S'), 'timeZone': 'UTC'},
-            'end': {'dateTime': e.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S'), 'timeZone': 'UTC'}})
+    tijden = []
+    for x in b.get('blocks') or []:   # eerst alles nakijken, dan pas in de agenda zetten
+        try:
+            s = datetime.fromisoformat(f"{str(x['date'])[:10]}T{x['from']}").astimezone()
+            e = datetime.fromisoformat(f"{str(x['date'])[:10]}T{x['to']}").astimezone()
+        except (KeyError, TypeError, ValueError):
+            raise ApiFout('Een van de tijden klopt niet. Kies de tijden opnieuw.') from None
+        if e > s:
+            tijden.append((s, e))
+    gemaakt, fout = 0, ''
+    for s, e in tijden:
+        try:
+            _graph('POST', f'/users/{mail}/events', {
+                'subject': onderwerp, 'showAs': 'busy', 'categories': ['Capaciteit'], 'isReminderOn': False,
+                'body': {'contentType': 'text', 'content': f"Ingepland via de capaciteitsplanner door {ik.get('name')}.\n{b.get('note') or ''}".strip()},
+                'start': {'dateTime': s.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S'), 'timeZone': 'UTC'},
+                'end': {'dateTime': e.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S'), 'timeZone': 'UTC'}})
+        except ApiFout as f:
+            if not gemaakt:
+                raise
+            fout = f'{gemaakt} van de {len(tijden)} blokken staan in de agenda, daarna ging het mis ({str(f)[:160]}). Zet alleen de rest nog vast.'
+            break
         gemaakt += 1
     if not gemaakt:
         raise ApiFout('Geen tijden om vast te zetten.')
     with _lk:
         _CACHE.clear()   # volgende keer de agenda opnieuw lezen
     c.L(f"Ingepland in de agenda van {r['name']}: {onderwerp} ({gemaakt} blok(ken)).")
-    return {'ok': True, 'blocks': gemaakt}
+    return {'ok': not fout, 'blocks': gemaakt, 'error': fout}
 
 
 @api('cap.afwezig.set')

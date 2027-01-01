@@ -96,6 +96,22 @@ def _sp(c: Ctx, methode: str, pad: str, json=None, data=None, ctype=None, _opnie
     return r
 
 
+def _sp_klant(c: Ctx, methode: str, pad: str, **kw):
+    """Zoals _sp, maar met het beheeraccount van de klant als daarmee is ingelogd. Weigert SharePoint het Justdata-account (ook met de juiste
+    GDAP-rol komt dat voor), dan biedt het scherm aan om met een beheeraccount van de klant in te loggen."""
+    from .h_spmappen import KlantLoginNodig
+    a = getattr(c.staat, 'auth', None)
+    bij_klant = hasattr(a, 'token_klant') and c.t.id != getattr(a, 'home_tenant', None)
+    eigen = (a.token_klant(c.t.id, c.t.sp_admin()) or '') if bij_klant else ''
+    try:
+        return _sp(c, methode, pad, token=eigen, **kw)
+    except ApiFout as e:
+        if e.status not in (401, 403) or not bij_klant:
+            raise
+        raise KlantLoginNodig(f"{'Het beheeraccount van de klant heeft geen toegang tot het SharePoint-beheer.' if eigen else str(e)} "
+                              'Log in met een beheeraccount van de klant zelf (SharePoint-beheerder of globale beheerder; alleen deze sessie).', e.status) from e
+
+
 # ------------------------------------------------------------------ tenantinstellingen (Get-/Set-SPOTenant)
 # Microsoft noemt de OneDrive-instelling in de API ODBSharingCapability (in PowerShell heet hij OneDriveSharingCapability).
 _CSOM_NAAM = {'OneDriveSharingCapability': 'ODBSharingCapability'}
@@ -195,7 +211,7 @@ def sp_sites(c: Ctx, b: dict) -> dict:
         sites, start = [], None
         for _ in range(50):   # max 50 pagina's
             body = {'speFilter': {'IncludePersonalSite': 0, 'IncludeDetail': True, 'StartIndex': start, 'Template': None, 'Filter': None}}
-            j = _sp(c, 'POST', '/_api/SPO.Tenant/GetSitePropertiesFromSharePointByFilters', json=body).json()
+            j = _sp_klant(c, 'POST', '/_api/SPO.Tenant/GetSitePropertiesFromSharePointByFilters', json=body).json()
             sites.extend(j.get('value') or [])
             start = j.get('_nextStartIndexById')
             if not start or start == '-1':
@@ -216,7 +232,7 @@ def sp_sites(c: Ctx, b: dict) -> dict:
     uit.sort(key=lambda s: -s['usedMb'])
     tenant = {}
     try:
-        tenant = _sp(c, 'GET', '/_api/SPO.Tenant?$select=SharingCapability,StorageQuota,StorageQuotaAllocated').json()
+        tenant = _sp_klant(c, 'GET', '/_api/SPO.Tenant?$select=SharingCapability,StorageQuota,StorageQuotaAllocated').json()
     except ApiFout:
         pass
     return {'sites': uit, 'tenantSharing': tenant.get('SharingCapability'), 'tenantSharingText': _naam_delen(tenant.get('SharingCapability')),
@@ -297,7 +313,7 @@ def sp_sharing_set(c: Ctx, b: dict) -> dict:
            f'<Constructor Id="1" TypeId="{TENANT_TYPE}" />'
            f'<Method Id="3" ParentId="1" Name="GetSitePropertiesByUrl"><Parameters><Parameter Type="String">{escape(url)}</Parameter>'
            f'<Parameter Type="Boolean">false</Parameter></Parameters></Method></ObjectPaths></Request>')
-    r = _sp(c, 'POST', '/_vti_bin/client.svc/ProcessQuery', data=xml.encode('utf-8'), ctype='text/xml')
+    r = _sp_klant(c, 'POST', '/_vti_bin/client.svc/ProcessQuery', data=xml.encode('utf-8'), ctype='text/xml')
     try:
         j = r.json()
         fout = (j[0] or {}).get('ErrorInfo') if isinstance(j, list) and j else None
@@ -307,6 +323,10 @@ def sp_sharing_set(c: Ctx, b: dict) -> dict:
         tekst = fout.get('ErrorMessage') or str(fout)
         if 'sharing' in tekst.lower() and ('tenant' in tekst.lower() or 'organization' in tekst.lower()):
             tekst = 'Deze instelling is ruimer dan wat de organisatie toestaat. Verruim eerst de deelinstelling op organisatieniveau.'
+        elif _GEEN_TOEGANG.search(f"{tekst} {fout.get('ErrorTypeName') or ''}"):
+            from .h_spmappen import KlantLoginNodig
+            raise KlantLoginNodig(f'SharePoint staat dit account niet toe deze instelling te wijzigen ({tekst}). Log in met een beheeraccount van de klant zelf '
+                                  '(SharePoint-beheerder of globale beheerder; alleen deze sessie).', 403)
         raise ApiFout(f'SharePoint: {tekst}')
     c.t.weg('spsites')
     c.L(f"Delen voor {url}: {DELEN[waarde][1]}.")

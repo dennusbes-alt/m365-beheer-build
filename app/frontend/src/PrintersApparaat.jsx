@@ -6,9 +6,9 @@ import { Printer, RefreshCw } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading } from './ui.jsx';
+import { meldJob, uitleesTekst, volgJob } from './printjob.js';
 
 const SOORT = { ip: 'netwerkprinter', wsd: 'netwerkprinter (WSD)', ipp: 'netwerkprinter (IPP)', share: 'printserver', up: 'Universal Print' };
-const wacht = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function printerToevoegen(x) {
   return openModal((close) => <PrintersApparaat x={x} close={close} />, { wide: true });
@@ -39,19 +39,16 @@ function PrintersApparaat({ x, close }) {
     setKies(n);
     if (!aan && std === k) setStd('');
   };
-  const uitlezen = async () => { const r = await act('rmm.printers.uitlezen', { uid: x.uid }, { msg: 'Computers van dit bedrijf uitlezen...' }); if (r) { toast(`${r.started} computer(s) worden uitgelezen (alleen lezen).`, 'g'); laad(); } };
+  const uitlezen = async () => { const r = await act('rmm.printers.uitlezen', { uid: x.uid }, { msg: 'Computers van dit bedrijf uitlezen...' }); if (r) { toast(uitleesTekst(r), r.errors?.length ? 'e' : r.rest ? 'o' : 'g'); laad(); } };
   const installeer = async () => {
     if (!gekozen.length) { toast('Kies minstens een printer.', 'o'); return; }
     const r = await act('rmm.printers.installeer', { uid: x.uid, printers: gekozen, default: std || undefined }, { msg: 'Printers installeren via Datto...' });
     if (!r) return;
     setBezig(r.text);
     try {
-      for (let i = 0; i < 80; i += 1) {
-        await wacht(3000);
-        const j = await api('prt.job', { job: r.job, device: r.device }, { quiet: true }).catch(() => null);
-        if (j?.done) { toast(j.text || (j.ok ? 'Gelukt.' : 'Niet gelukt.'), j.ok ? 'g' : 'e'); if (j.ok) close(true); else laad(); return; }
-      }
-      toast('Nog geen antwoord van de computer; de installatie loopt mogelijk nog.', 'o');
+      const j = await volgJob(r, 80);
+      meldJob(j);
+      if (j?.ok) close(true); else if (j) laad();
     } finally { setBezig(''); }
   };
   const lijst = d.printers || [];

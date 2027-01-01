@@ -226,6 +226,8 @@ def mg_apparaten_pdf(c: Ctx, b: dict) -> dict:
         raise ApiFout('Haal eerst het overzicht op (of wacht tot het klaar is).')
     sv = samenvatting()
     org = next((o for o in sv['orgs'] if o['key'] == b.get('org')), None) if b.get('org') else None
+    if b.get('org') and not org:   # nooit stilzwijgend het rapport van alle klanten samen
+        raise ApiFout('Deze klant staat niet (meer) in het overzicht. Kies de klant opnieuw.')
     data = org or sv['total']
     per_org = [] if org else sv['orgs']
     if not (b.get('datto', True) or b.get('intune', True)):

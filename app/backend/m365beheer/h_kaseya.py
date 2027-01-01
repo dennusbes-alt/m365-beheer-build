@@ -17,7 +17,7 @@ import json
 import logging
 import re
 import threading
-import uuid
+
 from .clients import Draden as ThreadPoolExecutor
 
 from .clients import ApiFout
@@ -92,7 +92,7 @@ def ks_opslaan(c: Ctx, b: dict) -> dict:
     invoer = {str(x.get('id')): x for x in b.get('products') or []}
     with _lock:
         st = _stand(True)
-        fouten, cache = [], {}
+        fouten, cache, wijzig = [], {}, {}
         for p in LOS:
             x = invoer.get(p['key'])
             if x is None:
@@ -111,9 +111,20 @@ def ks_opslaan(c: Ctx, b: dict) -> dict:
                 at.req('PATCH', 'Services', body)
             except ApiFout as e:
                 fouten.append(f"{p['name']}: {str(e)[:120]}")
-        GEDEELD.schrijf_raw('kaseya-los', json.dumps(st, separators=(',', ':')))
+            wijzig[p['key']] = {k: r.get(k) for k in ('cost', 'price', 'serviceId')}
+        _bijwerken(wijzig)
     c.L('Losse Kaseya-diensten opgeslagen.')
     return {'products': producten(), 'errors': fouten}
+
+
+def _bijwerken(wijzig: dict) -> None:
+    """{dienst: {veld: waarde}} in de gedeelde lijst zetten; wat een collega intussen aan andere velden wijzigde blijft staan."""
+    from .h_afwijkingen import muteer
+
+    def doe(d: dict) -> None:
+        for k, v in wijzig.items():
+            d.setdefault(k, {}).update(v)
+    muteer('kaseya-los', doe)
 
 
 def _getal(w):
@@ -167,10 +178,11 @@ def _tel_backup(c: Ctx, naam: str) -> tuple[dict, dict]:
     sids = sorted({str(it['saasId']) for it in items if it.get('saasId')})
     gebruikers = 0
     for sid in sids:
-        try:
-            gebruikers += (h_backup.bk_saas_seats(c, {'id': sid}).get('perType') or {}).get('Gebruiker', 0)
+        try:   # alleen wie echt beschermd is: 'unprotected' staat wel in Datto, maar heeft geen back-up
+            gebruikers += sum(1 for s in h_backup.bk_saas_seats(c, {'id': sid}).get('seats') or [] if s.get('typeLabel') == 'Gebruiker' and s.get('status') != 'unprotected')
         except ApiFout as e:
             log.info('Kaseya-telling SaaS %s: %s', sid, e)
+            return {'qty': None, 'note': f'gebruikers in Datto SaaS Protection niet te tellen: {str(e)[:80]}'}, eind
     saas = {'qty': gebruikers or None,
             'note': f'{gebruikers} gebruiker(s) in Datto SaaS Protection' if gebruikers else ('SaaS Protection gevonden, maar geen gebruikers geteld' if sids else 'geen SaaS-back-up bij deze klant gevonden')}
     return saas, eind
@@ -211,15 +223,11 @@ def ks_telling(c: Ctx, b: dict) -> dict:
         tel = {'rmm': f_rmm.result(), 'edr': f_edr.result(), 'inky': f_inky.result(), 'backup-saas': saas, 'backup-endpoint': eind}
     op = {}
     if b.get('contractId') not in (None, '', 'nieuw-tm'):
-        try:
-            from .h_bedrijf import _eenheden
-            at = A._at()
-            ids = {int(p['serviceId']): p['key'] for p in producten() if p.get('serviceId')}
-            for cs in at.query('ContractServices', [{'op': 'eq', 'field': 'contractID', 'value': int(b['contractId'])}], ['id', 'serviceID'], 200):
-                if cs.get('serviceID') in ids:
-                    op[ids[cs['serviceID']]] = _eenheden(at, cs['id'])
-        except Exception as e:  # noqa: BLE001
-            log.info('Kaseya-telling contract: %s', e)
+        from .h_bedrijf import _eenheden
+        # niet te lezen = een melding, nooit 0: het scherm trekt dit af van de telling en zou anders alles nog eens voorstellen
+        for (s_, sid), n in _eenheden(A._at(), int(b['contractId']), True).items():
+            if s_ == 's' and sid in service_ids():
+                op[service_ids()[sid]['key']] = n
     return {'counts': tel, 'onContract': op}
 
 
@@ -263,6 +271,8 @@ def ks_contract(c: Ctx, b: dict) -> dict:
         try:
             try:
                 wat = contract_aanpassen(at, cid if dc is None else dc, 'service', int(p['serviceId']), qty)
+            except A.MogelijkVerwerkt:   # geen antwoord: nooit daarnaast nog eens op het dienstencontract zetten
+                raise
             except ApiFout as e:
                 if dc is not None:
                     raise
@@ -439,14 +449,14 @@ def inkoop_bijwerken(sam: dict) -> tuple[list, list]:
     """Inkoop van losse Kaseya-diensten die aan een factuurregel gekoppeld zijn (ook unitCost van de Autotask-dienst)."""
     from . import h_autotask as A
     fouten, bijgewerkt, at = [], [], None
-    st = _stand(True)
+    st, wijzig = _stand(True), {}
     for p in LOS:
         r = st.get(p['key']) or {}
         prijs = inkoop_van(sam, r['invoiceItem']) if r.get('invoiceItem') else None
         if prijs is None:
             continue
         r['cost'] = round(prijs, 4)
-        st[p['key']] = r
+        wijzig[p['key']] = {'cost': r['cost']}
         bijgewerkt.append(p['name'])
         if r.get('serviceId'):
             try:
@@ -454,8 +464,8 @@ def inkoop_bijwerken(sam: dict) -> tuple[list, list]:
                 at.req('PATCH', 'Services', {'id': int(r['serviceId']), 'unitCost': r['cost']})
             except ApiFout as e:
                 fouten.append(f"{p['name']}: {str(e)[:100]}")
-    if bijgewerkt:
-        GEDEELD.schrijf_raw('kaseya-los', json.dumps(st, separators=(',', ':')))
+    if wijzig:
+        _bijwerken(wijzig)
     return bijgewerkt, fouten
 
 
@@ -495,11 +505,7 @@ def ks_factuur_koppel(c: Ctx, b: dict) -> dict:
     if not is_directie(c.staat):
         raise ApiFout('Dit doet de directie.')
     with _lock:
-        st = _stand(True)
-        for p in LOS:
-            if p['key'] in (b.get('links') or {}):
-                st.setdefault(p['key'], {})['invoiceItem'] = str(b['links'][p['key']] or '')[:200]
-        GEDEELD.schrijf_raw('kaseya-los', json.dumps(st, separators=(',', ':')))
+        _bijwerken({p['key']: {'invoiceItem': str(b['links'][p['key']] or '')[:200]} for p in LOS if p['key'] in (b.get('links') or {})})
         sam = factuur()
         bijgewerkt, fouten = inkoop_bijwerken(sam) if sam else ([], [])
     c.L('Inkoop van losse Kaseya-diensten gekoppeld aan de Kaseya-factuur.')

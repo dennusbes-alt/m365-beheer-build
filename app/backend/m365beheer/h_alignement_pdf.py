@@ -277,7 +277,7 @@ def maak_pdf(d: dict, kader: str | None, door: str = '') -> bytes:
             if x.get('summary'):
                 punten(x['summary'], GROEN)
             else:
-                niets(x.get('none') or 'Geen gegevens.')
+                niets('Geen gegevens beschikbaar.' if str(x.get('none') or '').startswith('Niet op te halen') else x.get('none') or 'Geen gegevens.')   # geen technische fout naar de klant
 
     # ------------------------------------------------------------ verbeterplan
     nr += 1

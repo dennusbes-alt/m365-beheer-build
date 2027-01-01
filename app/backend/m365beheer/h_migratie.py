@@ -14,7 +14,7 @@ import csv
 import io
 import logging
 
-from .clients import ApiFout, parallel
+from .clients import NULL, ApiFout, parallel
 from .context import Ctx, api
 
 log = logging.getLogger('m365beheer')
@@ -291,10 +291,10 @@ def mig_batch_set(c: Ctx, b: dict) -> dict:
     """Instellingen wijzigen: automatisch voltooien op een tijdstip, meldingsadressen."""
     p: dict = {'Identity': str(b['id'])}
     if 'completeAfter' in b:
-        p['CompleteAfter'] = b['completeAfter'] or None
+        p['CompleteAfter'] = b['completeAfter'] or NULL   # leeg = het tijdstip echt weghalen; None zou niet verstuurd worden
     if 'notify' in b:
         p['NotificationEmails'] = [x.strip() for x in str(b['notify'] or '').replace(';', ',').split(',') if x.strip()]
-    c.x.run('Set-MigrationBatch', **{k: v for k, v in p.items() if v is not None})
+    c.x.run('Set-MigrationBatch', **p)
     c.L(f"Migratie {b['id']} bijgewerkt.")
     return {}
 

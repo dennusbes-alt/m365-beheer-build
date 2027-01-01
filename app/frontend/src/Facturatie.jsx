@@ -3,14 +3,14 @@
 // (pas als het ticket/project is afgerond, tot dan 'loopt nog'), 5. abonnementswijzigingen apart (factureert de app niet).
 // Per klant één totaalfactuur, of onderdelen (ticket / project / vaste prijs) los of deels samen. Per factuur: goedkeuren ->
 // in Exact -> 'Verwerkt in Exact' -> PDF. Regels: niet factureren (€ 0) of afkeuren (terug naar de medewerker).
-import { Fragment, Suspense, lazy, useEffect, useState } from 'react';
-import { ArrowLeftRight, Ban, CheckCircle2, Clock, Euro, Hourglass, ChevronDown, ChevronRight, Download, FileText, History, Layers, Package, Receipt, Scissors, ThumbsDown, Undo2, X, SearchX, PartyPopper } from 'lucide-react';
+import { Fragment, Suspense, createContext, lazy, useContext, useEffect, useState } from 'react';
+import { ArrowLeftRight, Ban, CalendarCheck, CheckCircle2, Clock, Euro, Hourglass, ChevronDown, ChevronRight, Download, FileText, History, Layers, Package, Receipt, Scissors, ThumbsDown, Undo2, X, SearchX, PartyPopper } from 'lucide-react';
 import { act, api } from './api.js';
-import { Msg, ask, openModal, toast } from './overlays.jsx';
+import { Msg, ask, openModal, toast, vraagTekst } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox, SubNav, csv, Kies, Leeg, Vernieuw } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
 import { Kpi } from './Rijk.jsx';
-import { openTicket } from './store.jsx';
+import { openTicket, startTab } from './store.jsx';
 
 const eur = (v) => `€ ${nl(v, 2)}`;
 const datum = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') : '-');
@@ -21,26 +21,43 @@ const fouten = (x, wat) => {
   return x.ok > 0;
 };
 const openProject = (id) => id && window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'projecten', project: id } }));
+// De administratie heeft geen scherm Projecten: daar is het projectnummer gewone tekst
+const ZonderProjecten = createContext(false);
+function ProjectLink({ id, children }) {
+  return useContext(ZonderProjecten) ? <span>{children}</span> : <button className="linkknop" onClick={() => openProject(id)}>{children}</button>;
+}
 const goedF = (f) => f.approved && !f.approved.changed;
 // audit C3: waarom een goedkeuring is vervallen (regels bij/af of een ander bedrag)
 const wijzigTekst = (a) => (a.amountChanged && a.was != null ? `bedrag gewijzigd sinds goedkeuring (was ${eur(a.was)}, nu ${eur(a.now)})` : 'gewijzigd na goedkeuring');
 const wijzigUitleg = (a) => `Opnieuw goedkeuren: ${[a.linesChanged && 'er zijn regels bijgekomen of weggevallen', a.amountChanged && 'het bedrag is veranderd (uren, tarief of prijs)'].filter(Boolean).join(' en ') || 'gewijzigd sinds de goedkeuring'}.`;
 
 const Maandwijzigingen = lazy(() => import('./Wijzigingen.jsx'));
+const MaandAfsluiten = lazy(() => import('./MaandAfsluiten.jsx'));
 
 // Twee onderdelen: wat de app factureert (producten, uurtje factuurtje, vaste prijs) en de abonnementswijzigingen (licenties,
 // telefonie, pakketten en abonnementen die op contracten zijn gewijzigd en in Exact moeten; die factureert de app niet).
-export default function Facturatie() {
-  const [deel, setDeel] = useState(() => { try { return localStorage.getItem('fa.deel') || 'uren'; } catch { return 'uren'; } });
+export default function Facturatie({ zonderProjecten = false }) {
+  const [deel, setDeel] = useState(() => { let oud = 'uren'; try { oud = localStorage.getItem('fa.deel') || 'uren'; } catch { /* geen opslag */ } return startTab('facturatie', oud); });
   const kies = (k) => { setDeel(k); try { localStorage.setItem('fa.deel', k); } catch { /* geen opslag */ } };
   return (
     <>
       <SubNav los value={deel} onChange={kies} items={[['uren', 'Facturen: producten, uren en vaste prijs', Receipt],
-        ['mw', 'Abonnementswijzigingen (Exact)', ArrowLeftRight, 0, 'Licentie-, telefonie-, pakket- en abonnementswijzigingen per maand: inzien en in Exact verwerken (de app factureert ze niet)']]} />
-      {deel === 'mw' ? <div className="mg klanten breed"><div className="mg-hero" style={{ marginTop: 0 }}><div className="mg-top"><div><h2>Abonnementswijzigingen</h2>
+        ['mw', 'Abonnementswijzigingen (Exact)', ArrowLeftRight, 0, 'Licentie-, telefonie-, pakket- en abonnementswijzigingen per maand: inzien en in Exact verwerken (de app factureert ze niet)'],
+        ['maand', 'Maand afsluiten', CalendarCheck, 0, 'De stappen om een maand af te ronden, met wat er nog openstaat']]} />
+      {deel === 'maand' ? <div className="mg klanten breed"><div className="mg-hero" style={{ marginTop: 0 }}><div className="mg-top"><div><h2>Maand afsluiten</h2>
+        <div className="mg-sub">De app kijkt na wat er nog openstaat · indeling en Approve &amp; Post vink je zelf af · daarna sluit je de maand af</div></div></div></div>
+        <Suspense fallback={<Loading text="Laden..." />}><MaandAfsluiten /></Suspense></div> : deel === 'mw' ? <div className="mg klanten breed"><div className="mg-hero" style={{ marginTop: 0 }}><div className="mg-top"><div><h2>Abonnementswijzigingen</h2>
         <div className="mg-sub">Wat er op contracten bij of af ging (licenties, telefonie, pakketten, abonnementen) en nieuwe contracten uit Sales, om in Exact te verwerken · de app factureert deze niet · afvinken als verwerkt; tickets gaan dan van Ready to Invoice naar Complete</div></div></div></div>
-        <Suspense fallback={<Loading text="Laden..." />}><Maandwijzigingen /></Suspense></div> : <FacturatieUren />}
+        <Suspense fallback={<Loading text="Laden..." />}><Maandwijzigingen /></Suspense></div> : <ZonderProjecten.Provider value={zonderProjecten}><FacturatieUren /></ZonderProjecten.Provider>}
     </>);
+}
+
+async function metReden(naam, body, opts) {
+  try { return await api(naam, body, { ...opts, quiet: true }); } catch (e) {
+    if (!e.toch) { toast(e.message, 'e'); return null; }
+    const reden = await vraagTekst(`${e.message}\n\nWaarom keur je het toch goed? Dat komt bij de factuur en in het logboek te staan.`, { min: 5, okText: 'Toch goedkeuren', title: 'Er klopt nog iets niet' });
+    return reden ? act(naam, { ...body, toch: true, reden }, opts) : null;
+  }
 }
 
 function FacturatieUren() {
@@ -81,8 +98,9 @@ function FacturatieUren() {
   const gekozenKlanten = (d.customers || []).filter((k) => kSel.includes(k.id));
 
   const goedkeuren = async (paren, undo) => {   // paren: [{k, f}]
-    const x = await act('fa.goedkeuren', { invoices: paren.map(({ k, f }) => ({ companyId: k.id, n: f.n })), period: periode, undo: !!undo },
-      { msg: undo ? 'Goedkeuring intrekken...' : `${paren.length} factuur/facturen goedkeuren...` });
+    const body = { invoices: paren.map(({ k, f }) => ({ companyId: k.id, n: f.n })), period: periode, undo: !!undo };
+    // v2.170: klopt er nog iets niet (geen tarief, ticket nog open, open afwijking), dan eerst vragen waarom je toch goedkeurt
+    const x = undo ? await act('fa.goedkeuren', body, { msg: 'Goedkeuring intrekken...' }) : await metReden('fa.goedkeuren', body, { msg: `${paren.length} factuur/facturen goedkeuren...` });
     if (!x) return;
     const fl = (x.autotask || {}).errors || [];   // audit C6: wat Autotask weigerde niet als 'gelukt' melden
     if (!undo && fl.length) toast(`${paren.length} factuur/facturen goedgekeurd in de app, maar Autotask weigerde ${fl.length} tijdregel(s): ${fl.join('; ').slice(0, 300)}. Ze staan oranje in de lijst met 'opnieuw'.`, 'w');
@@ -93,7 +111,8 @@ function FacturatieUren() {
     const r = await openModal((close) => <Verwerkt k={k} f={f} close={close} />);
     if (!r) return;
     const x = await act('fa.verwerkt', { companyId: k.id, n: f.n, period: periode, ...r }, { msg: 'Afvinken...' });
-    if (x) { toast(`${k.name} (${f.label}) afgevinkt als verwerkt in Exact${x.closed ? `; ${x.closed} ticket(s) op Complete` : ''}.`, 'g'); if ((x.errors || []).length) toast(x.errors.join('; ').slice(0, 300), 'e'); laad(true); }
+    if (x) { toast(`${k.name} (${f.label}) afgevinkt als verwerkt in Exact${x.closed ? `; ${x.closed} ticket(s) op Complete` : ''}.`, 'g'); if ((x.errors || []).length) toast(x.errors.join('; ').slice(0, 300), 'e'); }
+    laad(true);   // ook na een fout: een collega kan hem net hebben afgevinkt
   };
   const verwerktBulk = async (ks) => {
     const paren = ks.flatMap((k) => k.invoices.filter(goedF).map((f) => ({ k, f })));
@@ -101,7 +120,8 @@ function FacturatieUren() {
     const niet = ks.reduce((s, k) => s + k.invoices.filter((f) => !goedF(f)).length, 0);
     const r = await openModal((close) => <VerwerktBulk paren={paren} niet={niet} close={close} />);
     if (!r) return;
-    if (fouten(await act('fa.verwerkt', { invoices: paren.map(({ k, f }) => ({ companyId: k.id, n: f.n })), period: periode, ...r }, { msg: `${paren.length} factuur/facturen afvinken...` }), 'factuur/facturen verwerkt in Exact')) laad(true);
+    fouten(await act('fa.verwerkt', { invoices: paren.map(({ k, f }) => ({ companyId: k.id, n: f.n })), period: periode, ...r }, { msg: `${paren.length} factuur/facturen afvinken...` }), 'factuur/facturen verwerkt in Exact');
+    laad(true);
   };
   const pdf = (k, f) => act('fa.pdf', { companyId: k.id, period: periode, ...(f ? { n: f.n } : {}) }, { msg: 'Factuurspecificatie opstellen...' });
   const indeling = async (k, body) => {
@@ -175,10 +195,14 @@ function FacturatieUren() {
           {(d.rejected || []).length > 0 && <Kpi icon={ThumbsDown} n={d.rejected.length} l="Afgekeurd" s="wacht op de medewerker" k="r" />}
         </div>)}
       {d.error && <Msg kind="warn">{d.error}</Msg>}
+      {(d.warnings || []).map((w) => <Msg key={w} kind="warn">{w}</Msg>)}
       {d.postedKnown === false && <Msg kind="warn">Autotask gaf niet door welke uren al zijn goedgekeurd en geboekt (BillingItems); er kunnen al gefactureerde uren tussen staan.</Msg>}
       {d.postedKnown !== false && d.postedHours > 0 && <div className="hint" style={{ margin: '0 0 10px' }}>Niet getoond: {nl(d.postedHours, 1)} uur die in Autotask al is goedgekeurd en geboekt (Approve and Post) of gefactureerd.</div>}
       <div className="hint" style={{ margin: '0 0 8px' }}>Werkwijze: goedkeuren, factuur in Exact maken en 'Verwerkt in Exact' afvinken. Daarna in Autotask Approve &amp; Post, alleen voor wat je hier als verwerkt hebt afgevinkt.</div>
       {(d.waiting || []).length > 0 && <div className="hint" style={{ margin: '0 0 10px' }}>{d.waiting.length} tijdregel(s) wachten nog op de tijdgoedkeuring en staan daarom niet op de facturen (onderaan, 'Wacht op tijdgoedkeuring'). Ze komen vanzelf op een factuur zodra de week van de medewerker is goedgekeurd.</div>}
+
+      {d.deliveryError && <Msg kind="warn">{d.deliveryError}</Msg>}
+      {(d.undelivered || []).length > 0 && <div className="hint" style={{ margin: '0 0 10px' }}>{d.undelivered.length} product(en) uit een bestelling zijn nog niet aan de klant geleverd en staan daarom niet op de facturen (onderaan, 'Wacht op levering aan de klant').</div>}
 
       {hist && (
         <div className="mg-kaart">
@@ -254,9 +278,23 @@ function FacturatieUren() {
             <thead><tr><th>Klant</th><th>Via</th><th>Contract</th><th style={{ textAlign: 'right' }}>Vaste prijs</th><th>Stand</th></tr></thead>
             <tbody>{d.running.map((x) => (
               <tr key={x.id}><td><b>{x.company}</b></td>
-                <td>{x.ticketId ? <button className="linkknop" onClick={() => openTicket(x.ticketId)}>{x.ref}</button> : x.projectId ? <button className="linkknop" onClick={() => openProject(x.projectId)}>Project {x.ref}</button> : x.ref}
+                <td>{x.ticketId ? <button className="linkknop" onClick={() => openTicket(x.ticketId)}>{x.ref}</button> : x.projectId ? <ProjectLink id={x.projectId}>Project {x.ref}</ProjectLink> : x.ref}
                   <div className="hint" style={{ margin: 0 }}>{x.title}</div></td>
                 <td>{x.contract}</td><td style={{ textAlign: 'right' }}>{eur(x.amount)}</td><td><Chip k="o">{x.reason}</Chip></td></tr>))}</tbody>
+          </table>
+        </div>)}
+
+      {(d.undelivered || []).length > 0 && (
+        <div className="mg-kaart">
+          <h3><span><Package size={17} />Wacht op levering aan de klant ({d.undelivered.length} · {eur(d.totals.undelivered)})</span></h3>
+          <div className="hint" style={{ marginTop: 0 }}>Deze producten komen uit een bestelling en zijn nog niet bij de klant. Ze staan niet op de facturen hierboven. Zodra iemand in het ticket of bij Voorraad 'Geleverd aan klant' meldt, komen ze vanzelf bij de klant te staan.</div>
+          <table style={{ width: '100%' }}>
+            <thead><tr><th>Klant</th><th>Via</th><th>Product</th><th style={{ textAlign: 'right' }}>Aantal</th><th style={{ textAlign: 'right' }}>Bedrag</th><th>Waarom wacht het</th></tr></thead>
+            <tbody>{d.undelivered.map((x) => (
+              <tr key={x.id}><td><b>{x.company}</b></td>
+                <td>{x.ticketId ? <button className="linkknop" onClick={() => openTicket(x.ticketId)}>{x.ref}</button> : x.projectId ? <ProjectLink id={x.projectId}>Project {x.ref}</ProjectLink> : x.ref}
+                  {x.ticketId && <div className="hint" style={{ margin: 0 }}>{x.title}</div>}</td>
+                <td>{x.product}</td><td style={{ textAlign: 'right' }}>{nl(x.qty, 0)}</td><td style={{ textAlign: 'right' }}>{eur(x.amount)}</td><td><Chip k="o">{x.reason}</Chip></td></tr>))}</tbody>
           </table>
         </div>)}
 
@@ -270,6 +308,18 @@ function FacturatieUren() {
               <tr key={x.id}><td>{datum(x.date)}</td><td>{x.company}</td>
                 <td>{x.ticketId ? <button className="linkknop" onClick={() => openTicket(x.ticketId)}>{x.ref}</button> : x.ref} <span className="hint" style={{ margin: 0 }}>{x.title}</span></td>
                 <td>{x.employee}</td><td>{x.notes}</td><td style={{ textAlign: 'right' }}>{nl(x.hours, 2)}</td><td style={{ textAlign: 'right' }}>{eur(x.amount)}</td></tr>))}</tbody>
+          </table>
+        </div>)}
+
+      {(d.skipped || []).length > 0 && (
+        <div className="mg-kaart">
+          <h3><span><Ban size={17} />Niet gefactureerd: ticket zonder contract bij een Full Service-klant ({d.skipped.length} · {nl(d.skipped.reduce((s, x) => s + x.hours, 0), 2)} uur)</span></h3>
+          <div className="hint" style={{ marginTop: 0 }}>Bij deze klanten valt het werk onder het contract, maar op het ticket is geen contract gekozen. Klopt dat, dan hoef je niets te doen. Hoort het wel op een factuur, kies dan in het ticket het juiste contract (Time &amp; Materials).</div>
+          <table style={{ width: '100%' }}>
+            <thead><tr><th>Datum</th><th>Klant</th><th>Ticket</th><th>Medewerker</th><th style={{ textAlign: 'right' }}>Uren</th></tr></thead>
+            <tbody>{d.skipped.map((x) => (
+              <tr key={x.id}><td>{datum(x.date)}</td><td>{x.company}</td><td>{x.ticketId ? <button className="linkknop" onClick={() => openTicket(x.ticketId)}>{x.ref}</button> : x.ref} <span className="hint" style={{ margin: 0 }}>{x.title}</span></td>
+                <td>{x.employee}</td><td style={{ textAlign: 'right' }}>{nl(x.hours, 2)}</td></tr>))}</tbody>
           </table>
         </div>)}
 
@@ -322,7 +372,9 @@ function KlantFacturen({ k, lSel, setLSel, goedkeuren, verwerkt, pdf, indeling, 
           <div className="headrow" style={{ flexWrap: 'wrap', gap: 8, marginBottom: 6 }}>
             <div><b style={{ fontSize: 15 }}>{meer ? `Factuur ${f.n}: ` : ''}{f.label}</b>
               <div className="hint" style={{ margin: 0 }}>{f.lines.length} regel(s){f.hours ? ` · ${nl(f.hours, 2)} uur` : ''} · {eur(f.subtotal)} excl. btw · btw {eur(f.vat)} · <b>{eur(f.total)}</b> incl. btw
-                {f.openLines ? ` · ${f.openLines} op een open ticket` : ''}</div></div>
+                {f.openLines ? ` · ${f.openLines} op een open ticket` : ''}</div>
+              {goedF(f) && f.approved.atErrors > 0 && <div className="hint" style={{ margin: '4px 0 0', color: 'var(--or)' }}>Autotask keurde {f.approved.atErrors} tijdregel(s) niet goed:{' '}
+                {[...new Set((f.approved.atErrorText || []).map((x) => String(x).replace(/^\d+: /, '')))].slice(0, 3).join('; ') || 'geen reden opgegeven'}</div>}</div>
             <div className="btns" style={{ margin: 0 }}>
               {goedF(f) ? <Chip k="g" title={String(f.approved.at || '').replace('T', ' ')}>goedgekeurd · {f.approved.by}</Chip>
                 : f.approved ? <Chip k="o" title={wijzigUitleg(f.approved)}>{wijzigTekst(f.approved)}</Chip> : <Chip k="mu">nog goedkeuren</Chip>}
@@ -342,7 +394,7 @@ function KlantFacturen({ k, lSel, setLSel, goedkeuren, verwerkt, pdf, indeling, 
                 <div className="headrow" style={{ gap: 8, flexWrap: 'wrap' }}>
                   <div>
                     {g.kind === 'ticket' ? <button className="linkknop" onClick={() => openTicket(g.ticketId)}><b>{g.ref}</b></button>
-                      : g.kind === 'project' ? <button className="linkknop" onClick={() => openProject(g.projectId)}><b>Project {g.ref}</b></button> : <b>{g.title}</b>}
+                      : g.kind === 'project' ? <ProjectLink id={g.projectId}><b>Project {g.ref}</b></ProjectLink> : <b>{g.title}</b>}
                     {g.kind === 'ticket' && <span> · {g.title}</span>}
                     {' '}<Chip k={g.fixed ? 'b' : g.type === 'Producten' ? '' : 'g'}>{g.type.toLowerCase()}</Chip>
                     {g.open && <> <Chip k="o" title="Het ticket of project staat nog open in Autotask">nog open</Chip></>}
@@ -451,7 +503,7 @@ function exporteer(d) {
   d.customers.forEach((k) => k.invoices.forEach((f) => f.lines.forEach((l) => {
     const g = k.groups.find((x) => x.key === l.group) || {};
     rijen.push([k.name, f.label, g.ref || g.title || '', l.kind === 'hours' ? 'uren' : l.kind === 'product' ? 'product' : 'vaste prijs', datum(l.date), l.ref, `${l.title}${l.notes ? ': ' + l.notes : ''}`, l.employee, l.level,
-      l.kind === 'product' ? s(l.qty) : l.kind === 'fixed' ? '1' : s(l.hours), s(l.rate), s(l.amount), l.earlier ? l.fromMonth : '', f.approved ? f.approved.by : '']);
+      l.kind === 'product' ? s(l.qty) : l.kind === 'fixed' ? '1' : s(l.hours), s(l.rate), s(l.amount), l.earlier ? l.fromMonth : '', goedF(f) ? f.approved.by : '']);
   })));
   csv('facturatie.csv', rijen);
 }

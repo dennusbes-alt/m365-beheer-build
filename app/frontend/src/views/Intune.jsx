@@ -74,7 +74,7 @@ export function Profielen() {
           <div className="row" style={{ marginTop: 8 }}>
             <select value={plat} onChange={(e) => setPlat(e.target.value)}><option value="">Alle platforms</option>{plats.map((x) => <option key={x}>{x}</option>)}</select>
             <Vernieuw s onClick={() => laad(true)} />
-            <Btn s v="p" icon={Plus} onClick={async () => { const { NieuwProfiel } = await import('./ProfielEditor.jsx'); const r = await openModal((close) => <NieuwProfiel profielen={d.profiles} close={close} />, { wide: true });
+            <Btn s v="p" icon={Plus} disabled={!!d.error} title={d.error ? 'Kan pas als de profielen zijn opgehaald; klik op Vernieuwen' : undefined} onClick={async () => { const { NieuwProfiel } = await import('./ProfielEditor.jsx'); const r = await openModal((close) => <NieuwProfiel profielen={d.profiles} close={close} />, { wide: true });
               if (r) { await laad(true); if (r.id) setSel(r.id); } }}>Nieuw profiel</Btn>
           </div>
           <div className="list" style={{ maxHeight: 'calc(100vh - 330px)' }}>
@@ -83,7 +83,7 @@ export function Profielen() {
                 <ShieldCheck size={15} style={{ flex: 'none', color: x.assignments.length ? 'var(--gr)' : 'var(--mu)' }} />
                 <span className="m"><b>{x.name}</b><small>{x.platform} · {x.type}{x.assignments.length ? '' : ' · niet toegewezen'}</small></span>
               </div>))}
-            {!shown.length && <div className="li empty">Geen profielen gevonden.</div>}
+            {!shown.length && <div className="li empty">{d.error ? 'Niet opgehaald.' : 'Geen profielen gevonden.'}</div>}
           </div>
           <Meer totaal={shown.length} />
         </div>
@@ -143,7 +143,7 @@ export function Apps() {
     <>
       <div className="headrow"><div className="m"><h2 style={{ margin: 0 }}>Apps</h2>
         <p className="sub">Intune-apps: wie krijgt welke app (verplicht, beschikbaar of verwijderen), installatiestatus en nieuwe apps toevoegen.</p></div>
-        <Btn v="p" icon={Plus} onClick={toevoegen}>App toevoegen</Btn></div>
+        <Btn v="p" icon={Plus} disabled={!!d.error} title={d.error ? 'Kan pas als de apps zijn opgehaald; klik op Vernieuwen' : undefined} onClick={toevoegen}>App toevoegen</Btn></div>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       <div className="cols">
         <div className="sticky">
@@ -158,7 +158,7 @@ export function Apps() {
                 <AppWindow size={15} style={{ flex: 'none', color: x.assignments.length ? 'var(--gr)' : 'var(--mu)' }} />
                 <span className="m"><b>{x.name}</b><small>{x.platform} · {x.type}{x.assignments.length ? '' : ' · niet toegewezen'}</small></span>
               </div>))}
-            {!shown.length && <div className="li empty">Geen apps gevonden.</div>}
+            {!shown.length && <div className="li empty">{d.error ? 'Niet opgehaald.' : 'Geen apps gevonden.'}</div>}
           </div>
           <Meer totaal={shown.length} />
         </div>
@@ -358,6 +358,7 @@ const MODUS = { corporateOwnedFullyManaged: 'Volledig beheerd (zakelijk)', corpo
 
 function Android({ d, ververs }) {
   const g = d.gplay;
+  const kan = !!g && String(g.status).startsWith('bound') && !d.errors?.android;   // zonder Managed Google Play weigert Microsoft een nieuw profiel
   const nieuw = async () => {
     const r = await openModal((close) => <AndroidNieuw close={close} />);
     if (r && await act('in.android.create', r, { msg: 'Profiel aanmaken...' })) ververs();
@@ -375,7 +376,8 @@ function Android({ d, ververs }) {
           : <Msg kind="warn">Niet gekoppeld ({g.status || 'onbekend'}). Koppel Managed Google Play eenmalig in het Intune-beheercentrum (Apparaten &gt; Android &gt; Android-inschrijving); dat vraagt een Google-account en kan niet via de API.</Msg>)
           : <Msg kind="warn">Niet uit te lezen{d.errors?.gplay ? `: ${d.errors.gplay}` : ''}.</Msg>}
       </Card>
-      <Card title="Inschrijvingsprofielen (zakelijke apparaten)" icon={QrCode} right={<Btn s v="p" icon={Plus} onClick={nieuw}>Nieuw profiel</Btn>}>
+      <Card title="Inschrijvingsprofielen (zakelijke apparaten)" icon={QrCode} right={<Btn s v="p" icon={Plus} disabled={!kan} title={kan ? undefined : 'Kan pas als Managed Google Play gekoppeld is'} onClick={nieuw}>Nieuw profiel</Btn>}>
+        {!kan && <div className="hint" style={{ marginTop: 0 }}>Een nieuw profiel kan pas als Managed Google Play gekoppeld is (zie hierboven).</div>}
         <table>
           <thead><tr><th>Naam</th><th>Soort</th><th className="r">Apparaten</th><th>Token geldig tot</th><th /></tr></thead>
           <tbody>{d.androidProfiles.map((p) => (

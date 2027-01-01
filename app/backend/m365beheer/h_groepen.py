@@ -327,12 +327,30 @@ def shared_member_set(c: Ctx, b: dict) -> dict:
     x = c.x
     if not (full or send or behalf):
         raise ApiFout('Laat minimaal een recht aan, of verwijder de persoon uit de lijst.')
-    gedaan = []
+    gedaan: list[str] = []
+    try:
+        _gedeeld_zetten(x, mail, wie, was, full, send, behalf, auto, gedaan)
+    except ApiFout as e:
+        if not gedaan:
+            raise
+        c.t.weg('gedeeldrechten')   # half gelukt: de bewaarde rechten kloppen niet meer
+        raise ApiFout(f"{wie}: {', '.join(gedaan)} is gelukt, de rest niet. Vernieuw het scherm en stel het opnieuw in. (Microsoft meldt: {e})", e.status) from e
+    # Bewaarde rechtenkaart bijwerken (voor het scherm Gebruikers)
+    C.rechten_bijwerken(c, mail, wie, full and not was.get('full'), send and not was.get('send'), erbij=True)
+    C.rechten_bijwerken(c, mail, wie, was.get('full') and not full, was.get('send') and not send, erbij=False)
+    c.L(f"{wie}: {', '.join(gedaan) if gedaan else 'niets gewijzigd'}.")
+    return {}
+
+
+def _gedeeld_zetten(x, mail: str, wie: str, was: dict, full: bool, send: bool, behalf: bool, auto, gedaan: list[str]) -> None:
+    """Alleen wat verandert; 'gedaan' houdt bij wat al gelukt is, ook als Microsoft halverwege weigert."""
     if full and (not was.get('full') or auto is not None):
         if was.get('full'):   # automapping wijzigen: eerst weghalen, dan opnieuw met de gekozen automapping
             x.run('Remove-MailboxPermission', Identity=mail, User=wie, AccessRights=['FullAccess'], InheritanceType='All', Confirm=False)
+            gedaan.append('volledige toegang weggehaald')
         x.run('Add-MailboxPermission', Identity=mail, User=wie, AccessRights=['FullAccess'], InheritanceType='All',
               AutoMapping=True if auto is None else bool(auto))
+        gedaan[:] = []   # opnieuw gezet: het weghalen hierboven hoeft niemand te zien
         gedaan.append('volledige toegang' + ('' if auto is None else f" (automapping {'aan' if auto else 'uit'})"))
     elif not full and was.get('full'):
         x.run('Remove-MailboxPermission', Identity=mail, User=wie, AccessRights=['FullAccess'], InheritanceType='All', Confirm=False)
@@ -346,11 +364,6 @@ def shared_member_set(c: Ctx, b: dict) -> dict:
     if behalf != bool(was.get('behalf')):
         x.run('Set-Mailbox', Identity=mail, GrantSendOnBehalfTo=hashtabel(**({'Add': wie} if behalf else {'Remove': wie})))
         gedaan.append('verzenden namens ' + ('aan' if behalf else 'uit'))
-    # Bewaarde rechtenkaart bijwerken (voor het scherm Gebruikers)
-    C.rechten_bijwerken(c, mail, wie, full and not was.get('full'), send and not was.get('send'), erbij=True)
-    C.rechten_bijwerken(c, mail, wie, was.get('full') and not full, was.get('send') and not send, erbij=False)
-    c.L(f"{wie}: {', '.join(gedaan) if gedaan else 'niets gewijzigd'}.")
-    return {}
 
 
 @api('group.add')
@@ -377,9 +390,9 @@ def group_remove(c: Ctx, b: dict) -> dict:
     def een(m: dict) -> None:
         if gedeeld:
             if m.get('full'):
-                x.run('Remove-MailboxPermission', Identity=b['mail'], User=m['key'], AccessRights=['FullAccess'], InheritanceType='All')
+                x.run('Remove-MailboxPermission', Identity=b['mail'], User=m['key'], AccessRights=['FullAccess'], InheritanceType='All', Confirm=False)
             if m.get('send'):
-                x.run('Remove-RecipientPermission', Identity=b['mail'], Trustee=m['key'], AccessRights=['SendAs'])
+                x.run('Remove-RecipientPermission', Identity=b['mail'], Trustee=m['key'], AccessRights=['SendAs'], Confirm=False)
             if m.get('behalf'):
                 x.run('Set-Mailbox', Identity=b['mail'], GrantSendOnBehalfTo=hashtabel(Remove=m['key']))
             C.rechten_bijwerken(c, b['mail'], m['key'], bool(m.get('full')), bool(m.get('send')), erbij=False)
@@ -426,9 +439,9 @@ def group_delete(c: Ctx, b: dict) -> dict:
     if ty in ('M365', 'Beveiliging', 'Dynamisch'):
         c.g.delete(f"/groups/{b['id']}")
     elif ty in ('Distributielijst', 'Mail-beveiliging'):
-        c.x.run('Remove-DistributionGroup', Identity=b['mail'], BypassSecurityGroupManagerCheck=True)
+        c.x.run('Remove-DistributionGroup', Identity=b['mail'], BypassSecurityGroupManagerCheck=True, Confirm=False)
     elif ty == 'Gedeeld postvak':
-        c.x.run('Remove-Mailbox', Identity=b['mail'])
+        c.x.run('Remove-Mailbox', Identity=b['mail'], Confirm=False)
     else:
         raise ApiFout('Dit type kan hier niet verwijderd worden.')
     c.L(f"{b.get('name')} verwijderd.")
@@ -475,7 +488,9 @@ def group_create(c: Ctx, b: dict) -> dict:
     adres = f"{alias}@{b.get('domain')}"
     soort = b.get('kind')
     if soort == 'M365':
-        c.g.post('/groups', {'displayName': naam, 'mailNickname': alias, 'mailEnabled': True, 'securityEnabled': False, 'groupTypes': ['Unified']})
+        # Zonder 'visibility' maakt Microsoft de groep openbaar: iedereen in de organisatie kan dan bij de bestanden en gesprekken
+        c.g.post('/groups', {'displayName': naam, 'mailNickname': alias, 'mailEnabled': True, 'securityEnabled': False, 'groupTypes': ['Unified'],
+                             'visibility': 'Public' if b.get('visibility') == 'Public' else 'Private'})
     elif soort == 'Beveiliging':
         c.g.post('/groups', {'displayName': naam, 'mailNickname': alias, 'mailEnabled': False, 'securityEnabled': True, 'groupTypes': []})
     elif soort == 'Distributielijst':

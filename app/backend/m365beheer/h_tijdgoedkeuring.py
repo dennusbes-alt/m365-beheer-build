@@ -83,10 +83,19 @@ def _stand(vers: bool = False) -> dict:
     return d
 
 
-def _bewaar(d: dict) -> None:
+def _wijzig(fn):
+    """Stand vers lezen, fn(stand) en bewaren met versiecontrole: dienen twee collega's tegelijk hun week in, dan blijft allebei staan
+    (bij een botsing draait fn nog een keer op de nieuwe stand)."""
+    from .h_afwijkingen import muteer
     grens = week_van(datetime.now() - timedelta(days=400))
-    d['weeks'] = {k: v for k, v in d['weeks'].items() if k.split('@')[1] >= grens}
-    GEDEELD.schrijf_raw('tijd-goedkeuring', json.dumps(d))
+
+    def doe(d):
+        d.setdefault('weeks', {})
+        uit = fn(d)
+        d['weeks'] = {k: v for k, v in d['weeks'].items() if k.split('@')[1] >= grens}
+        return uit
+    with _lock:
+        return muteer('tijd-goedkeuring', doe)
 
 
 def goedkeurder_van(rid) -> int | None:
@@ -309,8 +318,8 @@ def tg_indienen(c: Ctx, b: dict) -> dict:
     rol = mijn_rol(ik)   # gedeeld account: alleen mijn eigen regels (rol), onder dezelfde sleutel als de goedkeurder (audit B1)
     regels = _week_regels(at, ik['id'], week, rol)
     sv = _samenvatting(regels, week)
-    with _lock:
-        st = _stand(True)
+
+    def doe(st):
         sl = f"{_rk(ik['id'], rol)}@{week}"
         if (st['weeks'].get(sl) or {}).get('status') == 'goedgekeurd':
             raise ApiFout('Deze week is al goedgekeurd.')
@@ -318,7 +327,7 @@ def tg_indienen(c: Ctx, b: dict) -> dict:
             _oud_gedeeld_weg(st, ik['id'], week)
         st['weeks'][sl] = {'status': 'ingediend', 'name': ik['name'], 'submittedAt': datetime.now().strftime('%Y-%m-%d %H:%M'), 'approver': g,
                            'hours': sv['hours'], 'ids': sorted(e['id'] for e in regels)}
-        _bewaar(st)
+    _wijzig(doe)
     c.L(f"Week {int(week[6:])} ingediend ter goedkeuring ({sv['hours']:.2f} uur).".replace('.', ',', 1))
     return {'status': 'ingediend', 'hours': sv['hours']}
 
@@ -333,15 +342,15 @@ def tg_intrekken(c: Ctx, b: dict) -> dict:
     ik = A._ik(at)
     rol = mijn_rol(ik)
     sl = f"{_rk(ik['id'], rol)}@{week}"   # gedeeld account: mijn eigen rij (rol)
-    with _lock:
-        st = _stand(True)
+
+    def doe(st):
         w = st['weeks'].get(sl) or {}
         if w.get('status') == 'goedgekeurd':
             raise ApiFout('Deze week is al goedgekeurd; vraag de goedkeurder hem af te keuren.')
         st['weeks'].pop(sl, None)
         if rol is not None:
             _oud_gedeeld_weg(st, ik['id'], week)
-        _bewaar(st)
+    _wijzig(doe)
     c.L(f"Week {int(week[6:])} ingetrokken.")
     return {'status': 'concept'}
 
@@ -554,9 +563,9 @@ def tg_goedkeuren(c: Ctx, b: dict) -> dict:
     trio = _eigen_besluit(c, ik, b.get('items'))
     cel = _tellen(at, [r for r, _, _ in trio], [w for _, _, w in trio], streng=True)
     nu = datetime.now().strftime('%Y-%m-%d %H:%M')
-    klaar, uren = [], 0.0
-    with _lock:
-        st = _stand(True)
+
+    def doe(st):
+        klaar, uren = [], 0.0
         for rid, rol, wk in trio:
             if goedkeurder_van(rid) is None and ingericht():
                 continue   # geen goedkeuring nodig
@@ -572,7 +581,8 @@ def tg_goedkeuren(c: Ctx, b: dict) -> dict:
                 _oud_gedeeld_weg(st, rid, wk)
             klaar.append((naam, wk))
             uren += x['hours']
-        _bewaar(st)
+        return klaar, uren
+    klaar, uren = _wijzig(doe)
     if klaar:
         c.L(f"Tijd goedgekeurd ({len(klaar)} week/weken, {uren:.2f} uur): {_kort(klaar)}.".replace('.', ',', 1))
     return {'ok': len(klaar), 'hours': round(uren, 2)}
@@ -580,24 +590,29 @@ def tg_goedkeuren(c: Ctx, b: dict) -> dict:
 
 @api('tg.terugzetten')
 def tg_terugzetten(c: Ctx, b: dict) -> dict:
-    """{items: [{resourceId, role?, week}]}: goedkeuring of afkeuring intrekken. De week staat weer open: de medewerker kan wijzigen."""
+    """{items: [{resourceId, role?, week}], reden}: goedkeuring of afkeuring intrekken. De week staat weer open: de medewerker kan wijzigen.
+    De reden komt in het logboek (adviesrapport 5.7.8)."""
     from . import h_autotask as A
     _zet_auth(c)
+    reden = str(b.get('reden') or '').strip()
+    if len(reden) < 5:
+        raise ApiFout('Schrijf kort waarom je het besluit intrekt. Dat komt in het logboek.')
     at = A._at()
     ik = A._ik(at)
     trio = _eigen_besluit(c, ik, b.get('items'))
-    weg = []
-    with _lock:
-        st = _stand(True)
+
+    def doe(st):
+        weg = []
         for rid, rol, wk in trio:
             w = st['weeks'].pop(f'{_rk(rid, rol)}@{wk}', None)
             if rol is not None:
                 _oud_gedeeld_weg(st, rid, wk)
             if w is not None:
                 weg.append((_wie_naam(at, rid, rol), wk))
-        _bewaar(st)
+        return weg
+    weg = _wijzig(doe)
     if weg:
-        c.L(f"Tijdgoedkeuring ingetrokken: {_kort(weg)}.")
+        c.L(f"Tijdgoedkeuring ingetrokken: {_kort(weg)}. Reden: {reden[:300]}")
     return {'ok': len(weg)}
 
 
@@ -616,8 +631,10 @@ def tg_afkeuren(c: Ctx, b: dict) -> dict:
     trio = _eigen_besluit(c, ik, b.get('items') or [b])
     nu = datetime.now().strftime('%Y-%m-%d %H:%M')
     per: dict = {}   # (rid, rol) -> [weken]
-    with _lock:
-        st = _stand(True)
+    for rid, rol, wk in trio:
+        per.setdefault((rid, rol), []).append(wk)
+
+    def doe(st):
         for rid, rol, wk in trio:
             sl = f'{_rk(rid, rol)}@{wk}'
             w = st['weeks'].get(sl) or {}
@@ -625,8 +642,7 @@ def tg_afkeuren(c: Ctx, b: dict) -> dict:
             st['weeks'][sl] = w
             if rol is not None:
                 _oud_gedeeld_weg(st, rid, wk)
-            per.setdefault((rid, rol), []).append(wk)
-        _bewaar(st)
+    _wijzig(doe)
     fouten = []
     namen = _namen(at)
     op_naam = {r['name'].strip().lower(): r for r in namen.values()}
@@ -724,7 +740,7 @@ def tg_herstel(c: Ctx, b: dict) -> dict:
         (vast if x['id'] in geb else terug).append(item)
     res = {'reset': terug, 'posted': vast, 'applied': False}
     if b.get('apply') and terug:
-        uit = tijd_goedkeuren(at, [x['id'] for x in terug], A._ik(at), intrekken=True)
+        uit = tijd_goedkeuren(at, [x['id'] for x in terug], A.ik_namens(at), intrekken=True)
         res.update(applied=True, ok=uit['ok'], errors=uit['errors'])
         c.L(f"Herstel tijdgoedkeuring: {uit['ok']} tijdregel(s) teruggezet naar niet goedgekeurd" + (f", {len(uit['errors'])} niet gelukt" if uit['errors'] else '') + '.')
     return res

@@ -11,7 +11,7 @@ from .h_sessie import AGENDA_ROLLEN
 
 KLANTEN = [
     {'id': 'home-0000', 'name': 'Justdata BV', 'domain': 'justdata.nl', 'roles': [], 'end': '', 'days': None, 'missing': [], 'own': True},
-    {'id': 't-1111', 'name': 'Bakkerij De Korenaar', 'domain': 'korenaar.nl', 'roles': ['Exchange Administrator', 'Intune Administrator', 'License Administrator', 'User Administrator', 'Authentication Administrator'], 'end': '2027-05-01', 'days': 157, 'missing': [], 'own': False},
+    {'id': 't-1111', 'name': 'Bakkerij De Korenaar', 'domain': 'korenaar.test', 'roles': ['Exchange Administrator', 'Intune Administrator', 'License Administrator', 'User Administrator', 'Authentication Administrator'], 'end': '2027-05-01', 'days': 157, 'missing': [], 'own': False},
     {'id': 't-2222', 'name': 'Incassobureau Noord', 'domain': 'incasso-noord.nl', 'roles': ['Global Administrator'], 'end': '2026-12-10', 'days': 15, 'missing': [], 'own': False},
     {'id': 't-3333', 'name': 'Tandartspraktijk Smit', 'domain': 'smit-tandarts.nl', 'roles': ['User Administrator', 'Global Reader'], 'end': '2027-09-30', 'days': 309, 'missing': ['Licenties', 'Exchange', 'Apparaten', 'MFA'], 'own': False},
     {'id': 't-4444', 'name': 'Advocatenkantoor De Wit', 'domain': 'dewit-advocaten.nl', 'roles': [], 'end': '', 'days': None, 'missing': [], 'own': False,
@@ -38,7 +38,7 @@ def _users(dom: str) -> list[dict]:
         upn = f"{v.lower()}.{r[-1].lower()}@{dom}"
         naam = f"{v} | Bakkerij De Korenaar" if dom.startswith('korenaar') else n   # v2.143: voorbeeld van een weergavenaam-standaard
         l.append({'id': f'u{i}', 'name': naam, 'upn': upn, 'on': i != 5, 'lic': ['sku-bp'] if i % 4 else ['sku-bs'], 'title': 'Medewerker',
-                  'dept': 'Kantoor', 'guest': False, 'given': v, 'sur': ' '.join(r)})
+                  'dept': 'Kantoor', 'guest': False, 'given': v, 'sur': ' '.join(r), 'sync': i == 7})
     l.append({'id': 'g1', 'name': 'Extern Adviseur', 'upn': 'adviseur_extern.nl#EXT#@x.onmicrosoft.com', 'on': True, 'lic': [], 'title': '', 'dept': '', 'guest': True})
     return l
 
@@ -130,7 +130,8 @@ def _t(c, b):
         VOORTGANG.pop(b['id'], None)
     time.sleep(0.8)
     STAAT['tenant'] = b['id']
-    c.staat.tenants[b['id']] = SimpleNamespace(id=b['id'], naam=next(k['name'] for k in KLANTEN if k['id'] == b['id']), weg=lambda *a: None)   # weg: o.a. groepen in bulk verwijderen
+    from .mock_exchange import NepKlant
+    c.staat.tenants[b['id']] = NepKlant(b['id'], next(k['name'] for k in KLANTEN if k['id'] == b['id']))   # v2.170: echte code op een strenge nep-klant
     return _info(b['id'])
 
 
@@ -182,7 +183,8 @@ API['groups.list'] = (lambda f: lambda c, b: {'groups': [{**g, 'name': _HERNOEMD
 API['group.members'] = lambda c, b: (time.sleep(0.3), {'members': [{'id': 'u1', 'key': 'bram.jansen@' + _dom(), 'name': 'Bram Jansen', 'info': 'Gebruiker', 'full': True, 'send': True},
                                                                    {'id': 'u2', 'key': 'chantal.bakker@' + _dom(), 'name': 'Chantal Bakker', 'info': 'Gebruiker', 'full': True, 'send': False}]})[1]
 API['user.mfa'] = lambda c, b: {'methods': [{'id': 'm1', 'type': 'microsoftAuthenticatorAuthenticationMethod', 'name': 'Microsoft Authenticator-app (iPhone 15)', 'supported': True},
-                                            {'id': 'm2', 'type': 'phoneAuthenticationMethod', 'name': 'Telefoon (sms/bellen): +31 6 12345678', 'supported': True}]}
+                                            {'id': 'm2', 'type': 'phoneAuthenticationMethod', 'name': 'Telefoon (sms/bellen): +31 6 12345678', 'supported': True},
+                                            {'id': 'm3', 'type': 'externalAuthenticationMethod', 'name': 'Externe MFA-dienst', 'supported': False}]}
 API['user.sharedscan'] = lambda c, b: (time.sleep(0.5), {'results': [{'mail': x, 'full': x.startswith('info'), 'send': x.startswith('info')} for x in (b.get('mailboxes') or [s['mail'] for s in API['shared.list'](c, b)['shared']])]})[1]
 def _mock_user_create(c, b):
     time.sleep(1.5)
@@ -197,12 +199,37 @@ def _mock_user_create(c, b):
 
 def _mock_offboard(c, b):
     """Testmodus (batch 4, M11): met 'uit groepen' blijft er een dynamische groep over, zodat het scherm de probleemlijst laat zien."""
+    from . import common as _HC
     time.sleep(1.2)
-    c.L('Postvak is nu een gedeeld postvak.')
-    problemen = ['Groep Alle medewerkers: niet te wijzigen vanuit de app (bijv. dynamisch of uit de lokale AD), nog lid'] if b.get('groups') else []
+    sync = _nep_sync(b.get('id'))   # account uit de Active Directory van de klant: blokkeren en hernoemen weigert Microsoft
+    problemen = [f'{wat}: {_HC.uitleg_ad(ApiFout(_AD_FOUT, 400))}' for aan, wat in ((b.get('block'), 'Aanmelden blokkeren'), (b.get('rename'), 'Naam wijzigen')) if aan and sync]
+    gedaan, sleutels = [], []
+    if b.get('block') and not sync:
+        c.L('Aanmelden geblokkeerd.')
+        gedaan.append('aanmelden geblokkeerd'), sleutels.append('blokkeren')
+    if b.get('shared'):
+        c.L('Postvak is nu een gedeeld postvak.')
+        gedaan.append('postvak omgezet naar gedeeld postvak'), sleutels.append('postvak')
+    if b.get('groups'):
+        problemen.append('Groep Alle medewerkers: niet te wijzigen vanuit de app (bijv. dynamisch of uit de lokale AD), nog lid')
     c.L('KLAAR: medewerker is uit dienst gemeld.' + (f' Let op: {len(problemen)} punt(en) niet gelukt.' if problemen else ''))
-    return {'problems': problemen, 'done': ['postvak omgezet naar gedeeld postvak'], 'gedaan': ['postvak', *(['blokkeren'] if b.get('block') else [])],
-            'afgemeld': bool(b.get('block') or b.get('revoke'))}
+    return {'problems': problemen, 'done': gedaan, 'gedaan': sleutels, 'afgemeld': bool(b.get('block') or b.get('revoke'))}
+
+
+_AD_FOUT = 'Unable to update the specified properties for on-premises mastered Directory Sync objects or objects currently undergoing migration.'
+
+
+def _nep_sync(uid) -> bool:
+    return any(u['id'] == uid and u.get('sync') for u in _users(_dom()))
+
+
+def _ad_streng(naam, tekst):
+    """Testmodus: een account uit de Active Directory van de klant weigert Microsoft, net als in het echt."""
+    def fn(c, b):
+        if _nep_sync(b.get('id')):
+            raise ApiFout(_AD_FOUT, 400)
+        return ok(tekst)(c, b)
+    API[naam] = fn
 
 
 API['user.create'] = _mock_user_create
@@ -246,6 +273,9 @@ for n, t in {'user.update': 'Gegevens opgeslagen.', 'user.block': 'Aanmelden gew
              'ap.delete': 'Autopilot-registratie verwijderd.', 'ap.sync': 'Autopilot-synchronisatie gestart.',
              'dev.apreset': 'Autopilot Reset gestart.', 'dev.deletemany': 'Apparaten verwijderd.', 'dev.restartmany': 'Herstart gestuurd.'}.items():
     API[n] = ok(t)
+_ad_streng('user.update', 'Gegevens opgeslagen.')
+_ad_streng('user.block', 'Aanmelden gewijzigd.')
+API['user.mfareset'] = lambda c, b: (ok('MFA-methoden verwijderd.')(c, b), {'failed': 0, 'skipped': [] if b.get('ids') else ['Externe MFA-dienst']})[1]
 
 AP = [{'id': f'ap{i}', 'serial': s, 'tag': t, 'man': m, 'model': mo, 'profile': p, 'state': st, 'contact': f'2026-11-2{i}T08:00:00Z',
        'upn': u, 'name': n, 'intune': f'd{i}' if st == 'enrolled' else '', 'order': ''}
@@ -254,6 +284,17 @@ AP = [{'id': f'ap{i}', 'serial': s, 'tag': t, 'man': m, 'model': mo, 'profile': 
           ('SN14X9', 'Kantoor', 'HP', 'EliteBook 840', 'assignedInSync', 'enrolled', '', 'LT-BRAM'),
           ('5CG3021ABC', '', 'HP', 'ProBook 450', 'notAssigned', 'notContacted', '', ''),
           ('7XKQ2Z3', 'Thuiswerk', 'Dell', 'Latitude 5440', 'pending', 'notContacted', '', '')])]
+
+
+def _mock_ap_delete(c, b):
+    """Net als Microsoft: een registratie gaat pas weg als het apparaat ook uit Intune is."""
+    vast = [a for a in AP if a['id'] in (b.get('ids') or []) and a['intune'] and not b.get('intune')]
+    if vast:
+        raise ApiFout(f'{vast[0]["serial"]}: staat nog in Intune. Vink "ook uit Intune verwijderen" aan, of verwijder het apparaat eerst bij Apparaten.', 400)
+    return ok('Autopilot-registratie verwijderd.')(c, b)
+
+
+API['ap.delete'] = _mock_ap_delete
 API['ap.list'] = lambda c, b: (time.sleep(0.4), {'items': AP, 'lastSync': '2026-11-25T07:30:00Z', 'syncStatus': 'completed', 'lastManualSync': ''})[1]
 
 # Update-melding testen: start met M365_MOCK_UPDATE=1
@@ -288,13 +329,13 @@ API['gdap.status'] = _gdap_status
 
 
 # ---------- Domeinen en message trace (v2.6) ----------
-DOMS = [{'id': 'korenaar.nl', 'default': True, 'initial': False, 'verified': True, 'auth': 'Managed', 'services': ['Email', 'Intune'],
+DOMS = [{'id': 'korenaar.test', 'default': True, 'initial': False, 'verified': True, 'auth': 'Managed', 'services': ['Email', 'Intune'],
          'pwdays': None, 'exoType': 'Authoritative', 'exoDefault': True, 'matchSub': False},
-        {'id': 'bakkerij-korenaar.nl', 'default': False, 'initial': False, 'verified': False, 'auth': 'Managed', 'services': [],
+        {'id': 'bakkerij-korenaar.test', 'default': False, 'initial': False, 'verified': False, 'auth': 'Managed', 'services': [],
          'pwdays': None, 'exoType': '', 'exoDefault': False, 'matchSub': False},
         {'id': 'korenaar.onmicrosoft.com', 'default': False, 'initial': True, 'verified': True, 'auth': 'Managed', 'services': ['Email'],
          'pwdays': None, 'exoType': 'Authoritative', 'exoDefault': False, 'matchSub': False}]
-API['dom.list'] = lambda c, b: (time.sleep(0.3), {'domains': DOMS, 'exo': True})[1]
+API['dom.list'] = lambda c, b: (time.sleep(0.3), {'domains': DOMS, 'exo': True, 'portaal': 'https://admin.microsoft.com/?delegatedOrg=korenaar.onmicrosoft.com#/Domains'})[1]
 API['dom.get'] = lambda c, b: (time.sleep(0.6), {
     'id': b['id'], 'references': 12,
     'verification': [{'type': 'TXT', 'name': b['id'], 'value': 'MS=ms48213377', 'ttl': 3600}],
@@ -312,12 +353,22 @@ for n, t in {'dom.add': 'Domein toegevoegd.', 'dom.verify': 'Domein geverifieerd
     API[n] = ok(t)
 
 
+def _dom_weiger(c, b):
+    """Zo doet Microsoft het nu echt: de app heeft geen recht om domeinen te wijzigen (alleen Domain.Read.All)."""
+    from .h_domeinen import FOUT_ROL
+    raise ApiFout(FOUT_ROL, 403)
+
+
+for n in ('dom.add', 'dom.verify', 'dom.default', 'dom.delete'):
+    API[n] = _dom_weiger
+
+
 def _trace(c, b):
     time.sleep(0.8)
     from datetime import datetime, timedelta
     nu = datetime(2026, 11, 25, 12, 0)
     msgs = [{'received': (nu - timedelta(hours=i * 7)).strftime('%Y-%m-%dT%H:%M:%SZ'), 'sender': f'afzender{i % 7}@extern.nl',
-             'recipient': 'anna.devries@korenaar.nl', 'subject': f'Offerte {1000 + i}', 'status': ['Delivered', 'FilteredAsSpam', 'Failed'][i % 3],
+             'recipient': 'anna.devries@korenaar.test', 'subject': f'Offerte {1000 + i}', 'status': ['Delivered', 'FilteredAsSpam', 'Failed'][i % 3],
              'size': 20000 + i, 'traceId': f't{i}', 'messageId': f'<m{i}@extern.nl>', 'fromIp': '203.0.113.5', 'toIp': ''} for i in range(700)]
     return {'messages': msgs, 'start': b.get('start'), 'end': b.get('end'), 'blocks': 9, 'truncated': False}
 
@@ -329,7 +380,7 @@ API['quar.list'] = lambda c, b: {'messages': [{'id': f'q{i}', 'received': f'2026
     for i in range(1, 6)], 'truncated': False}
 API['quar.preview'] = lambda c, b: {'subject': 'Factuur', 'sender': 'factuur@leverancier1.nl', 'body': '<p>Beste Anna, zie de factuur in de bijlage.</p>', 'html': True, 'attachments': ['factuur.pdf']}
 API['quar.release'] = lambda c, b: {'ok': len(b.get('ids') or []), 'failed': 0, 'errors': []}
-API['quar.delete'] = lambda c, b: {'ok': len(b.get('ids') or []), 'failed': 0}
+API['quar.delete'] = lambda c, b: {'ok': len(b.get('ids') or []), 'failed': 0, 'errors': []}
 
 
 # ---------- Administratie (v2.7) ----------
@@ -383,11 +434,11 @@ MIG_BATCHES = [
      'completeAfter': '', 'endpoint': 'Google', 'domain': 'korenaar.mail.onmicrosoft.com', 'notify': '', 'message': ''}]
 API['mig.endpoints'] = lambda c, b: {'endpoints': MIG_EPS}
 API['mig.batches'] = lambda c, b: (time.sleep(0.4), {'batches': MIG_BATCHES})[1]
-API['mig.domains'] = lambda c, b: {'domains': ['korenaar.mail.onmicrosoft.com', 'korenaar.onmicrosoft.com', 'korenaar.nl']}
+API['mig.domains'] = lambda c, b: {'domains': ['korenaar.mail.onmicrosoft.com', 'korenaar.onmicrosoft.com', 'korenaar.test']}
 API['mig.users'] = lambda c, b: (time.sleep(0.5), {'users': [
-    {'mail': 'anna@korenaar.nl', 'status': 'Synced', 'detail': '', 'synced': 18234, 'skipped': 2, 'total': 18240, 'size': '2.1 GB', 'percent': 100, 'lastSync': '2026-11-25T08:30:00Z', 'error': ''},
-    {'mail': 'bram@korenaar.nl', 'status': 'Syncing', 'detail': 'Kopiëren van berichten', 'synced': 5210, 'skipped': 0, 'total': 9000, 'size': '640 MB', 'percent': 58, 'lastSync': '', 'error': ''},
-    {'mail': 'eva@korenaar.nl', 'status': 'Failed', 'detail': '', 'synced': 0, 'skipped': 0, 'total': 0, 'size': '', 'percent': 0, 'lastSync': '',
+    {'mail': 'anna@korenaar.test', 'status': 'Synced', 'detail': '', 'synced': 18234, 'skipped': 2, 'total': 18240, 'size': '2.1 GB', 'percent': 100, 'lastSync': '2026-11-25T08:30:00Z', 'error': ''},
+    {'mail': 'bram@korenaar.test', 'status': 'Syncing', 'detail': 'Kopiëren van berichten', 'synced': 5210, 'skipped': 0, 'total': 9000, 'size': '640 MB', 'percent': 58, 'lastSync': '', 'error': ''},
+    {'mail': 'eva@korenaar.test', 'status': 'Failed', 'detail': '', 'synced': 0, 'skipped': 0, 'total': 0, 'size': '', 'percent': 0, 'lastSync': '',
      'error': 'Error: The connection to the server imap.oudehoster.nl could not be completed. Aanmelden mislukt: verkeerd wachtwoord.'}]})[1]
 API['mig.check'] = lambda c, b: {'rows': [{'mail': r['mail'].strip().lower(), 'ok': not r['mail'].startswith('x'), 'type': 'UserMailbox',
                                            'reason': '' if not r['mail'].startswith('x') else 'Geen postvak met dit adres in Microsoft 365 (eerst aanmaken en licentie geven)'} for r in b.get('rows') or []]}
@@ -434,7 +485,7 @@ API['health.messages'] = lambda c, b: {'messages': [
 
 # ---------- Huisstijl (v2.10) ----------
 BRAND = {'exists': True, 'org': 'Bakkerij De Korenaar', 'backgroundColor': '#1B7EA9', 'signInPageText': 'Hulp nodig? Bel Justdata.',
-         'usernameHintText': 'naam@korenaar.nl', 'customPrivacyAndCookiesText': '', 'customPrivacyAndCookiesUrl': '', 'customTermsOfUseText': '',
+         'usernameHintText': 'naam@korenaar.test', 'customPrivacyAndCookiesText': '', 'customPrivacyAndCookiesUrl': '', 'customTermsOfUseText': '',
          'customTermsOfUseUrl': '', 'customCannotAccessYourAccountText': '', 'customCannotAccessYourAccountUrl': '', 'customForgotMyPasswordText': '',
          'customResetItNowText': '', 'customAccountResetCredentialsUrl': '',
          'visibility': {k: False for k in ['hideCannotAccessYourAccount', 'hideForgotMyPassword', 'hideResetItNow', 'hideKeepMeSignedIn',
@@ -472,7 +523,7 @@ def _auto_start(c, b):
     def loop():
         for it in items:
             it['status'] = 'bezig'
-            vars_ = {**{k.lower(): v for k, v in it['invoer'].items()}, 'klant': it['klantnaam'], 'klantdomein': 'korenaar.nl'}
+            vars_ = {**{k.lower(): v for k, v in it['invoer'].items()}, 'klant': it['klantnaam'], 'klantdomein': 'korenaar.test'}
             for n, (s, st) in enumerate(zip(d.get('steps') or [], it['stappen']), 1):
                 if not H.voorwaarde_ok(s.get('when'), vars_):
                     st['status'], st['melding'] = 'overgeslagen', 'Voorwaarde niet van toepassing'
@@ -481,7 +532,7 @@ def _auto_start(c, b):
                 time.sleep(0.35)
                 p = {k: H.invullen(v, vars_) for k, v in (s.get('params') or {}).items()}
                 if s['block'] == 'gebruiker.aanmaken':
-                    upn = (H.FILTERS['alias'](str(p.get('alias') or 'test')) + '@korenaar.nl')
+                    upn = (H.FILTERS['alias'](str(p.get('alias') or 'test')) + '@korenaar.test')
                     vars_[f'stap{n}'] = {'upn': upn, 'wachtwoord': 'Voorbeeld#2026', 'naam': p.get('voornaam', '') + ' ' + p.get('achternaam', '')}
                     st['melding'] = f'Gebruiker {upn} aangemaakt.'
                 elif s['block'].startswith('controle.'):
@@ -692,7 +743,7 @@ def _ar_overzicht(c, b):
     return {'active': sorted(l, key=lambda r: r['name']), 'checked': len(namen)}
 
 
-_AR['bram.jansen@korenaar.nl'] = {'state': 'Scheduled', 'start': '2026-12-21T08:00:00', 'end': '2027-01-04T17:00:00',
+_AR['bram.jansen@korenaar.test'] = {'state': 'Scheduled', 'start': '2026-12-21T08:00:00', 'end': '2027-01-04T17:00:00',
                                   'internal': 'Ik ben met kerstvakantie tot en met 4 januari.\nVoor dringende zaken: Anna de Vries.', 'external': '', 'audience': 'Known'}
 API['ar.get'] = _ar_get
 API['ar.set'] = _ar_set
@@ -755,17 +806,17 @@ _dom_get_oud = API['dom.get']
 
 def _dom_get_ms(c, b):
     d = _dom_get_oud(c, b)
-    if b['id'] == 'korenaar.nl':
+    if b['id'] == 'korenaar.test':
         d.update(nameservers=['ns1.bdm.microsoftonline.com', 'ns2.bdm.microsoftonline.com', 'ns3.bdm.microsoftonline.com', 'ns4.bdm.microsoftonline.com'],
                  msDns=True, links={'klant': 'https://admin.microsoft.com/Partner/BeginClientSession.aspx?CTID=t-1111&CSDEST=o365admincenter',
-                                    'dns': 'https://admin.microsoft.com/?delegatedOrg=korenaar.onmicrosoft.com#/Domains/Details/korenaar.nl'},
-                 zone=[{'type': 'A', 'name': 'korenaar.nl', 'value': '203.0.113.10', 'ttl': 3600},
-                       {'type': 'MX', 'name': 'korenaar.nl', 'value': '0 korenaar-nl.mail.protection.outlook.com', 'ttl': 3600},
-                       {'type': 'TXT', 'name': 'korenaar.nl', 'value': 'v=spf1 include:spf.protection.outlook.com -all', 'ttl': 3600},
-                       {'type': 'CNAME', 'name': 'www.korenaar.nl', 'value': 'korenaar.voorbeeldhosting.nl', 'ttl': 3600},
-                       {'type': 'CNAME', 'name': 'autodiscover.korenaar.nl', 'value': 'autodiscover.outlook.com', 'ttl': 3600},
-                       {'type': 'CNAME', 'name': 'enterpriseregistration.korenaar.nl', 'value': 'enterpriseregistration.windows.net', 'ttl': 3600},
-                       {'type': 'SRV', 'name': '_sip._tls.korenaar.nl', 'value': '100 1 443 sipdir.online.lync.com', 'ttl': 3600}])
+                                    'dns': 'https://admin.microsoft.com/?delegatedOrg=korenaar.onmicrosoft.com#/Domains/Details/korenaar.test'},
+                 zone=[{'type': 'A', 'name': 'korenaar.test', 'value': '203.0.113.10', 'ttl': 3600},
+                       {'type': 'MX', 'name': 'korenaar.test', 'value': '0 korenaar-nl.mail.protection.outlook.com', 'ttl': 3600},
+                       {'type': 'TXT', 'name': 'korenaar.test', 'value': 'v=spf1 include:spf.protection.outlook.com -all', 'ttl': 3600},
+                       {'type': 'CNAME', 'name': 'www.korenaar.test', 'value': 'korenaar.voorbeeldhosting.nl', 'ttl': 3600},
+                       {'type': 'CNAME', 'name': 'autodiscover.korenaar.test', 'value': 'autodiscover.outlook.com', 'ttl': 3600},
+                       {'type': 'CNAME', 'name': 'enterpriseregistration.korenaar.test', 'value': 'enterpriseregistration.windows.net', 'ttl': 3600},
+                       {'type': 'SRV', 'name': '_sip._tls.korenaar.test', 'value': '100 1 443 sipdir.online.lync.com', 'ttl': 3600}])
     else:
         d.update(nameservers=['ns1.voorbeeld-dns.nl', 'ns2.voorbeeld-dns.nl'], msDns=False)
     return d
@@ -1010,9 +1061,6 @@ API['bk.keys.set'] = lambda c, b: (_BK_KEYS.__setitem__(b['source'], True), c.L(
 API['bk.keys.delete'] = lambda c, b: (_BK_KEYS.__setitem__(b['source'], False), {})[1]
 API['bk.overzicht'] = _bk_overzicht
 from . import h_backup as _HBK
-_BK_TOEW: dict = {}
-_HBK.toewijzingen = lambda: dict(_BK_TOEW)
-_HBK.toewijzingen_opslaan = lambda m: (_BK_TOEW.clear(), _BK_TOEW.update(m))
 API['bk.controles'] = lambda c, b: {'checks': list(_BK_CHECKS), 'storage': 'sharepoint'}
 API['bk.afvinken'] = _bk_afvinken
 
@@ -1026,11 +1074,11 @@ def _bk_seats(pad, params=None):
     nu = datetime.now(timezone.utc)
     t = params.get('seatType')
     data = {
-        'User': [('Anna de Vries', 'anna@korenaar.nl', 'Active', 'Success', 3), ('Bram Jansen', 'bram@korenaar.nl', 'Active', 'Failed', 50),
-                 ('Chantal Smit', 'chantal@korenaar.nl', 'Paused', '', None), ('Dirk Bakker', 'dirk@korenaar.nl', 'Active', 'Partial', 30)],
-        'SharedMailbox': [('Info', 'info@korenaar.nl', 'Active', 'Success', 2)],
+        'User': [('Anna de Vries', 'anna@korenaar.test', 'Active', 'Success', 3), ('Bram Jansen', 'bram@korenaar.test', 'Active', 'Failed', 50),
+                 ('Chantal Smit', 'chantal@korenaar.test', 'Paused', '', None), ('Dirk Bakker', 'dirk@korenaar.test', 'Active', 'Partial', 30)],
+        'SharedMailbox': [('Info', 'info@korenaar.test', 'Active', 'Success', 2)],
         'Site': [('Intranet', 'https://korenaar.sharepoint.com/sites/intranet', 'Active', 'Success', 5)],
-        'Team': [('Directie', 'directie@korenaar.nl', 'Active', 'Success', 4), ('Productie', 'productie@korenaar.nl', 'Unprotected', '', None)],
+        'Team': [('Directie', 'directie@korenaar.test', 'Active', 'Success', 4), ('Productie', 'productie@korenaar.test', 'Unprotected', '', None)],
     }.get(t, [])
     return [{'name': n, 'mainId': m, 'seatState': s, 'backupStatus': b or None, 'remoteId': f'r{i}', 'seatType': t,
              'lastBackupDate': (nu - timedelta(hours=h)).isoformat() if h is not None else None} for i, (n, m, s, b, h) in enumerate(data)]
@@ -1058,6 +1106,8 @@ def _at_boek(c, b):
     if not s or not s['items']:
         return {'booked': 0}
     items = [i for i in s['items'] if not i['skip']]
+    if b.get('wissel') and s['mode'] not in ('ticket', 'auto', 'skip'):
+        return {'booked': 0, 'wacht': len(items), 'klant': s.get('klant') or ''}
     if s['mode'] not in ('ticket', 'auto') or not items:
         raise ApiFout('Kies eerst een ticket of "automatisch nieuw ticket" in de ticketbalk.')
     time.sleep(0.6)
@@ -1133,7 +1183,7 @@ API['at.opties'] = lambda c, b: {'status': [{'value': 1, 'label': 'Nieuw'}, {'va
                                   'ticketCategory': [{'value': 3, 'label': 'Standaard'}], 'noteType': [{'value': 1, 'label': 'Taakdetail'}],
                                   'publish': [{'value': 1, 'label': 'Alle Autotask-gebruikers'}, {'value': 2, 'label': 'Alleen intern'}],
                                   'billingCodes': [{'value': 29682801, 'label': 'Remote support'}]}
-API['at.bedrijven'] = lambda c, b: {'companies': [{'id': 101, 'name': 'Bakkerij De Korenaar B.V.', 'web': 'korenaar.nl'}, {'id': 102, 'name': 'Advocatenkantoor De Wit', 'web': 'dewit.nl'}]}
+API['at.bedrijven'] = lambda c, b: {'companies': [{'id': 101, 'name': 'Bakkerij De Korenaar B.V.', 'web': 'korenaar.test'}, {'id': 102, 'name': 'Advocatenkantoor De Wit', 'web': 'dewit.nl'}]}
 API['at.tickets'] = lambda c, b: (time.sleep(0.4), {'tickets': [t for t in _AT_TICKETS if not b.get('q') or b['q'].upper() in t['number'] or b['q'].lower() in t['title'].lower()]})[1]
 API['at.klant.set'] = lambda c, b: (_AT_KLANTEN.__setitem__(str(b.get('tid') or c.tid), {'companyId': b['companyId'], 'name': b.get('name')}) if b.get('companyId') is not None
                                     else _AT_KLANTEN.pop(str(b.get('tid') or c.tid), None), {})[1]
@@ -1144,14 +1194,14 @@ _HAT._ik = lambda at: {'id': 30, 'name': 'Beheerder Test', 'role': 1, 'mail': 'b
 
 class _NepAutotask:
     """Alleen contactpersonen (v2.22) en PATCH op tickets; de echte code van h_autotask draait erop."""
-    contacten = [{'id': 501, 'companyID': 101, 'firstName': 'Sanne', 'lastName': 'Voorbeeld', 'emailAddress': 'sanne@korenaar.nl', 'phone': '0201234567', 'isActive': 1},
-                 {'id': 502, 'companyID': 101, 'firstName': 'Pieter', 'lastName': 'Test', 'emailAddress': 'pieter@korenaar.nl', 'title': 'Office manager', 'isActive': 1},
-                 {'id': 503, 'companyID': 101, 'firstName': 'Oud', 'lastName': 'Contact', 'emailAddress': 'oud@korenaar.nl', 'isActive': 0}]
+    contacten = [{'id': 501, 'companyID': 101, 'firstName': 'Sanne', 'lastName': 'Voorbeeld', 'emailAddress': 'sanne@korenaar.test', 'phone': '0201234567', 'isActive': 1},
+                 {'id': 502, 'companyID': 101, 'firstName': 'Pieter', 'lastName': 'Test', 'emailAddress': 'pieter@korenaar.test', 'title': 'Office manager', 'isActive': 1},
+                 {'id': 503, 'companyID': 101, 'firstName': 'Oud', 'lastName': 'Contact', 'emailAddress': 'oud@korenaar.test', 'isActive': 0}]
 
     projecten: list = []
     taken: list = []
     notities: list = []
-    _STATUS = [{'value': 1, 'label': 'New'}, {'value': 2, 'label': 'In Progress'}, {'value': 5, 'label': 'Complete'}]
+    _STATUS = [{'value': 1, 'label': 'New'}, {'value': 2, 'label': 'In Progress'}, {'value': 5, 'label': 'Complete'}, {'value': 12, 'label': 'Ready to Invoice'}]
 
     def picklists(self, entiteit):
         if entiteit == 'TicketNotes':   # zoals Autotask: zichtbaarheid van notities
@@ -1221,12 +1271,46 @@ API['bk.keys.status'] = (lambda f: lambda c, b: {**f(c, b), 'admin': True})(API[
 from . import h_dmarc as _HDM
 
 
+_DM_RIJEN = [('Mailchimp (mcsv.net)', 64, 'fail', 'fail', '198.2.128.10', 'bounce.mcsv.net', 'US'), ('onbekend (Rusland)', 35, 'fail', 'pass', '185.0.2.44', '', 'RU')]
+
+
+def _dm_req(methode, pad, body=None, params=None, sl=None):
+    b = body or {}
+    if (methode, pad) not in (('POST', '/v1/domains/overview'), ('POST', '/v1/dmarc/rua/reports')):
+        raise ApiFout(f'EasyDMARC 404: (testmodus) {methode} {pad}', 404)
+    if not b.get('organizationId') or not b.get('workspaceId'):
+        raise ApiFout('EasyDMARC 400: workspaceId is required in query or body for migrated organizations', 400)
+    n, size = int(b.get('page') or 1), int(b.get('pageSize') or 1000)
+    if pad.endswith('/overview'):
+        if not all(re.fullmatch(r'\d{2}/\d{2}/\d{4}', str(b.get(k) or '')) for k in ('startDate', 'endDate')):
+            raise ApiFout('EasyDMARC 422: startDate must be a valid date', 422)
+        rijen = _DM_DOMEINEN[b['workspaceId']]
+    else:
+        if not b.get('domainNames') or b.get('reportType') not in ('compliant', 'non-compliant') or not 0 < size <= 10000 or set(b.get('dateRange') or {}) != {'from', 'to'}:
+            raise ApiFout('EasyDMARC 422: ongeldige aanvraag', 422)
+        rijen = [{'ptrGroup': w, 'count': a, 'spf': s, 'dkim': k, 'sourceIpStr': ip, 'envelopeFrom': v, 'countryCode': cc} for w, a, s, k, ip, v, cc in _DM_RIJEN]
+    deel = rijen[(n - 1) * size:n * size]
+    return {'data': deel, 'meta': {'total': len(rijen), 'page': n, 'limit': size, 'hasPreviousPage': n > 1, 'hasNextPage': n * size < len(rijen)}}
+
+
+_HDM._req = _dm_req
+_DM_DOMEINEN: dict = {}
+
+
+def _dm_camel(x):
+    if isinstance(x, dict):
+        return {re.sub(r'_([a-z])', lambda m: m.group(1).upper(), k): _dm_camel(v) for k, v in x.items()}
+    return x
+
+
 def _dm_nep():
     ruw = {
-        'Bakkerij De Korenaar': [{'domain': 'korenaar.nl', 'policy': 'quarantine', 'spf': 'valid', 'dkim': 'valid', 'dmarc': 'valid', 'volume': 4210, 'spf_pass_rate': 97.2,
+        'Bakkerij De Korenaar': [{'domain': 'korenaar.test', 'policy': 'quarantine', 'spf': 'valid', 'dkim': 'valid', 'dmarc': 'valid', 'volume': 4210, 'spf_pass_rate': 97.2,
                                   'dkim_pass_rate': 95.1, 'dmarc_compliance': {'overall_compliance': 96.4}, 'type': 'sending', 'domain_verified': True},
-                                 {'domain': 'bakkerij-korenaar.nl', 'policy': 'none', 'spf': 'warning', 'dkim': 'no-record', 'dmarc': 'valid', 'volume': 310, 'spf_pass_rate': 70,
-                                  'dkim_pass_rate': 0, 'dmarc_compliance': {'overall_compliance': 68.2}, 'type': 'sending', 'domain_verified': True}],
+                                 {'domain': 'bakkerij-korenaar.test', 'policy': 'none', 'spf': 'warning', 'dkim': 'no-record', 'dmarc': 'valid', 'volume': 310, 'spf_pass_rate': 70,
+                                  'dkim_pass_rate': 0, 'dmarc_compliance': {'overall_compliance': 68.2}, 'type': 'sending', 'domain_verified': True},
+                                 {'domain': 'nieuws.korenaar.test', 'policy': 'missing', 'spf': 'valid', 'dkim': 'valid', 'dmarc': 'no-record', 'volume': 120, 'spf_pass_rate': 100,
+                                  'dkim_pass_rate': 100, 'dmarc_compliance': {'overall_compliance': 100.0}, 'type': 'sending', 'domain_verified': True}],
         'Advocatenkantoor De Wit': [{'domain': 'dewit-advocaten.nl', 'policy': 'reject', 'spf': 'valid', 'dkim': 'valid', 'dmarc': 'valid', 'volume': 12880,
                                      'spf_pass_rate': 99.6, 'dkim_pass_rate': 99.8, 'dmarc_compliance': {'overall_compliance': 99.7}, 'type': 'sending', 'domain_verified': True}],
         'Stichting Zorgpunt': [{'domain': 'zorgpunt.nl', 'policy': 'missing', 'spf': 'valid', 'dkim': 'warning', 'dmarc': 'no-record', 'volume': 0, 'type': 'sending', 'domain_verified': True}],
@@ -1238,12 +1322,8 @@ def _dm_nep():
             if ov is not None and x.get('volume'):
                 g = round(x['volume'] * ov / 100)
                 x['dmarc_compliance'].update(compliant={'value': g, 'percentage': ov}, none_compliant={'value': x['volume'] - g, 'percentage': round(100 - ov, 1)})
-        d = [_HDM._domein(x) for x in doms]
-        d.sort(key=lambda x: ({'err': 0, 'warn': 1, 'ok': 2}[x['status']], x['domain']))
-        vol = sum(x['volume'] for x in d)
-        orgs.append({'id': i + 1, 'name': naam, 'domains': d, 'volume': vol, 'passed': sum(x['passed'] for x in d), 'failed': sum(x['failed'] for x in d), 'compliance': round(sum((x['compliance'] or 0) * x['volume'] for x in d) / vol, 1) if vol else None,
-                     'status': 'err' if any(x['status'] == 'err' for x in d) else 'warn' if any(x['status'] == 'warn' for x in d) else 'ok',
-                     'counts': {k: len([x for x in d if x['status'] == k]) for k in ('ok', 'warn', 'err')}})
+        _DM_DOMEINEN[i + 1] = [_dm_camel(x) for x in doms]
+        orgs.append(_HDM._org_domeinen({'id': i + 1, 'org': 900, 'ws': i + 1, 'name': naam}, 30))
     return orgs
 
 
@@ -1255,11 +1335,7 @@ def _dm_overzicht(c, b):
 
 
 API['dm.overzicht'] = _dm_overzicht
-API['dm.afzenders'] = lambda c, b: (time.sleep(0.5), {'domain': b['domain'], 'total': 99, 'senders': [
-    {'name': 'Mailchimp (mcsv.net)', 'count': 64, 'reason': 'SPF faalt (deze server staat niet in het SPF-record); DKIM ontbreekt of klopt niet (de dienst ondertekent niet met jullie domein)',
-     'ips': ['198.2.128.10'], 'from': ['bounce.mcsv.net'], 'countries': ['US'], 'advice': 'Is dit een eigen dienst? Voeg hem toe aan SPF en zet DKIM aan bij die dienst.'},
-    {'name': 'onbekend (Rusland)', 'count': 35, 'reason': 'SPF faalt (deze server staat niet in het SPF-record)', 'ips': ['185.0.2.44'], 'from': [], 'countries': ['RU'],
-     'advice': ''}]})[1]
+_HDM.bekend = lambda: ('klaar', {d['domain'] for o in _dm_nep() for d in o['domains']})   # INKY > DMARC & DNS laat deze klanten weg
 API['dm.keys.set'] = lambda c, b: (c.L('EasyDMARC gekoppeld (testmodus).'), {})[1]
 
 # ---------- Autotask projecttaken (v2.18)
@@ -1440,6 +1516,38 @@ _KI._uitvoeren = lambda c, *a: (time.sleep(0.4), _KI_DOE(_kiosk_ctx(c), *a))[1]
 for _k, _fn in {'stand': _KI.kiosk_stand, 'keuzes': _KI.kiosk_keuzes, 'overnemen': _KI.kiosk_overnemen, 'lijst': _KI.kiosk_lijst, 'voorbeeld': _KI.kiosk_voorbeeld, 'zet': _KI.kiosk_zet, 'controle': _KI.kiosk_controle,
                 'herstart': _KI.kiosk_herstart, 'weg': _KI.kiosk_weg, 'aanmelden': _KI.kiosk_aanmelden, 'achtergrond': _KI.kiosk_achtergrond, 'proef': _KI.kiosk_proef}.items():
     API['kiosk.' + _k] = _kiosk(_fn)
+# Android-tablets (v2.170): een set van de klant zelf waarbij wifi niet werkt, met twee tablets.
+from . import h_tablets as _TB  # noqa: E402
+_TB_DOE = _TB._uitvoeren
+
+
+def _tablet_ctx(c):
+    x = _std_ctx(c)
+    if 'tabel' not in x.g.d['dc']:
+        G = '#microsoft.graph.'
+        doel = {'@odata.type': G + 'groupAssignmentTarget', 'groupId': 'gtab'}
+        x.g.d['groepen']['gtab'] = {'id': 'gtab', 'displayName': 'Tablets magazijn', 'membershipRule': '(device.enrollmentProfileName -eq "Magazijn")'}
+        x.g.d['aprof']['tabins'] = {'id': 'tabins', 'displayName': 'Magazijn', 'enrollmentMode': 'corporateOwnedDedicatedDevice', 'enrolledDeviceCount': 2, 'tokenValue': '40218857713320945566',
+                                    'tokenExpirationDateTime': '2028-03-01T09:00:00Z', 'qrCodeImage': {'type': 'image/png', 'value': _MI.QR}}
+        for k, naam, pak in (('tmhs', 'Managed Home Screen', _TB.MHS), ('tedge', 'Microsoft Edge', 'com.microsoft.emmx'), ('tscan', 'Voorraadscanner', 'nl.voorbeeld.scanner')):
+            x.g.d['apps'][k] = {'id': k, '@odata.type': G + 'androidManagedStoreApp', 'displayName': naam, 'packageId': pak, 'publisher': 'Maker', 'assignments': [{'intent': 'required', 'target': doel}]}
+        x.g.d['dc']['tabel'] = {'id': 'tabel', '@odata.type': _TB.SOORT, 'displayName': 'Kiosk tablets magazijn', 'kioskModeUseManagedHomeScreenApp': 'multiAppMode', 'enrollmentProfile': 'dedicatedDevice',
+                                'kioskModeWiFiConfigurationEnabled': True, 'wifiBlockEditConfigurations': True, 'kioskModeMediaVolumeConfigurationEnabled': True, 'kioskModeScreenOrientation': 'landscape',
+                                'kioskModeApps': [{'name': 'Microsoft Edge', 'appId': 'com.microsoft.emmx'}, {'name': 'Voorraadscanner', 'appId': 'nl.voorbeeld.scanner'}], 'assignments': [{'target': doel}]}
+        nu = datetime.now(timezone.utc).isoformat()
+        x.g.dev += [{'id': f'tab{i}', 'deviceName': f'TAB-{i:02}', 'azureADDeviceId': f'etab{i}', 'operatingSystem': 'AndroidEnterprise', 'osVersion': '15', 'manufacturer': 'samsung', 'model': 'SM-X210',
+                     'serialNumber': f'R9TX{i}0ABC', 'lastSyncDateTime': nu, 'enrollmentProfileName': 'Magazijn', 'managedDeviceOwnerType': 'company'} for i in (1, 2)]
+    return x
+
+
+_TB._opslaan = _KI._opslaan
+_TB_WINKEL = [('com.fullykiosk.emm', 'Fully Kiosk Browser & App Lockdown', 'Fully Factory'), ('com.whatsapp.w4b', 'WhatsApp Business', 'WhatsApp LLC'), ('com.whatsapp', 'WhatsApp Messenger', 'WhatsApp LLC'),
+              ('com.adobe.reader', 'Adobe Acrobat Reader', 'Adobe'), ('nl.voorbeeld.zorg', 'Voorbeeld Zorg', 'Voorbeeld B.V.'), ('com.microsoft.office.outlook', 'Microsoft Outlook', 'Microsoft Corporation')]
+_TB.PL.zoek = lambda q: (time.sleep(0.5), [{'pkg': p, 'name': n, 'maker': m, 'icon': ''} for p, n, m in _TB_WINKEL if q.lower() in f'{n} {p}'.lower()])[1]   # nooit echt naar Google in de testmodus
+_TB.PL.app_info = lambda p: next(({'name': n, 'maker': m, 'icon': ''} for k, n, m in _TB_WINKEL if k == p), None)
+_TB._uitvoeren = lambda c, *a: (time.sleep(0.4), _TB_DOE(_tablet_ctx(c), *a))[1]
+for _k, _fn in {'stand': _TB.tablet_stand, 'alles': _TB.tablet_alles, 'app': _TB.tablet_app, 'zoek': _TB.tablet_zoek, 'app.erbij': _TB.tablet_app_erbij, 'sync': _TB.tablet_sync, 'zet': _TB.tablet_zet, 'herstel': _TB.tablet_herstel, 'weg': _TB.tablet_weg, 'qr': _TB.tablet_qr, 'pdf': _TB.tablet_pdf}.items():
+    API['tablet.' + _k] = (lambda fn: lambda c, b: (time.sleep(0.3), fn(_tablet_ctx(c), b))[1])(_fn)
 # Bewerkprinter (v2.169): zelfde nagebootste Intune, met een paar ARM-laptops. Na het aanvinken melden de laptops zich na elkaar.
 from . import h_bewerkprinter as _BW  # noqa: E402
 _BW_DOE = _BW._klaarzetten
@@ -1453,7 +1561,7 @@ def _bw_ctx(c):
         for i, u in enumerate(_users(_dom())[:14]):
             uid = str(uuid.uuid5(uuid.NAMESPACE_DNS, u['upn']))
             x.g.mensen.append({'id': uid, 'displayName': u['name'], 'userPrincipalName': u['upn'], 'userType': 'Member', 'assignedLicenses': [{}]})
-            if i < len(x.g.dev):
+            if i < 6:   # alleen de laptops, niet de tablets
                 x.g.dev[i].update(userId=uid, cpu=['arM64', 'arM64', 'x64', 'arM64', 'x64', 'arM64'][i])
         x.g.dev[5]['usersLoggedOn'] = [{'userId': x.g.mensen[i]['id'], 'lastLogOnDateTime': d} for i, d in ((5, '2026-12-01T09:00:00Z'), (7, '2026-12-28T09:00:00Z'))]
     return x
@@ -1517,7 +1625,7 @@ API['std.namen'] = lambda c, b: (time.sleep(0.4), _KS.D.std_namen(_std_ctx(c), b
 def _std_hernoem(c, b):
     g = _std_ctx(c).g
     for x in b['items']:
-        g.post(f"/deviceManagement/managedDevices/{x['id']}/setDeviceName", {'deviceName': x['new']})
+        g.post(f"{_KS.D.BETA}/deviceManagement/managedDevices/{x['id']}/setDeviceName", {'deviceName': x['new']})
     return _KS.klussen.start(c, 'Computers een andere naam geven', b['items'], lambda sub, x: {'tekst': f"Heet na de volgende herstart {x['new']}."}, lambda x: x['new'])
 
 
@@ -1589,7 +1697,7 @@ API['spm.perms'] = lambda c, b: {'unique': b.get('itemId') in (11, 12), 'perms':
 API['spm.groupusers'] = lambda c, b: {'users': [{'name': 'Medewerker Magazijn', 'email': ''}, {'name': 'Klaas Bakker', 'email': ''}]}
 for _k in ('spm.grant', 'spm.revoke', 'spm.inherit'):
     API[_k] = (lambda k: lambda c, b: (c.L(f'{k} uitgevoerd (testmodus).'), {})[1])(_k)
-API['spm.zoals'] = lambda c, b: (c.L('Maptoegang gekopieerd (testmodus).'), {'folders': ['/Directie', '/Financieel'], 'checked': 2})[1]
+API['spm.zoals'] = lambda c, b: (c.L('Maptoegang gekopieerd (testmodus).'), {'folders': ['/Directie', '/Financieel'], 'checked': 2, 'errors': []})[1]
 
 
 # ---------------------------------------------------------------- Voorwaardelijke toegang (echte omzetting uit h_ca)
@@ -1628,6 +1736,8 @@ def _m_ca_apps(c, b):
 @m('ca.save')
 def _m_ca_save(c, b):
     p = b.get('policy') or {}
+    if _hca.VERVALLEN in ((p.get('grant') or {}).get('controls') or []) and not (p.get('grant') or {}).get('block'):   # net als Microsoft
+        raise ApiFout("De eis 'Goedgekeurde client-app' is door Microsoft gestopt. Kies een andere eis.", 400)
     oud = next((x for x in _CA_POL if x['id'] == p.get('id')), None)
     body = _hca._naar_graph(p, oud)
     if oud:
@@ -1832,7 +1942,7 @@ def _spm_kaart(c, b):
     for i, (rel, acc) in enumerate(mappen):
         f.append({'lib': 'Documenten', 'listId': 'lib1', 'itemId': 100 + i, 'path': '/sites/Data/Shared Documents/' + rel, 'name': rel.split('/')[-1], 'rel': rel,
                   'depth': rel.count('/') + 1, 'unique': True, 'access': acc + std})
-    leden = {310: ['piet@korenaar.nl', 'klaas@korenaar.nl'], 320: ['piet@korenaar.nl'], 330: ['klaas@korenaar.nl'], 350: []}
+    leden = {310: ['piet@korenaar.test', 'klaas@korenaar.test'], 320: ['piet@korenaar.test'], 330: ['klaas@korenaar.test'], 350: []}
     groepen = {x['id']: x['name'] for d in f for x in d['access'] if x['spGroup']}
     return {'folders': f, 'groups': [{'id': k, 'name': v, 'members': leden.get(k, []), 'default': k in (3, 4)} for k, v in groepen.items()], 'truncated': False}
 
@@ -2355,6 +2465,9 @@ _PR = {61: {'id': 61, 'name': 'Migratie naar Microsoft 365', 'number': 'P2026110
             'end': '2026-12-20', 'leadId': 31, 'description': 'Alle mailboxen van de oude provider naar Exchange Online, daarna Intune.', 'url': ''},
        60: {'id': 60, 'name': 'Beveiliging op orde', 'number': 'P20260912.0001', 'company': 'Bakkerij De Korenaar B.V.', 'companyId': 101, 'statusId': 2, 'start': '2026-09-12',
             'end': '2026-11-15', 'leadId': 30, 'description': '', 'url': ''}}
+for _i, _n, _k in ((81, 'Migratie naar Microsoft 365', 'Voorbeeld BV'), (82, 'Netwerk vernieuwen', 'Testklant Zorg'), (83, 'Werkplekken 2027', 'Bakkerij De Test'),
+                   (84, 'Telefonie', 'Voorbeeld BV')):   # projecten uit Capaciteit
+    _PR[_i] = {**_PR[61], 'id': _i, 'name': _n, 'company': _k, 'number': f'P20261201.{_i:04d}', 'description': ''}
 _PR_TAKEN = [{'id': 701, 'p': 61, 'title': 'Mailboxen migreren', 'phaseId': 1, 'statusId': 2, 'assignedId': 30, 'estimated': 8, 'worked': 5.5, 'end': '2026-12-05'},
              {'id': 702, 'p': 61, 'title': 'Intune-inschrijving laptops', 'phaseId': 2, 'statusId': 1, 'assignedId': 31, 'estimated': 6, 'worked': 0, 'end': '2026-12-15'},
              {'id': 703, 'p': 61, 'title': 'Gebruikers informeren', 'phaseId': 1, 'statusId': 5, 'assignedId': 30, 'estimated': 1, 'worked': 1, 'end': '2026-11-10'},
@@ -2378,7 +2491,7 @@ def _pr_ov(c, b):
 
 def _pr_project(c, b):
     time.sleep(0.3)
-    p = _PR[int(b['id'])]
+    p = _PR.get(int(b['id'])) or {**_PR[61], 'id': int(b['id']), 'name': f"Project {b['id']}"}   # projecten uit andere schermen (Facturatie, Capaciteit)
     t = [x for x in _PR_TAKEN if x['p'] == p['id']]
     return {'project': p, 'phases': [f for f in _PR_FASEN if f['p'] == p['id']],
             'tasks': [{'id': x['id'], 'title': x['title'], 'description': '', 'status': _TST[x['statusId']], 'statusId': x['statusId'], 'done': x['statusId'] == 5, 'phaseId': x['phaseId'],
@@ -2651,7 +2764,7 @@ _V_PL = {
                   'status': [{'value': 0, 'label': 'Inactive'}, {'value': 1, 'label': 'Active'}], 'contractPeriodType': [{'value': 'm', 'label': 'Monthly'}, {'value': 'y', 'label': 'Yearly'}]},
     'ContractMilestones': {'status': [{'value': 1, 'label': 'Ready to Bill'}, {'value': 2, 'label': 'Billed'}]},
     'BillingCodes': {'useType': [{'value': 1, 'label': 'Work Type'}, {'value': 2, 'label': 'Material Cost Code'}, {'value': 3, 'label': 'General/Regular Internal Time'}, {'value': 4, 'label': 'Milestone'}]},
-    'Tickets': {'status': [{'value': 1, 'label': 'New'}, {'value': 8, 'label': 'In Progress'}, {'value': 5, 'label': 'Complete'}], 'priority': [{'value': 3, 'label': 'Low'}]},
+    'Tickets': {'status': [{'value': 1, 'label': 'New'}, {'value': 8, 'label': 'In Progress'}, {'value': 5, 'label': 'Complete'}, {'value': 12, 'label': 'Ready to Invoice'}], 'priority': [{'value': 3, 'label': 'Low'}]},
 }
 _V_ID = [9500]
 _oud_pl, _oud_q, _oud_req = _NEP_AT.picklists, _NEP_AT.query, _NEP_AT.req
@@ -2718,6 +2831,8 @@ def _v_req(methode, pad, body=None):
         _V[ent].append(rij)
         return {'itemId': nid}
     if methode == 'PATCH':
+        if ent == 'Services' and 'periodType' in body:   # zoals de echte Autotask: de periode staat vast na het aanmaken
+            raise ApiFout('The field periodType is read only after creation.', 500)
         x = next((r for r in _V[ent] if r['id'] == body['id']), None)
         if x:
             x.update(body)
@@ -2967,13 +3082,29 @@ def _nep_rmm(methode, pad, sl=None, **kw):
         return {'sites': [{'uid': 's-1', 'name': 'Bakkerij De Korenaar B.V.', 'autotaskCompanyId': 101, 'autotaskCompanyName': 'Bakkerij De Korenaar B.V.'},
                           {'uid': 's-2', 'name': 'Installatiebedrijf Bos'}, {'uid': 's-3', 'name': 'Advocatenkantoor De Wit'}], 'pageDetails': {}}
     if methode == 'PUT' and '/site/' in pad:   # verplaatsen naar een andere site
-        d = next(x for x in _NEP_DEV if x['uid'] == pad.split('/')[4])
+        d = next((x for x in _NEP_DEV if x['uid'] == pad.split('/')[4]), None)
+        if not d or pad.rsplit('/', 1)[1] not in ('s-1', 's-2', 's-3', 's-4', 's-weg'):
+            raise ApiFout('Datto RMM 404: (testmodus) computer of site niet gevonden', 404)
         d.update(siteUid=pad.rsplit('/', 1)[1], siteName=_HRMM.OPRUIM_SITE if pad.endswith('s-weg') else d['siteName'])
         return {}
     if methode == 'PUT' and pad == '/api/v2/site':
         return {'uid': 's-weg', 'name': (kw.get('json') or {}).get('name'), 'portalUrl': 'https://pinotage.centrastage.net/csm/site/s-weg'}
+    if methode == 'PUT' and pad.endswith('/quickjob'):   # zo streng als Datto: bekende computer, een component en geen lege variabelen
+        jc = ((kw.get('json') or {}).get('jobComponent') or {})
+        if not any(x['uid'] == pad.split('/')[4] for x in _NEP_DEV) or not jc.get('componentUid'):
+            raise ApiFout('Datto RMM 404: (testmodus) computer of component niet gevonden', 404)
+        if any(not v.get('name') or v.get('value') in (None, '') for v in jc.get('variables') or []):
+            raise ApiFout('Datto RMM 400: (testmodus) lege variabele', 400)
+        return {'job': {'uid': f'nep-{time.time_ns()}'}}
+    if pad.startswith('/api/v2/job/'):
+        if '/results/' in pad:
+            return [] if pad.endswith(('/stdout', '/stderr')) else {'jobDeploymentStatus': 'success', 'componentResults': [{'componentStatus': 'success'}]}
+        return {'job': {'uid': pad.split('/')[4], 'status': 'completed'}}
     if pad.startswith('/api/v2/device/'):
-        return next(d for d in _NEP_DEV if d['uid'] == pad.rsplit('/', 1)[1])
+        d = next((d for d in _NEP_DEV if d['uid'] == pad.rsplit('/', 1)[1]), None)
+        if not d:
+            raise ApiFout('Datto RMM 404: (testmodus) niet gevonden', 404)
+        return d
     return {}
 
 
@@ -2998,7 +3129,17 @@ def _v_req_haak(methode, pad, body=None):
 _NEP_AT.req = _v_req_haak
 API['rmm.status'] = lambda c, b: {'configured': True, 'url': 'https://pinotage-api.centrastage.net', 'admin': True}
 
-API['open.url'] = lambda c, b: (c.L(f"(testmodus) zou openen: {b.get('url')}"), {})[1]   # testmodus: geen echte browser openen
+
+
+def _nep_open_url(c, b):   # testmodus: geen echte browser openen, wel dezelfde controle van het adres als in het echt
+    from .h_authenticatie import url_toegestaan
+    if not url_toegestaan(c, str(b.get('url') or '')):
+        raise ApiFout('Deze link mag de app niet openen.')
+    c.L(f"(testmodus) zou openen: {b.get('url')}")
+    return {}
+
+
+API['open.url'] = _nep_open_url
 
 # v2.39.2: intern bedrijf (Autotask-id 0) met een apparaat, om meekijken op eigen pc's te testen
 _V['Companies'].append({'id': 0, 'companyName': 'Justdata'})
@@ -3275,11 +3416,17 @@ def _nep_edr3(methode, pad, sl=None, params=None, body=None, **_kw):
     flt = _j.loads((params or {}).get('filter') or '{}')
     w = flt.get('where') or {}
     nu = _d.datetime.now(_d.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    if pad == '/explorer/swagger.json':   # zoals echt: bestaat, maar antwoordt niet
+        raise ApiFout('Datto EDR is niet bereikbaar ((testmodus) Read timed out).')
     if pad == '/explorer/openapi.json':
-        return {'paths': {p: {} for p in ('/api/Alerts', '/api/Alerts/archive', '/api/Alerts/unarchive', '/api/Agents', '/api/Agents/toggleIsolation',
+        lic = {'post': {'requestBody': {'content': {'application/json': {'schema': {'$ref': '#/components/schemas/LicenseChange'}}}}}}
+        return {'openapi': '3.0.0', 'servers': [{'url': '/api'}],
+                'components': {'schemas': {'LicenseChange': {'properties': {'agentIds': {'type': 'array'}, 'licenseTypes': {'type': 'array', 'items': {'enum': ['EDR', 'AV']}}}}}},
+                'paths': {'/Agents/assignLicense': lic, '/Agents/unassignLicense': lic, '/Policies': {'get': {}}, '/Policies/{id}': {'get': {}, 'patch': {}},
+                          **{p: {} for p in ('/api/Alerts', '/api/Alerts/archive', '/api/Alerts/unarchive', '/api/Agents', '/api/Agents/toggleIsolation',
                                            '/api/ExtensionResponses/execute', '/api/ExtensionResponseDetails', '/api/QuarantinedFiles',
                                            '/api/QuarantinedFiles/createRestoreFileJobs', '/api/QuarantinedFiles/createDeleteFileJobs',
-                                           '/api/Agents/assignLicense', '/api/Agents/unassignLicense', '/api/Policies', '/api/Policies/{id}')}}
+                                             )}}}
     if pad == '/api/Agents/toggleIsolation':
         for g in _EDR_AGENTS:
             if g['id'] in ((body or {}).get('ids') or []):
@@ -3293,6 +3440,10 @@ def _nep_edr3(methode, pad, sl=None, params=None, body=None, **_kw):
                 if g['_n'] >= 2:
                     g['isolated'] = g.pop('_wil')
         return [{k: v for k, v in g.items() if not k.startswith('_')} for g in _EDR_AGENTS]
+    if pad == '/api/extensions' and methode == 'GET':   # zoals echt: de lijst geeft geen argumenten en geen script mee, wel verwijderde
+        return [{k: v for k, v in e.items() if k != 'args'} for e in _EDR_EXT] + [{'id': 'eweg', 'name': 'Oude actie', 'type': 'response', 'active': True, 'deleted': True}]
+    if pad in ('/api/Agents/assignLicense', '/api/Agents/unassignLicense') and (not (body or {}).get('agentIds') or not set((body or {}).get('licenseTypes') or [None]) <= {'EDR', 'AV'}):
+        raise ApiFout('Datto EDR 422: (testmodus) agentIds en licenseTypes (EDR, AV) zijn verplicht', 422)
     if pad == '/api/extensions' and methode == 'POST':   # eigen acties (h_edrq): toevoegen of bijwerken
         x = next((e for e in _EDR_EXT if e['id'] == (body or {}).get('id')), None)
         if not x:
@@ -3406,7 +3557,7 @@ _P8_PROD = [{'id': 'p-bp', 'name': 'Microsoft 365 Business Premium', 'vendorName
             {'id': 'p-bs', 'name': 'Microsoft 365 Business Standard', 'vendorName': 'Microsoft', 'vendorSku': 'CFQ7TTC0LDPB'},
             {'id': 'p-ex1', 'name': 'Exchange Online (Plan 1)', 'vendorName': 'Microsoft', 'vendorSku': 'CFQ7TTC0LH16'}]
 _P8_PRIJS = {'p-bp': (17.6, 22.0, 21.12, 26.4), 'p-bs': (10.4, 13.0, 12.48, 15.6), 'p-ex1': (3.2, 4.0, 3.84, 4.8)}
-_P8_BEDR = [{'id': 'c1', 'name': 'Bakkerij De Korenaar B.V.', 'website': 'korenaar.nl'}, {'id': 'c2', 'name': 'Advocatenkantoor De Wit', 'website': ''},
+_P8_BEDR = [{'id': 'c1', 'name': 'Bakkerij De Korenaar B.V.', 'website': 'korenaar.test'}, {'id': 'c2', 'name': 'Advocatenkantoor De Wit', 'website': ''},
             {'id': 'c3', 'name': 'Tandartspraktijk Glimlach', 'website': 'glimlach.nl'}, {'id': 'c4', 'name': 'Sportvereniging De Rakkers', 'website': ''}]
 _P8_ABO = {'c1': [{'id': 's1', 'productId': 'p-bp', 'productName': 'Microsoft 365 Business Premium', 'quantity': 12, 'billingTerm': 'Monthly',
                    'commitmentTerm': {'term': '1-Year', 'endDate': '2027-03-01'}, 'price': 22.0, 'partnerCost': 17.6, 'status': 'Active'},
@@ -3590,194 +3741,11 @@ API['omg.job'] = _mock_omg_job
 
 # ---------- v2.65: INKY (nagebootste API; de echte h_inky-logica draait erop) ----------
 from . import h_inky as _HIK  # noqa: E402
+from .mock_inky import NepInky as _NepInky  # noqa: E402
 import random as _rnd  # noqa: E402
 import re  # noqa: E402
 _HIK._sleutels = lambda: {'region': 'eu', 'key': 'inky_ext_testmodus0000000000000000'}
-_IK_TEAMS = [{'team_id': '$org1', 'kind': 'org', 'parent_teamid': None, 'team_label': 'Justdata', 'disabled': False, 'domains': []},
-             {'team_id': 't-kor', 'kind': 'team', 'parent_teamid': '$org1', 'team_label': 'Bakkerij De Korenaar', 'disabled': False, 'domains': ['korenaar.nl']},
-             {'team_id': 't-wit', 'kind': 'team', 'parent_teamid': '$org1', 'team_label': 'Advocatenkantoor De Wit', 'disabled': False, 'domains': ['dewit-advocaten.nl']},
-             {'team_id': 't-bos', 'kind': 'team', 'parent_teamid': '$org1', 'team_label': 'Installatiebedrijf Bos', 'disabled': False, 'domains': ['bos-installatie.nl', 'bosinstallatie.nl']},
-             {'team_id': 't-glim', 'kind': 'team', 'parent_teamid': '$org1', 'team_label': 'Tandartspraktijk Glimlach', 'disabled': False, 'domains': ['glimlach.nl']}]
-_IK_REDENEN = [('brand_impersonation', 'Nagemaakt merk (bijv. Microsoft of bank)'), ('spam_content', 'Spam-inhoud'), ('first_time_sender', 'Eerste keer deze afzender'),
-               ('lookalike_domain', 'Domein lijkt op een bekend domein'), ('graymail', 'Nieuwsbrief/marketing'), ('suspicious_link', 'Verdachte link')]
-_IK_ONDERW = ['Uw mailbox is bijna vol', 'Factuur 2026-1188 openstaand', 'DocuSign: document ter ondertekening', 'Nieuwsbrief november', 'Re: offerte',
-              'Wachtwoord verloopt vandaag', 'Uw pakket kon niet worden bezorgd', 'Teams: gemiste berichten', 'Betaalverzoek', 'Uitnodiging webinar']
-_IK_AFZ = ['support@micros0ft-security.com', 'noreply@docusign.net', 'info@nieuwsbrief-shop.nl', 'facturen@leverancier.nl', 'admin@postnl-bezorging.info',
-           'jan@partnerbedrijf.nl', 'no-reply@teams-melding.co', 'boekhouding@korenaar.nl']
-
-
-def _ik_berichten(tid):
-    r = _rnd.Random(tid)
-    uit = []
-    teams = [t['team_id'] for t in _IK_TEAMS[1:]] if tid.startswith('$') else [tid]
-    nu = time.time()
-    for i in range(60):
-        t = r.choice(teams)
-        lvl = r.choices(['neutral', 'caution', 'danger'], [6, 3, 1])[0]
-        afz = r.choice(_IK_AFZ)
-        red = [] if lvl == 'neutral' else [dict(zip(('code', 'label'), r.choice(_IK_REDENEN)))]
-        dom = next(x['domains'][0] for x in _IK_TEAMS if x['team_id'] == t)
-        uit.append({'team_id': t, 'mailbox': f"{r.choice(['anna', 'piet', 'info', 'balie'])}@{dom}", 'rfc822_message_id': f'<m{i}.{t}@mock>',
-                    'received_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(nu - i * 3600 * 5 - r.randint(0, 3000))),
-                    'subject': r.choice(_IK_ONDERW), 'sender': {'email': afz, 'display_name': afz.split('@')[0].title(), 'domain': afz.split('@')[1]},
-                    'recipients': [f'anna@{dom}'], 'threat_level': lvl, 'reasons': red,
-                    'delivery_target': {'neutral': 'inbox', 'caution': r.choice(['inbox', 'junk']), 'danger': r.choice(['admin_quarantine', 'junk'])}[lvl],
-                    'result_category': {'neutral': 'neutral', 'caution': r.choice(['caution-spam', 'caution-non-spam']), 'danger': r.choice(['danger', 'danger-hi'])}[lvl],
-                    'direction': 'inbound', 'has_attachments': r.random() < .3, 'link_count': r.randint(0, 6), 'reports': {'open': 1 if i in (3, 7) else 0, 'confirmed': 0, 'rejected': 0}})
-    return uit
-
-
-_IK_REC = {}
-
-
-def _ik_records():
-    if not _IK_REC:
-        r = _rnd.Random(5)
-        for i in range(9):
-            t = _IK_TEAMS[1 + i % 4]
-            lab = r.choice(['phish', 'spam', 'safe'])
-            st = 'closed' if i > 5 else 'open'
-            rid = f'rec-{i}'
-            _IK_REC[rid] = {'id': rid, 'team_id': t['team_id'], 'title': r.choice(_IK_ONDERW), 'status': st, 'severity': r.choice(['low', 'medium', 'high']),
-                            'priority': 'normal', 'queue_route': {'phish': 'false_negative_phishing', 'spam': 'false_negative_spam', 'safe': 'false_positive_phishing'}[lab],
-                            'record_type': 'classification_review', 'resolution': 'resolved' if st == 'closed' else None, 'resolution_summary': None,
-                            'created_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - i * 86400 * 2 - 3600)),
-                            'updated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - i * 86400)), 'item_count': 1,
-                            'items': [{'id': f'it-{i}', 'source_type': 'user_report', 'rfc822_message_id': f'<m{i}@mock>', 'sender': r.choice(_IK_AFZ), 'direction': 'inbound',
-                                       'status': 'resolved' if st == 'closed' else 'open', 'created_at': '', 'reports': [
-                                           {'id': 100 + i, 'label': lab, 'status': 'confirmed' if st == 'closed' else 'open', 'contact_email': f"{r.choice(['anna', 'piet'])}@{t['domains'][0]}",
-                                            'comment': 'Vertrouw ik niet' if lab != 'safe' else 'Dit is gewoon onze leverancier', 'reported_at': ''}]}]}
-    return _IK_REC
-
-
-_IK_LIJST = {'allow': [{'id': 'a1', 'team_id': 't-kor', 'shape': 'sender', 'sender': 'facturen@leverancier.nl', 'result_type': 'first_time_sender', 'result_type_label': 'First-time sender',
-                        'enabled': True, 'inherited': False, 'updated_at': '2026-11-02T10:00:00Z', 'updated_by': 'beheer@justdata.nl'}],
-             'block': [{'id': 'b1', 'team_id': 't-wit', 'shape': 'sender', 'from_domain': 'postnl-bezorging.info', 'result_type': 'blocked_sender', 'result_type_label': 'Blocked sender',
-                        'enabled': True, 'inherited': False, 'updated_at': '2026-11-20T09:00:00Z'}]}
-
-
-def _nep_inky(methode, pad, params=None, body=None, sl=None):
-    q = {}
-    for k, v in (_HIK._params(params) or []):
-        q.setdefault(k, v)
-    if pad == '/v1/me':
-        return {'teamid': '$org1', 'key_name': 'Justdata app (testmodus)', 'scope_type': 'org', 'status': 'active', 'expires_at': '2027-11-30T00:00:00Z',
-                'permissions': {'messages': ['read'], 'statistics': ['read'], 'reported_mail': ['read', 'execute'], 'allow_list': ['read', 'create', 'modify', 'delete'],
-                                'block_list': ['read', 'create', 'modify', 'delete']}}
-    if pad == '/v1/teams':
-        return {'teams': _IK_TEAMS, 'pagination': {'next_cursor': None}}
-    m = re.match(r'^/beta/teams/([^/]+)/statistics(/reasons|/result_categories)?$', pad)
-    if m:
-        r = _rnd.Random(m.group(1))
-        van, tot = _HIK._dag(q['since'], None), _HIK._dag(q['until'], None)
-        dagen = [(van + _HIK.timedelta(days=i)).isoformat() for i in range((tot - van).days + 1)]
-        if not m.group(2):
-            return {'days': [{'date': d, 'neutral': r.randint(80, 300), 'caution': r.randint(5, 40), 'danger': r.randint(0, 4)} for d in dagen]}
-        if m.group(2) == '/reasons':
-            return {'reasons': [{'date': d, 'reason': c, 'label': l, 'count': r.randint(0, 9)} for d in dagen for c, l in _IK_REDENEN]}
-        return {'result_categories': [{'date': d, 'result_category': c, 'count': r.randint(0, 200 if c == 'neutral' else 20)}
-                                      for d in dagen for c in ('neutral', 'caution-non-spam', 'caution-spam', 'caution-hi-spam', 'danger', 'danger-hi')]}
-    m = re.match(r'^/beta/teams/([^/]+)/messages$', pad)
-    if m:
-        ms = _ik_berichten(m.group(1))
-        for k in ('threat_level', 'delivery_target', 'result_category'):
-            if q.get(k):
-                ms = [x for x in ms if x[k] == q[k]]
-        if q.get('sender'):
-            ms = [x for x in ms if x['sender']['email'] == q['sender']]
-        if q.get('from_domain'):
-            ms = [x for x in ms if x['sender']['domain'] == q['from_domain']]
-        if q.get('recipient'):
-            ms = [x for x in ms if q['recipient'] in x['recipients'] or x['mailbox'] == q['recipient']]
-        if q.get('rfc822_message_id'):
-            ms = [x for x in _ik_berichten('$org1') if x['rfc822_message_id'] == q['rfc822_message_id']]
-        if q.get('reported') == 'true':
-            ms = [x for x in ms if x['reports']['open']]
-        ms = [x for x in ms if q['since'] <= x['received_at'] <= q['until']]
-        start = int(q.get('cursor') or 0)
-        n = int(q.get('limit') or 25)
-        deel = ms[start:start + n]
-        if q.get('detail') == 'true':
-            deel = [{**x, 'links': [{'url': 'https://login-micros0ft.com/verify', 'domain': 'login-micros0ft.com'}], 'total_links': 1,
-                     'attachments': [{'filename': 'factuur.pdf.html', 'content_type': 'text/html', 'size': 18200, 'sha256': 'ab12' * 16}] if x['has_attachments'] else [],
-                     'reply_to': [{'email': 'betaling@gmail.com'}], 'cc': [], 'sender_ip': '185.0.2.44', 'sender_country_name': 'Rusland', 'helo': 'mail.example.ru',
-                     'envelope_from': x['sender']['email'], 'known_external_sender': False, 'origin': 'external', 'provider_signals': {'spf': 'fail', 'dkim': 'none', 'dmarc': 'fail'}} for x in deel]
-        return {'messages': deel, 'pagination': {'next_cursor': str(start + n) if start + n < len(ms) else None, 'limit': n}}
-    if pad == '/beta/reported_mail' or re.match(r'^/beta/teams/[^/]+/reported_mail$', pad):
-        tid = pad.split('/')[3] if pad.startswith('/beta/teams/') else None
-        rs = [x for x in _ik_records().values() if (not tid or x['team_id'] == tid)]
-        if q.get('created_since'):
-            rs = [x for x in rs if x['status'] != 'closed' and x['created_at'] >= q['created_since']]
-        if q.get('severity'):
-            rs = [x for x in rs if x['severity'] == q['severity']]
-        return {'records': rs, 'pagination': {'next_cursor': None}, 'poll_from': '2026-11-30T00:00:00Z'}
-    m = re.match(r'^/beta/teams/([^/]+)/reported_mail/([^/:]+)(.*)$', pad)
-    if m:
-        rec = _ik_records().get(m.group(2))
-        if not rec:
-            raise ApiFout('Niet gevonden in INKY', 404)
-        rest = m.group(3)
-        if rest == '':
-            return rec
-        if rest == ':remediate':
-            rec.update(status='closed', resolution='resolved')
-            for it in rec['items']:
-                it['status'] = 'resolved'
-                for rp in it['reports']:
-                    rp['status'] = 'confirmed' if (body or {}).get('verdict') == rp['label'] else 'rejected'
-            return {'items_resolved': 1, 'reports_confirmed': 1, 'reports_rejected': 0, 'record': rec}
-        if rest.endswith('/actions'):
-            it = rec['items'][0]
-            return {'actions': [{'action_id': 'blk-sender', 'list': 'block', 'result_type': 'blocked_sender', 'description': f"Afzender {it['sender']} blokkeren", 'already_exists': False,
-                                 'criteria': {'from_email': it['sender']}},
-                                {'action_id': 'blk-domain', 'list': 'block', 'result_type': 'blocked_sender', 'description': f"Domein {it['sender'].split('@')[1]} blokkeren", 'already_exists': False,
-                                 'criteria': {'from_domain': it['sender'].split('@')[1]}},
-                                {'action_id': 'allow-sender', 'list': 'allow', 'result_type': 'first_time_sender', 'description': f"Afzender {it['sender']} toestaan (eerste keer afzender)",
-                                 'already_exists': False, 'privileged': False, 'criteria': {'sender': it['sender']}}]}
-        if rest.endswith('/actions:apply'):
-            return {'list': 'block' if (body or {}).get('action_id', '').startswith('blk') else 'allow', 'entry_id': 'nieuw-1'}
-        if rest.endswith(':review'):
-            for it in rec['items']:
-                for rp in it['reports']:
-                    rp['status'] = body['status']
-            return rec
-        if rest.endswith(':remediate'):
-            rec.update(status='closed', resolution='resolved')
-            return {'items_resolved': 1, 'record_closed': True, 'record': rec}
-    if pad in ('/beta/reported_mail:remediate', '/beta/reported_mail:dismiss'):
-        for t in body['targets']:
-            rec = _ik_records().get(t['record_id'])
-            if rec:
-                rec.update(status='closed', resolution='resolved' if pad.endswith('remediate') else 'no_action')
-        return {'summary': {'requested': len(body['targets']), 'ok': len(body['targets']), 'denied': 0, 'errors': 0}, 'results': []}
-    if pad == '/beta/result_types':
-        return {'result_types': [{'code': 'blocked_sender', 'label': 'Blocked sender', 'lists': ['block'], 'shape': 'sender'},
-                                 {'code': 'spam_content', 'label': 'Spam content', 'lists': ['allow', 'block'], 'shape': 'sender'},
-                                 {'code': 'first_time_sender', 'label': 'First-time sender', 'lists': ['allow'], 'shape': 'sender'},
-                                 {'code': 'graymail', 'label': 'Graymail', 'lists': ['allow', 'block'], 'shape': 'sender'},
-                                 {'code': 'lookalike_domain', 'label': 'Lookalike domain', 'lists': ['allow'], 'shape': 'domain'}]}
-    m = re.match(r'^/beta/(?:teams/([^/]+)/)?(allow|block)_list(?:/([^/]+))?$', pad)
-    if m:
-        tid, soort, eid = m.groups()
-        lijst = _IK_LIJST[soort]
-        if methode == 'GET':
-            return {f'{soort}_list': [x for x in lijst if not tid or x['team_id'] == tid], 'pagination': {'next_cursor': None}}
-        if methode == 'POST':
-            x = {'id': f'{soort[0]}{len(lijst) + 1}', 'team_id': tid, 'shape': 'sender', 'enabled': True, 'inherited': False, 'updated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ'),
-                 'result_type_label': body['result_type'], **body}
-            lijst.append(x)
-            return x
-        x = next((y for y in lijst if y['id'] == eid), None)
-        if methode == 'DELETE' and x:
-            lijst.remove(x)
-            return {}
-        if methode == 'PATCH' and x:
-            x.update(body or {})
-            return x
-    raise ApiFout(f'(testmodus) INKY kent {methode} {pad} niet', 404)
-
-
-_HIK._req = _nep_inky
+_HIK._S = _NepInky()
 
 
 # ---------- v2.65: IT Glue-documenten lezen (secties, afvinklijst) en nieuw document ----------
@@ -3948,10 +3916,10 @@ def _mock_adusers(c, b):
         _AD_START[cid] = time.time()
     if time.time() - _AD_START[cid] < 5:
         return {'available': True, 'busy': True, 'dc': 'KOR-DC01', 'since': int(time.time() - _AD_START[cid])}
-    uitvoer = '\n'.join(['ADU|s.voorbeeld|Sanne Voorbeeld|s.voorbeeld@korenaar.nl|Korenaar/Gebruikers|2026-11-29|Office manager',
-                         'ADU|p.test|Pieter Test|p.test@korenaar.nl|Korenaar/Gebruikers|2026-11-28|Bakker',
-                         'ADU|j.jansen|Jan Jansen|j.jansen@korenaar.nl|Korenaar/Gebruikers/Winkel|2026-11-27|Verkoop',
-                         'ADU|a.devries|Anna de Vries|a.devries@korenaar.nl|Korenaar/Gebruikers/Winkel|2026-11-20|Verkoop', 'AANTAL 4', 'KLAAR'])
+    uitvoer = '\n'.join(['ADU|s.voorbeeld|Sanne Voorbeeld|s.voorbeeld@korenaar.test|Korenaar/Gebruikers|2026-11-29|Office manager',
+                         'ADU|p.test|Pieter Test|p.test@korenaar.test|Korenaar/Gebruikers|2026-11-28|Bakker',
+                         'ADU|j.jansen|Jan Jansen|j.jansen@korenaar.test|Korenaar/Gebruikers/Winkel|2026-11-27|Verkoop',
+                         'ADU|a.devries|Anna de Vries|a.devries@korenaar.test|Korenaar/Gebruikers/Winkel|2026-11-20|Verkoop', 'AANTAL 4', 'KLAAR'])
     return {'available': True, 'users': _HOMG._ad_regels(uitvoer), 'dc': 'KOR-DC01', 'at': time.strftime('%H:%M')}
 
 
@@ -3966,7 +3934,7 @@ API['at.niveau'] = lambda c, b: {'l2': True, 'canL1': True, 'l1': 'Level I Suppo
 
 
 # ---------- v2.70: SaaS-seats (gearchiveerd, niet beschermd met licentie), seat-acties, restore (nagebootst) ----------
-_SEAT_EXTRA = {'User': [('Erik Oud', 'erik@korenaar.nl', 'Archived'), ('Fleur Nieuw', 'fleur@korenaar.nl', 'Unprotected'), ('Gast Account', 'gast@korenaar.nl', 'Unprotected')]}
+_SEAT_EXTRA = {'User': [('Erik Oud', 'erik@korenaar.test', 'Archived'), ('Fleur Nieuw', 'fleur@korenaar.test', 'Unprotected'), ('Gast Account', 'gast@korenaar.test', 'Unprotected')]}
 _bk_seats_oud = _bk_seats
 
 
@@ -3979,18 +3947,18 @@ def _bk_seats2(pad, params=None):
 
 
 _HBK._datto_alle = _bk_seats2
-_HBK._gelicentieerd = lambda c, sid, seats: ({'fleur@korenaar.nl', 'anna@korenaar.nl', 'bram@korenaar.nl'}, 'tenant-korenaar')
+_HBK._gelicentieerd = lambda c, sid, seats: ({'fleur@korenaar.test', 'anna@korenaar.test', 'bram@korenaar.test'}, 'tenant-korenaar')
 
 
 def _mock_seat_actie(c, b):
-    nieuw = {'activeren': 'Active', 'archiveren': 'Archived', 'pauzeren': 'Paused'}[b['actie']]
+    nieuw = {'activeren': 'Active', 'stoppen': 'Unprotected', 'archiveren': 'Unprotected', 'pauzeren': 'Paused'}[b['actie']]   # Unlicense = niet beschermd
     for lijst in _SEAT_EXTRA.values():
         for i, x in enumerate(lijst):
             if f'x{i}' in b['ids']:
                 lijst[i] = (x[0], x[1], nieuw)
     _HBK._SEATS.clear()
     c.L(f"(testmodus) {len(b['ids'])} seat(s): {b['actie']}")
-    return {'ok': len(b['ids'])}
+    return {'ok': len(b['ids']), 'failed': 0, 'error': ''}
 
 
 API['bk.saas.seat'] = _mock_seat_actie
@@ -4009,7 +3977,7 @@ def _sd_detail(c, b):
     alle = {t['id']: t for q in (29682833, 29682834) for t in _sdq(q)}
     t = alle.get(tid) or alle[101]
     return {'ticket': {**t, 'id': tid, 'priorityId': 2, 'type': 'Incident', 'kind': 'incident', 'contactId': 501, 'contact': {'name': 'Medewerker Receptie', 'email': 'sanne@voorbeeld.nl', 'phone': '', 'mobile': '0612345678'},
-                       'assignedRoleId': None, 'resolution': '', 'waiting': '', 'longRunning': False, 'checklist': tid == 104, 'license': None, 'hours': 0.5,
+                       'assignedRoleId': None, 'resolution': '', 'waiting': '', 'longRunning': False, 'checklist': tid in _HAV.heeft_lijst([tid]), 'license': None, 'hours': 0.5,
                        'orders': __import__('m365beheer.h_voorraad', fromlist=['x']).voor_tickets().get(tid),
                        'offers': __import__('m365beheer.h_offerteaanvraag', fromlist=['x']).voor_tickets().get(tid)},
             'notes': [], 'times': [], 'session': stand(tid), 'me': {'id': 30, 'name': 'Beheerder Test'}, 'directie': True, 'pax8': True,
@@ -4024,6 +3992,8 @@ API['sd.ticket.detail'] = _sd_detail
 
 # ---------- v2.74: declaraties in testmodus (geen echte SharePoint, e-mail of server) ----------
 from . import h_declaratie as _HDC, h_mail as _HML, h_todo as _HTD
+_HDC.onbekende_adressen = lambda adressen: [a for a in adressen if 'onbekend' in a]
+_HDC.deel_met_administratie = lambda *a, **k: ''
 _RAW['declaratie-instellingen'] = _json.dumps({'administratie': ['administratie@voorbeeld.nl']})
 _HDC._graph = lambda: (None, 'site')
 _HDC._upload = lambda g, site, pad, data: {'id': f'item-{len(data)}', 'webUrl': 'https://voorbeeld.invalid/' + pad, 'parentReference': {'driveId': 'drive-test'}}
@@ -4868,8 +4838,9 @@ def _st(uren):
 
 
 def _sev(i, p, soort, oms, ernst, uren, klant, kid, user='', ip='', land='', stad='', extra=''):
-    return {'id': f'{p}-{i}', 'eventType': soort, 'jointDesc': oms, 'jointDescAdditional': extra, 'alertStatus': ernst, 'time': _st(uren),
-            'user': {'name': user}, 'ip': ip, 'location': {'country': land, 'city': stad}, 'customer': {'id': kid, 'name': klant}, 'product': {'type': 'Microsoft 365'}}
+    return {'eventId': f'{p}-{i}', 'type': 'UserLoggedIn' if soort.startswith('login') else 'AppRoleAssignments', 'jointType': soort, 'jointDesc': oms,
+            'jointDescAdditional': extra, 'alertStatus': ernst, 'time': _st(uren), 'user': {'id': f'u-{user}', 'name': user}, 'ip': ip or None,
+            'location': {'country': land, 'city': stad} if land else None, 'customer': {'id': kid, 'name': klant}, 'product': {'id': 'p1', 'name': 'Microsoft 365'}}
 
 
 _SIEM_EV = {
@@ -4913,8 +4884,12 @@ def _nep_siem(sl, pad, params=None, methode='GET', body=None, timeout=60):
     if pad == '/customers':
         return _SIEM_KL[p]
     if pad == '/reports/events':
-        e = (params or {}).get('alertStatus')
-        return [x for x in _SIEM_EV[p] if not e or x['alertStatus'] == e]
+        q = params or {}
+        e, size, van = q.get('alertStatus'), int(q.get('size') or 10), int(q.get('from') or 0)
+        if e not in (None, 'low', 'medium', 'critical') or q.get('timeSort') not in (None, 'asc', 'desc') or not 0 < size <= 1000 or van + size > 10000:
+            raise ApiFout('SaaS Alerts-API 400: ongeldige parameters', 400)
+        r = [x for x in _SIEM_EV[p] if (not e or x['alertStatus'] == e) and str(q.get('start') or '') <= x['time'] <= str(q.get('end') or '9')]
+        return sorted(r, key=lambda x: x['time'], reverse=q.get('timeSort') != 'asc')[van:van + size]
     raise ApiFout(f'(testmodus) SIEM kent {pad} niet', 404)
 
 
@@ -4922,7 +4897,13 @@ def _nep_rc(sl, pad, params=None, timeout=60):
     if pad == '/account':
         return {'name': 'Justdata (testmodus)'}
     if pad == '/incidents':
-        return {'data': [i for i in _SIEM_INC if i['status'] == (params or {}).get('status', 'open')]}
+        q = params or {}
+        size, n = int(q.get('pageSize') or 100), int(q.get('page') or 1)
+        if q.get('status') not in ('open', 'resolved') or not 0 < size <= 1000 or n < 1:
+            raise ApiFout('RocketCyber 400: ongeldige parameters', 400)
+        r = [i for i in _SIEM_INC if i['status'] == q['status']]
+        deel = r[(n - 1) * size:n * size]
+        return {'totalCount': len(r), 'currentPage': n, 'totalPages': -(-len(r) // size), 'dataCount': len(deel), 'data': deel}
     raise ApiFout(f'(testmodus) RocketCyber kent {pad} niet', 404)
 
 
@@ -4983,7 +4964,7 @@ _BP_MAIL = {
         ('Anna de Vries', 'anna', 'Eigenaar', 'Email Opened', 'Sent', 'Completed Training (Completed)', 'Completed Training (Completed)', '100%'),
         ('Jan Bakker', 'jan', 'Bakker', 'Clicked Link', 'Submitted Data', 'Opened Training', 'Sent', '0%'),
         ('Fatima El Amrani', 'fatima', 'Verkoop', 'Sent', 'Sent', 'Completed Training (Completed)', 'Completed Training (Failed)', '50%'),
-        ('Kees Jansen', 'kees', 'Bezorging', 'Clicked Link', 'Sent', 'Sent', 'Opened Email', '0%'),
+        ('Kees Jansen', 'kees', 'Bezorging', 'Clicked Link', 'No Action', 'Not Started', 'Opened Email', '0%'),
         ('Lisa Smit', 'lisa', 'Administratie', 'Email Opened', 'Email Opened', 'Completed Training (Completed)', 'Completed Training (Completed)', '100%')])),
     'm2': ('BullPhish ID User Report for Tandartspraktijk Smit', 'gebruikersrapport.csv', _bp_csv('tandarts.test', [
         ('Dr. Smit', 'dr.smit', 'Tandarts', 'Sent', 'Sent', 'Completed Training (Completed)', 'Completed Training (Completed)', '100%'),
@@ -4997,6 +4978,8 @@ def _nep_bp_graph(pad):
         mid = pad.split('/messages/')[1].split('/')[0]
         _, naam, tekst = _BP_MAIL[mid]
         return {'value': [{'name': naam, 'contentBytes': _b64.b64encode(tekst.encode()).decode()}]}
+    if not pad.startswith('/users/bullphish%40justdata.test/messages?$filter=receivedDateTime ge '):
+        raise ApiFout('(testmodus) Graph: ' + pad[:80] + ' bestaat niet', 404)
     return {'value': [{'id': k, 'subject': v[0], 'receivedDateTime': (_sdt.now() - _std(days=2 + i)).strftime('%Y-%m-%dT07:00:00Z')} for i, (k, v) in enumerate(_BP_MAIL.items())]}
 
 
@@ -5693,7 +5676,17 @@ def _nep_ig_req4(methode, pad, params=None, body=None, sleutel=None):
             f = next(x for x in lijst if x['id'] == fid)
             f['attributes'].update(body['data']['attributes'])
             return {'data': f}
+        if methode == 'DELETE':   # alleen in bulk (met body), en een map met documenten of submappen wordt geweigerd
+            if fid:
+                raise ApiFout('niet gevonden', 404)
+            weg = {str(x['attributes']['id']) for x in body['data']}
+            if any(v['folder'] in weg and v['org'] == org for v in _IGM['docs'].values()) or any(str(x['attributes'].get('parent-id')) in weg for x in lijst):
+                raise ApiFout('IT Glue: the folder is not empty', 422)
+            _IGM['folders'][org] = [x for x in lijst if x['id'] not in weg]
+            return {'data': []}
     m = re.match(r'^/organizations/(\w+)/relationships/documents(?:/(\w+))?$', pad)
+    if m and methode == 'PATCH' and 'content' in body['data']['attributes']:   # de inhoud zit in de secties, niet in het document
+        raise ApiFout('IT Glue: content is not a permitted attribute', 422)
     if m and methode in ('POST', 'PATCH') and (methode == 'PATCH' or 'document_folder_id' in body['data']['attributes'] or 'document-folder-id' in body['data']['attributes']):
         org, did = m.group(1), m.group(2)
         a = body['data']['attributes']
@@ -5705,6 +5698,8 @@ def _nep_ig_req4(methode, pad, params=None, body=None, sleutel=None):
             for f in _IGM['folders'].get(org, []):
                 if f['id'] == fid:
                     f['attributes']['documents-count'] = (f['attributes'].get('documents-count') or 0) + 1
+        elif did == '77':   # het voorbeelddocument dat al in IT Glue stond
+            _IGM['docs'].setdefault(did, {'name': a.get('name', ''), 'folder': '0', 'org': org})['name'] = a.get('name', '')
         elif did not in _IGM['docs']:
             raise ApiFout('niet gevonden', 404)
         else:
@@ -5894,6 +5889,34 @@ def _at_req_135(methode, pad, body=None):
 
 
 _NEP_AT.req = _at_req_135
+_at_req_soepel = _NEP_AT.req
+
+
+def _at_req_streng(methode, pad, body=None):
+    """Zelfde eisen als de echte Autotask bij aanmaken, zodat de testmodus niet groen is waar het in het echt misgaat."""
+    ent, b = pad.strip('/').split('/')[0] if pad.strip('/').count('/') == 0 else '', body or {}
+    if methode == 'POST' and ent:
+        eis = {'TimeEntries': ('resourceID', 'hoursWorked', 'startDateTime', 'endDateTime'), 'Tickets': ('companyID', 'title', 'status', 'priority'),
+               'CompanyNotes': ('actionType', 'assignedResourceID', 'companyID', 'startDateTime', 'endDateTime'),
+               'ServiceCalls': ('companyID', 'startDateTime', 'endDateTime'), 'Contracts': ('companyID', 'contractName', 'contractType', 'startDate', 'endDate', 'status')}.get(ent, ())
+        for veld in eis:
+            if b.get(veld) in (None, ''):
+                raise ApiFout(f'Autotask: Missing Required Field: {veld} on record number [1].', 500)
+        if ent in ('TimeEntries', 'ServiceCalls') and str(b['endDateTime']) <= str(b['startDateTime']):
+            raise ApiFout('Autotask: The endDateTime must be after the startDateTime on record number [1].', 500)
+        if ent == 'TimeEntries' and (float(b['hoursWorked']) <= 0 or ((b.get('ticketID') or b.get('taskID')) and not str(b.get('summaryNotes') or '').strip())):
+            raise ApiFout('Autotask: hoursWorked and summaryNotes are required for ticket and task time on record number [1].', 500)
+        if ent == 'Contracts':
+            x = next((r for r in _V['Companies'] if r['id'] == b['companyID']), None)
+            soort = next((p['label'] for p in _V_PL['Companies']['companyType'] if x and p['value'] == x.get('companyType')), 'Customer')
+            if x and (soort != 'Customer' or x.get('isActive') in (False, 0)):
+                raise ApiFout('Autotask: The companyID must reference an active Customer on record number [1].', 500)
+        if ent == 'Tickets' and not b.get('ticketType'):
+            body = {**b, 'ticketType': 1}   # zonder soort maakt Autotask er een Service Request van
+    return _at_req_soepel(methode, pad, body)
+
+
+_NEP_AT.req = _at_req_streng
 
 
 def _bp_project_info(at, pid, taak=None):
@@ -5932,6 +5955,54 @@ _st_v120.setdefault('orders', []).extend([
     {'id': 'o9', 'at': '2026-12-05T15:30', 'by': 'Sales Medewerker', 'brand': '', 'name': 'Firewall voor kleine kantoren', 'qty': 1, 'note': 'Offerte OF-2026-041',
      'productId': None, 'quoteNumber': 'OF-2026-041', 'quoteLine': 'P1', 'company': 'Advocatenkantoor De Wit', 'companyId': 102, 'source': 'offerte', 'status': 'open'}])
 _HBK.GEDEELD.schrijf_raw('voorraad', __import__('json').dumps(_st_v120))
+
+
+def _mock_bestelstanden():
+    """v2.170: van elke stand een voorbeeld (wacht op akkoord, te laat, deels binnen, nog leveren, geleverd, afwijking, geannuleerd, retour, beschadigd).
+    De echte acties draaien erop: 'Geleverd aan klant' bij de dock op ticket 705 zet hem bijvoorbeeld meteen in Facturatie."""
+    import json as _j
+
+    def dag(n, tijd=''):
+        return (_dt.now() + _td(days=n)).strftime('%Y-%m-%d') + (f'T{tijd}' if tijd else '')
+    t705 = {'ticketId': 705, 'ticketNumber': 'T20261116.0705', 'ticketTitle': 'Printer offline', 'company': 'Installatiebedrijf Bos', 'companyId': 103}
+    t703 = {'ticketId': 703, 'ticketNumber': 'T20261113.0703', 'ticketTitle': 'Wachtwoord vergeten', 'company': 'Advocatenkantoor De Wit', 'companyId': 102}
+    basis = {'by': 'Beheerder Test', 'at': dag(-12, '09:10'), 'note': '', 'source': 'ticket', 'deliver': True, 'charged': False, 'responsible': 'Beheerder Test', 'responsibleKey': '30'}
+    besteld = {'status': 'besteld', 'orderedAt': dag(-11, '10:00'), 'orderedBy': 'Sales Medewerker', 'supplier': 'Voorbeeld Distributie'}
+    binnen = {**besteld, 'status': 'binnen', 'receivedAt': dag(-3, '11:20'), 'receivedBy': 'Servicedesk Medewerker'}
+    hist = lambda *r: [{'at': dag(n, '10:00'), 'what': w, 'text': t, 'by': b} for n, w, t, b in r]  # noqa: E731
+    _V['TicketCharges'] += [
+        {'id': 9102, 'ticketID': 705, 'name': 'HP USB-C Dock G5', 'productID': 802, 'unitQuantity': 1, 'unitPrice': 219.0, 'datePurchased': dag(-3, '11:20:00Z'),
+         'isBillableToCompany': True, 'isBilled': False},
+        {'id': 9103, 'ticketID': 703, 'name': 'Logitech MX Keys Business toetsenbord', 'productID': 804, 'unitQuantity': 1, 'unitPrice': 115.0, 'datePurchased': dag(-3, '11:20:00Z'),
+         'isBillableToCompany': True, 'isBilled': False}]
+    vr = _j.loads(_HBK.GEDEELD.lees_raw('voorraad', 0))
+    vr['orders'] += [
+        {**basis, **t705, 'id': 'o31', 'brand': 'HP', 'name': 'Monitor 24 inch P24 G5', 'productId': 803, 'qty': 2, 'status': 'open', 'approval': 'wacht', 'at': dag(-1, '15:05'),
+         'wanted': dag(9), 'history': hist((-1, 'aangevraagd', '', 'Beheerder Test'))},
+        {**basis, **t705, **besteld, 'id': 'o32', 'brand': 'HP', 'name': 'Monitor 24 inch P24 G5', 'productId': 803, 'qty': 1, 'expected': dag(-2), 'cost': 139.0, 'poId': 1, 'poNumber': 'PO-10231',
+         'history': hist((-12, 'aangevraagd', '', 'Beheerder Test'), (-11, 'besteld', 'bij Voorbeeld Distributie', 'Sales Medewerker'))},
+        {**basis, **t703, **besteld, 'id': 'o33', 'brand': 'Logitech', 'name': 'MX Keys Business toetsenbord', 'productId': 804, 'qty': 1, 'partly': True, 'partOf': 'o35', 'expected': dag(4), 'cost': 79.0,
+         'history': hist((-3, 'deellevering', '1 van 2 binnen; deze 1 komen nog', 'Servicedesk Medewerker'))},
+        {**basis, **t705, **binnen, 'id': 'o34', 'brand': 'HP', 'name': 'USB-C Dock G5', 'productId': 802, 'qty': 1, 'charged': True, 'chargeId': 9102, 'cost': 159.0,
+         'history': hist((-3, 'binnen', '1 stuks binnen', 'Servicedesk Medewerker'))},
+        {**basis, **t703, **binnen, 'id': 'o35', 'brand': 'Logitech', 'name': 'MX Keys Business toetsenbord', 'productId': 804, 'qty': 1, 'charged': True, 'chargeId': 9103, 'cost': 79.0,
+         'deliveredAt': dag(-2, '14:00'), 'deliveredBy': 'Beheerder Test', 'history': hist((-3, 'binnen', '1 stuks binnen', 'Servicedesk Medewerker'), (-2, 'geleverd', 'aan de klant', 'Beheerder Test'))},
+        {**basis, **besteld, 'id': 'o36', 'brand': 'HP', 'name': 'USB-C Dock G5', 'productId': 802, 'qty': 2, 'status': 'binnen', 'receivedAt': dag(-1, '09:40'), 'receivedBy': 'Servicedesk Medewerker',
+         'cost': 159.0, 'source': 'los', 'deviations': [{'id': 'afw1', 'kind': 'prijs', 'text': 'Inkoopprijs op factuur 2026-10299 € 171,50, op de bestelling € 159,00', 'at': dag(-1, '09:45'),
+                                                         'by': 'Sales Medewerker'}]},
+        {**basis, **t703, **besteld, 'id': 'o37', 'brand': 'HP', 'name': 'Monitor 24 inch P24 G5', 'productId': 803, 'qty': 1, 'status': 'geannuleerd', 'prevStatus': 'besteld', 'stoppedAt': dag(-1, '16:00'),
+         'stoppedBy': 'Beheerder Test', 'stopReason': 'Klant heeft er zelf nog een', 'poId': 2, 'poNumber': 'PO-10240', 'poCheck': True},
+        {**basis, **t705, **binnen, 'id': 'o38', 'brand': 'Lenovo', 'name': 'Chromebook-scherm (reparatie)', 'productId': 805, 'qty': 1, 'status': 'retour', 'prevStatus': 'binnen', 'stoppedAt': dag(-2, '13:00'),
+         'stoppedBy': 'Servicedesk Medewerker', 'stopReason': 'Verkeerd model geleverd'},
+        {**basis, **t705, **binnen, 'id': 'o39', 'brand': 'Lenovo', 'name': 'Chromebook-scherm (reparatie)', 'productId': 805, 'qty': 1, 'status': 'beschadigd', 'prevStatus': 'binnen', 'stoppedAt': dag(-1, '10:30'),
+         'stoppedBy': 'Servicedesk Medewerker', 'stopReason': 'Scherm gebarsten bij het uitpakken',
+         'deviations': [{'id': 'afw2', 'kind': 'beschadigd', 'text': 'Beschadigd: Scherm gebarsten bij het uitpakken', 'at': dag(-1, '10:30'), 'by': 'Servicedesk Medewerker'}]}]
+    _HBK.GEDEELD.schrijf_raw('voorraad', _j.dumps(vr))
+
+
+_mock_bestelstanden()
+_meld_oud_best = API['meld.lijst']   # v2.170: te laat, afwijking en nog leveren (echte berekening op de testbestellingen)
+API['meld.lijst'] = lambda c, b: (lambda r: {**r, 'items': r['items'] + _HME._voorraad('Beheerder Test')})(_meld_oud_best(c, b))
 
 
 # ---------- v2.117 Management: financieel, medewerkers, klanten (nagebootste Autotask; de echte berekening draait erop) ----------
@@ -6187,6 +6258,8 @@ if _os.environ.get('M365_ROL') == 'administratie':
     _R_ADM._mail_hash = lambda staat: ''
     API['app.rol'] = lambda c, b: {'admin': False, 'justdata': True, 'directie': False, 'billing': True, 'administratie': True,
                                    'alleenAdministratie': True, 'sales': False, 'salesEdit': False, 'pax8Inkoop': False}
+    _detail_adm = API['sd.ticket.detail']
+    API['sd.ticket.detail'] = lambda c, b: {**_detail_adm(c, b), 'readOnly': True, 'me': {'id': None, 'name': 'Administratie Test'}}
 
 
 # ---------- Rapport actieve medewerkers: de echte h_medewerkersrapport draait op de nep-Graph ----------
@@ -6996,7 +7069,7 @@ _WU_HOME = ['wu-15']   # computer met Windows Home
 
 def _mock_winupdates():
     from types import SimpleNamespace
-    from . import h_omgevingen as O, h_winupdates as W
+    from . import h_omgevingen as O, h_winupdates as W, mock_patch as PM
 
     def open_(staat, tid, naam):
         if tid == 't-5555':
@@ -7014,12 +7087,13 @@ def _mock_winupdates():
             ('66-LT-001', 's-2', 'Microsoft Windows 11 Pro 10.0.26200', True, {}), ('66-LT-002', 's-2', 'Microsoft Windows 11 Pro 10.0.26200', True, {}), ('66-LT-004', 's-2', 'Microsoft Windows 11 Pro 10.0.26100', True, {}),
             ('PC-BALIE', 's-x', 'Microsoft Windows 11 Pro 10.0.26200', True, {'patchManagement': {'patchStatus': 'NoPolicy'}}), ('PC-HOME', 's-x', 'Microsoft Windows 11 Home 10.0.26200', True, {'patchManagement': {'patchStatus': 'NoPolicy'}}),
             ('PC-MAGAZIJN', 's-x', 'Microsoft Windows 11 Pro 10.0.26200', False, {'patchManagement': {'patchStatus': 'NoPolicy'}}),
-            ('SRV-KASSA', 's-x', 'Microsoft Windows Server 2022 Standard 10.0.20348', True, {'deviceType': {'category': 'Server'}, 'patchManagement': {'patchStatus': 'NoPolicy'}})]):
+            ('SRV-KASSA', 's-x', 'Microsoft Windows Server 2022 Standard 10.0.20348', True, {'deviceType': {'category': 'Server'}, 'patchManagement': {'patchStatus': 'NoPolicy'}}), *PM.SERVERS]):
         _NEP_DEV.append({'uid': f'wu-{i}', 'hostname': naam, 'siteName': {'s-n': 'Incassobureau Noord', 's-t': 'Tandartspraktijk Smit', 's-2': 'Installatiebedrijf Bos', 's-1': 'Bakkerij De Korenaar B.V.', 's-x': 'Bloemenhuis De Roos'}[site], 'siteUid': site, 'online': aan,
                          'operatingSystem': os_, 'deviceType': {'category': 'Desktop'}, 'patchManagement': {'patchStatus': 'ApprovedPending', 'patchesApprovedPending': 3, 'patchesNotApproved': 0}, 'lastLoggedInUser': 'AzureAD\\gebruiker', **extra})
     oud = _HRMM._req
     comps = [{'uid': 'c-wu', 'name': 'Windows-update forceren', 'variables': [{'name': 'RebootHours'}]},
              {'uid': 'c-beh', 'name': 'Windows-updatebeheer', 'variables': [{'name': 'Mode'}, {'name': 'Settings'}]},
+             {'uid': 'c-pb', 'name': 'Justdata Patchbeheer', 'variables': [{'name': 'Mode'}, {'name': 'When'}, {'name': 'Update'}]},
              {'uid': 'c-w11', 'name': 'Windows 11-upgrade', 'variables': [{'name': 'Mode'}, {'name': 'Version'}, {'name': 'StartAt'}]}]
 
     def req(methode, pad, sl=None, **kw):
@@ -7029,7 +7103,7 @@ def _mock_winupdates():
         if pad.endswith('/policies/patch-management'):
             u = pad.split('/')[4]
             audit = next((d['hostname'] for d in _NEP_DEV if d['uid'] == u), '') in ('11-LT-009', '66-LT-001', '66-LT-002')
-            return {'policies': [{'policyId': 1, 'policyName': 'Alleen controleren' if audit else 'Patchbeheer werkplekken', 'enabled': True,
+            return {'policies': [{'policyId': 1, 'policyUid': 'pol-controle' if audit else 'pol-werkplekken', 'policyName': 'Alleen controleren' if audit else 'Patchbeheer werkplekken', 'enabled': True,
                                   'schedule': {'scheduleType': 'Weekly', 'daysOfWeek': 'TUESDAY,THURSDAY', 'startDate': '2026-01-06T12:00:00', 'duration': 4},
                                   'approval': {'auditOnly': audit, 'allPatches': False}, 'rebootBehavior': {'forceReboot': False}}], 'pageDetails': {}}
         if pad.endswith('/patches'):
@@ -7038,7 +7112,7 @@ def _mock_winupdates():
                 return {'patches': [{'title': 'Intel - Net - 12.19.2.65', 'category': ['Drivers'], 'releaseDate': '2026-10-01'}]}
             return {'patches': [{'title': '2026-12 Cumulatieve update voor Windows (KB5135566)', 'kbArticleId': '5135566', 'category': ['Security Updates'], 'releaseDate': '2026-12-08'}]
                     + ([{'title': 'Windows 11, version 25H2', 'category': ['Upgrades'], 'releaseDate': '2025-09-30'}] if naam == 'KOR-PC-RECEPTIE' else [])}
-        if methode == 'PUT' and pad.endswith('/quickjob') and kw['json']['jobComponent']['componentUid'] in ('c-wu', 'c-w11', 'c-beh'):
+        if methode == 'PUT' and pad.endswith('/quickjob') and kw['json']['jobComponent']['componentUid'] in ('c-wu', 'c-w11', 'c-beh', 'c-pb'):
             jc = kw['json']['jobComponent']
             var = {v['name']: v['value'] for v in jc['variables']}
             assert all(var.values()) and set(var) == {v['name'] for c in comps if c['uid'] == jc['componentUid'] for v in c['variables']}, var
@@ -7051,6 +7125,9 @@ def _mock_winupdates():
             if pad.endswith('/stdout'):
                 if j[2] == 'c-wu':
                     return [{'stdData': 'BUILD=26200.9820\nGeinstalleerd: KB5135566\nBUILD=26200.9820\nHERSTART=ja\nKLAAR'}]
+                if j[2] == 'c-pb':
+                    x = next(d for d in _NEP_DEV if d['uid'] == j[1])
+                    return [{'stdData': PM.uitvoer(x['hostname'], x['operatingSystem'], j[3]['Mode'], j[3]['When'], j[3]['Update'])}]
                 if j[2] == 'c-beh':
                     if j[1] == _WU_HOME[0] and j[3]['Mode'] != 'uit':
                         return [{'stdData': 'FOUT: Windows Home is niet centraal te beheren. Zet deze computer over naar Windows Pro.'}]
@@ -7066,9 +7143,9 @@ def _mock_winupdates():
         return oud(methode, pad, sl, **kw)
     _HRMM._req = req
     O._CACHE.pop('comp', None)
-    for n in ('wu.start', 'wu.stand', 'wu.overzicht', 'wu.script', 'wu.voortgang', 'wu.vooraf', 'wu.beheer.vooraf', 'wu.beheer.vooraf.stand', 'wu.beheer.zet', 'wu.beheer.uit', 'wu.beheer.lezen', 'wu.beheer.nvt', 'wu.forceer', 'wu.opruimen', 'wu.patch', 'wu.componenten', 'wu.auto', 'wu.w11.controle', 'wu.w11.plan'):
-        if n in _ECHT_WU:
-            API[n] = _ECHT_WU[n]
+    for n in _ECHT_WU:
+        API[n] = _ECHT_WU[n]
+    API['wu.overzicht'] = _wu_demo
 
 
 from . import h_win11 as _HW11, h_winupdates as _HWU, h_wumeting as _HWM, h_wupatch as _HWP  # noqa: E402
@@ -7076,7 +7153,22 @@ _HWM.WACHT, _HWM.TUSSEN = 3, .3
 from . import h_wulokaal as _HWL  # noqa: E402
 _HWL.WACHT, _HWL.TUSSEN = 2, .1
 from . import h_wubeheer as _HWB  # noqa: E402
-_ECHT_WU = {'wu.beheer.vooraf': _HWB.vooraf, 'wu.beheer.vooraf.stand': _HWB.vooraf_stand, 'wu.beheer.zet': _HWB.zet, 'wu.beheer.uit': _HWB.uit, 'wu.beheer.lezen': _HWB.lezen, 'wu.beheer.nvt': _HWB.nvt, 'wu.auto': _HWM.wu_auto, 'wu.patch': _HWP.wu_patch, 'wu.componenten': _HWU.wu_componenten, 'wu.start': _HWU.wu_start, 'wu.stand': _HWU.wu_stand, 'wu.overzicht': _HWU.wu_overzicht, 'wu.script': _HWU.wu_script, 'wu.voortgang': _HWU.wu_voortgang,
+from . import h_patchstand as _HPS  # noqa: E402
+_WU_DEMO = []
+
+
+def _wu_demo(c, b):
+    """Overzicht met een paar maanden nep-verleden, zodat de grafieken iets laten zien."""
+    r = _HWU.wu_overzicht(c, b)
+    if r['ready'] and not _WU_DEMO:
+        _WU_DEMO.append(1)
+        from . import mock_patch as PM
+        PM.verleden()
+        r = _HWU.wu_overzicht(c, b)
+    return r
+
+
+_ECHT_WU = {'wu.pc': _HPS.pc, 'wu.klant': _HPS.klant, 'wu.controle': _HPS.controle, 'wu.server.doe': _HPS.server_doe, 'wu.terug': _HPS.terug, 'wu.ring': _HPS.ring, 'wu.beheer.vooraf': _HWB.vooraf, 'wu.beheer.vooraf.stand': _HWB.vooraf_stand, 'wu.beheer.zet': _HWB.zet, 'wu.beheer.uit': _HWB.uit, 'wu.beheer.lezen': _HWB.lezen, 'wu.beheer.nvt': _HWB.nvt, 'wu.auto': _HWM.wu_auto, 'wu.patch': _HWP.wu_patch, 'wu.componenten': _HWU.wu_componenten, 'wu.start': _HWU.wu_start, 'wu.stand': _HWU.wu_stand, 'wu.overzicht': _HWU.wu_overzicht, 'wu.script': _HWU.wu_script, 'wu.voortgang': _HWU.wu_voortgang,
             'wu.vooraf': _HWU.wu_vooraf, 'wu.forceer': _HWU.wu_forceer, 'wu.opruimen': _HWU.wu_opruimen, 'wu.w11.controle': _HW11.w11_controle, 'wu.w11.plan': _HW11.w11_plan}
 _mock_winupdates()
 
@@ -7339,6 +7431,7 @@ from . import h_labelsm365 as _HLAB  # noqa: E402
 class _NepIpps:
     """v2.161.11: zo streng als Security & Compliance bij een klant (logboek 18-12): hashtabel alleen als GenericHashTable, geen
     'Enabled = False' zonder tekst, alleen bestaande parameters, 'already published' bij dubbel toevoegen."""
+    anker = ''   # het echte venster zet hier de X-AnchorMailbox
     labels: dict = {'vertrouwelijk': {'Name': 'Vertrouwelijk', 'DisplayName': 'Vertrouwelijk', 'Guid': 'g-oud-1', 'Priority': 2, 'Settings': ['[color, #c87800]'],
                                       'ContentType': 'File, Email', 'LabelActions': []}}
     beleid: dict = {}
@@ -7539,6 +7632,8 @@ def _pb_script(c, naam, inhoud, als, groepen, bestaand):
 
 
 def _pb_job(device_uid, naam, comp_re, comp_naam, var):
+    if any(v in (None, '') for v in (var or {}).values()):   # Datto RMM weigert een lege variabele
+        raise ApiFout('Datto RMM 400: (testmodus) lege variabele', 400)
     _PRB['n'] += 1
     uid = f"job{_PRB['n']}"
     _PRB['jobs'][uid] = {'start': time.time(), 'comp': comp_naam, 'var': var}
@@ -7887,15 +7982,51 @@ def _test_lijsten(tid: int) -> list:
     return _LIJSTEN_TEST[tid]
 
 
-def _test_vink(c, b):
-    ls = _test_lijsten(int(b['ticketId']))
-    l = next((x for x in ls if x['key'] == b.get('key')), ls[0])
-    l['items'][int(b['index'])]['done'] = bool(b.get('done'))
-    return {'list': l, 'lists': ls}
+def _lijsten_zaaien():
+    """v2.170: de echte h_afvinklijst en h_inuit draaien op de gedeelde opslag in het geheugen; alleen IT Glue doet niets."""
+    import json as _j
+    from datetime import date as _d, datetime as _dt, timedelta as _td
+    dag = lambda n: (_d.today() + _td(days=n)).isoformat()  # noqa: E731
+    uit = {}
+    for l, datum, wie in zip(_test_lijsten(104), (dag(0), ''), ('Beheerder Test', '')):
+        uit[l['key']] = {**l, 'ticketNumber': 'T20261127.0104', 'company': 'Bakkerij De Korenaar B.V.', 'org': 'Bakkerij De Korenaar B.V.', 'at': _dt.now().isoformat(timespec='minutes'),
+                         'datum': datum, **({'wie': {'key': '30', 'name': wie}, 'aanvraag': {'functie': 'Planner', 'licenties': 'Business Premium', 'aanvrager': 'Anna Voorbeeld'}} if wie else {})}
+    uit['105'] = {'key': '105', 'ticketId': 105, 'ticketNumber': 'T20261127.0105', 'soort': 'uit', 'medewerker': 'Piet Voorbeeld', 'email': 'piet@voorbeeld.nl', 'tid': 't', 'at': _dt.now().isoformat(timespec='minutes'),
+                  'company': 'Installatiebedrijf Bos', 'org': 'Installatiebedrijf Bos', 'datum': dag(-1), 'tijd': '17:00', 'wie': {'key': '31', 'name': 'Servicedesk Medewerker'}, 'aanvraag': {},
+                  'items': [{'key': k, 'tekst': t, 'done': k in ('aanvraag', 'blokkeren')} for k, t in _HAV.UIT]}
+    _HBK.GEDEELD.schrijf_raw('afvinklijsten', _j.dumps(uit))
 
 
-API['lijst.ticket'] = lambda c, b: {'list': _test_lijsten(int(b['ticketId']))[0], 'lists': _test_lijsten(int(b['ticketId']))}
-API['lijst.vink'] = _test_vink
+_lijsten_zaaien()
+_HAV._itglue = lambda l: None
+from . import h_afsluiten as _HAF  # noqa: E402
+_HAF.heeft_tijd = lambda at, i: int(i) == 105
+_punten_echt = _HAF.open_punten
+_HAF.open_punten = lambda at, ids: {i: ["To-do: klant terugbellen over de levering"] for i in (106, 404) if i in {int(x) for x in ids}}
+
+
+def _sd_afsluiten_regels(c, b):
+    """De echte afsluitregels (afvinklijst, reden zonder tijd, open punten) op het nagebootste afronden."""
+    from .h_afsluiten import na_afronden, punten_eis, zonder_tijd
+    goed, fout = [], []
+    for x in b.get('items') or []:
+        nr = f"T20261127.{int(x['id']):04d}"
+        try:
+            _HAF.lijst_eis(x['id'], ('contract',) if x.get('end') == 'invoice' else ())
+            punten_eis(_HAF.open_punten(None, [x['id']]).get(int(x['id'])), x.get('toch'))
+            if not int(x.get('minutes') or 0):
+                zonder_tijd(None, x['id'], x.get('reden'))
+            goed.append(x)
+        except ApiFout as e:
+            fout.append({'id': x['id'], 'number': nr, 'ok': False, 'error': f'Ticket {nr}: {e}', 'toch': bool(getattr(e, 'toch', False))})
+    r = _sd_afsluiten_kaal(c, {**b, 'items': goed}) if goed else {'results': [], 'ok': 0}
+    for x in goed:
+        na_afronden(c, x['id'], x.get('end'))
+    return {'results': r['results'] + fout, 'ok': r['ok'], 'failed': len(fout)}
+
+
+_sd_afsluiten_kaal = API['sd.afsluiten']
+API['sd.afsluiten'] = _sd_afsluiten_regels
 
 
 # v2.161: historie bij een paar testbestellingen (Meer > Historie in Voorraad en bij de bestelling in het ticketvenster)
@@ -7969,3 +8100,70 @@ def _pb_of_intune(naam, nep):
 
 for _k in _HPB_ECHT:
     setattr(_HPB, _k, _pb_of_intune(_k, getattr(_HPB, _k)))
+
+
+# ---------- Authenticatiemethoden: de echte code van h_authenticatie op een nep-Graph (v2.170; was in de testmodus niet te openen) ----------
+_AM_GROEP = {'g-pilot': 'Pilot MFA', 'g1': 'Kantoor'}
+_AM = {k: {'id': k, '@odata.type': f'#microsoft.graph.{k[0].lower()}{k[1:]}AuthenticationMethodConfiguration', 'state': st,
+           'includeTargets': [{'id': doel, 'targetType': 'group', 'isRegistrationRequired': False}], 'excludeTargets': []}
+       for k, st, doel in (('MicrosoftAuthenticator', 'enabled', 'all_users'), ('Fido2', 'enabled', 'g-pilot'), ('Sms', 'enabled', 'all_users'), ('Voice', 'disabled', 'all_users'),
+                           ('Email', 'enabled', 'all_users'), ('TemporaryAccessPass', 'disabled', 'all_users'), ('SoftwareOath', 'disabled', 'all_users'),
+                           ('X509Certificate', 'disabled', 'all_users'), ('QRCodePin', 'disabled', 'all_users'))}
+_AM_POL = {'allowedToUseSSPR': True, 'allowEmailVerifiedUsersToJoinOrganization': False}
+
+
+class _AmGraph:
+    def get(self, pad, **_):
+        from .h_authenticatie import POL
+        if pad == POL:
+            return {'authenticationMethodConfigurations': [dict(x) for x in _AM.values()], 'policyMigrationState': 'migrationComplete', 'lastModifiedDateTime': '2026-12-01T09:00:00Z'}
+        if pad.startswith(POL + '/authenticationMethodConfigurations/'):
+            return dict(_AM[pad.rsplit('/', 1)[1]])
+        if pad.startswith('/groups/'):
+            return {'displayName': _AM_GROEP.get(pad.split('/')[2].split('?')[0], 'Groep')}
+        if pad.startswith('/policies/authorizationPolicy'):
+            return dict(_AM_POL)
+        raise ApiFout(f'(testmodus) onbekend: GET {pad}')
+
+    def patch(self, pad, body, **_):
+        if pad.startswith('/policies/authorizationPolicy'):
+            if set(body) - set(_AM_POL):   # strikt, zoals Microsoft
+                raise ApiFout('(testmodus) onbekend veld in authorizationPolicy')
+            _AM_POL.update(body)
+            return {}
+        x = _AM[pad.rsplit('/', 1)[1]]
+        if body.get('@odata.type') != x['@odata.type'] or any(set(t) - {'id', 'targetType', 'isRegistrationRequired', 'authenticationMode', 'allowedPasskeyProfiles'} for t in body.get('includeTargets') or []):
+            raise ApiFout('(testmodus) Microsoft weigert deze wijziging (ongeldige velden).')
+        x.update(body)
+        return {}
+
+
+_AM_G = _AmGraph()
+for _k in ('auth.methods', 'auth.method.set', 'auth.sspr'):
+    API[_k] = (lambda f: lambda c, b: f(SimpleNamespace(g=_AM_G, L=c.L, tid='t-1111', staat=SimpleNamespace(auth=None), t=SimpleNamespace(id='t-1111')), b))(API[_k])
+
+# ---------- SharePoint-beheer en bulk op de nep-klant (v2.170; zie mock_exchange) ----------
+from . import h_gebruikers_bulk as _HGB, h_sharepoint as _HSPB, mock_exchange as _MEX  # noqa: E402
+_HSPB._sp = _MEX.sp
+_HGB.user_create = _mock_user_create
+from . import mock_m365extra  # noqa: E402,F401  (nieuwe Microsoft-functies op een strenge nep-Graph en nep-Exchange)
+
+# ---------- Datto RMM-meldingen, Patch Now, ticketgeschiedenis, apparaat op ticket, waarschuwing, SOC, BCDR en Pax8-concept (zie mock_kaseya) ----------
+from . import mock_kaseya as _MKS  # noqa: E402
+_MKS.zet(_NEP_DEV, _NEP_AT)
+
+# ---------- Controle: afwijkingen, kwaliteitscontrole, tickets zonder uren, logboek (v2.170, zie mock_controle) ----------
+from . import mock_controle as _MCT  # noqa: E402
+_MCT.zet()
+
+# ---------- Datto EDR-meldingen duiden en de controle op de computer (v2.170, zie mock_edrduiding) ----------
+from . import mock_edrduiding as _MED  # noqa: E402
+_MED.zet(_EDR_ALERTS)
+
+# ---------- E-mailhandtekeningen voor INKY (v2.170, zie mock_handtekening) ----------
+from . import mock_handtekening as _MHT  # noqa: E402
+_MHT.zet(KLANTEN)
+
+# ---------- Livetest 'Werkt alles?' (zie mock_livetest; als laatste, legt zich over de nep-koppelingen heen) ----------
+from . import mock_livetest as _MLT  # noqa: E402
+_MLT.zet()

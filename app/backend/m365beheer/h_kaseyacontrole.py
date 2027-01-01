@@ -162,7 +162,7 @@ def _koppel_namen(items: list, sleutel: str, kandidaten: dict, vast: dict | None
 
 
 def bereken(d: dict, sam: dict | None) -> dict:
-    from .h_kaseya import LOS, service_ids
+    from .h_kaseya import service_ids
     from .h_pax8 import _koppeling as p8_koppeling
     from .h_prijzen import BUNDEL, BUNDEL_OUD
     bundel_niveau = {v.lower(): k for k, v in BUNDEL.items()}
@@ -217,9 +217,9 @@ def bereken(d: dict, sam: dict | None) -> dict:
     for cid, naam in kandidaten.items():
         regels = per.get(cid, [])
         f = fact.get(cid)
-        apparaten = sum(x['devices'] for x in rmm.get(cid, [])) if heeft['rmm'] else None
-        agents = sum(x['n'] for x in edr.get(cid, [])) if heeft['edr'] else None
-        postvak = sum(x['mailboxes'] for x in p8.get(cid, [])) if heeft['pax8'] else None
+        apparaten = sum(x['devices'] for x in rmm[cid]) if heeft['rmm'] and cid in rmm else None   # niet gekoppeld = onbekend, geen 0
+        agents = sum(x['n'] for x in edr[cid]) if heeft['edr'] and cid in edr else None
+        postvak = sum(x['mailboxes'] for x in p8[cid]) if heeft['pax8'] and cid in p8 else None
         if not regels and not f and not apparaten:
             continue
         rmm_totaal += apparaten or 0
@@ -235,27 +235,38 @@ def bereken(d: dict, sam: dict | None) -> dict:
         def sig(niveau, tekst, actie=None, waarde=0.0):
             signalen.append({'level': niveau, 'text': tekst, 'action': actie, 'value': round(waarde, 2)})
 
-        def zet_gelijk(r, doel, bron):
-            verschil = int(doel) - int(r['units'] or 0)
-            if not verschil:
-                return
-            prijs = float(r.get('price') or 0)
-            if verschil > 0:
-                sig('warn', f"{r['name']}: {r['units']} op het contract, {doel} volgens {bron}. Nog niet gefactureerd: +{verschil} "
-                            f"(€ {verschil * prijs:.2f} per maand).", {'contractId': r['contractId'], 'kind': r['kind'], 'itemId': r['itemId'], 'delta': verschil, 'name': r['name']}, verschil * prijs)
-            else:
-                sig('info', f"{r['name']}: {r['units']} op het contract, {doel} volgens {bron}. Mogelijk te veel gefactureerd ({verschil}), "
-                            'of nog niet uitgerold; controleer het.', {'contractId': r['contractId'], 'kind': r['kind'], 'itemId': r['itemId'], 'delta': verschil, 'name': r['name']}, verschil * prijs)
+        def zet_gelijk(rs, doel, bron):
+            """Alle regels van hetzelfde product samen naast het aantal uit de bron; het verschil komt op de grootste regel, en geen regel gaat onder 0."""
+            rs = sorted(rs, key=lambda r: -int(r['units'] or 0))
+            samen = sum(int(r['units'] or 0) for r in rs)
+            verschil = int(doel) - samen
+            for r in rs:
+                if not verschil:
+                    return
+                prijs = float(r.get('price') or 0)
+                deel = verschil if verschil > 0 else -min(-verschil, max(int(r['units'] or 0), 0))
+                if not deel:
+                    continue
+                staat = f"{samen} op het contract" + (f' ({len(rs)} regels samen)' if len(rs) > 1 else '')
+                actie = {'contractId': r['contractId'], 'kind': r['kind'], 'itemId': r['itemId'], 'delta': deel, 'name': r['name']}
+                if deel > 0:
+                    sig('warn', f"{r['name']}: {staat}, {doel} volgens {bron}. Nog niet gefactureerd: +{deel} (€ {deel * prijs:.2f} per maand).", actie, deel * prijs)
+                else:
+                    sig('info', f"{r['name']}: {staat}, {doel} volgens {bron}. Mogelijk te veel gefactureerd ({deel}), of nog niet uitgerold; controleer het.", actie, deel * prijs)
+                verschil -= deel
         # 1. pakket: gebruikers op het contract naast Kaseya (gebruikers) of Pax8 (postvakken)
         if pakket:
             doel, bron = (f['users'], 'de Kaseya-factuur (Kaseya 365 User)') if f and f['users'] else ((postvak, 'Pax8 (postvaklicenties)') if postvak else (None, ''))
             if doel is not None:
-                zet_gelijk(max(pakket, key=lambda r: r['units']), doel - (gebruikers_contract - max(r['units'] for r in pakket)), bron)
+                zet_gelijk(pakket, doel, bron)
         # 2. losse Kaseya-diensten naast de koppelingen
-        tel = {'rmm': (apparaten, 'Datto RMM'), 'edr': (agents, 'Datto EDR'), 'inky': (postvak, 'Pax8 (postvaklicenties)')}
-        for r in regels:
-            if r['cat'] == 'kaseya' and r.get('los') in tel and tel[r['los']][0] is not None:
-                zet_gelijk(r, tel[r['los']][0], tel[r['los']][1])
+        for los_id, aantal, bron, bekend in (('rmm', apparaten, 'Datto RMM', heeft['rmm']), ('edr', agents, 'Datto EDR', heeft['edr']),
+                                             ('inky', postvak, 'Pax8 (postvaklicenties)', heeft['pax8'])):
+            rs = [r for r in regels if r['cat'] == 'kaseya' and r.get('los') == los_id]
+            if rs and aantal is not None:
+                zet_gelijk(rs, aantal, bron)
+            elif rs and bekend:   # de koppeling werkt, maar deze klant is er niet in gevonden: nooit voorstellen om alles eraf te halen
+                sig('info', f"{rs[0]['name']}: {sum(int(r['units'] or 0) for r in rs)} op het contract; deze klant is niet gevonden in {bron}, het aantal is dus onbekend.")
         # 3. Kaseya-verbruik zonder pakket of Kaseya-dienst
         if not pakket and not any(r['cat'] == 'kaseya' for r in regels):
             wat = []
@@ -364,7 +375,7 @@ def mg_kc_aanpassen(c: Ctx, b: dict) -> dict:
                 if r['contractId'] == int(x['contractId']) and r['kind'] == x.get('kind') and r['itemId'] == int(x['itemId']):
                     r['units'] = int(r.get('units') or 0) + delta
                     break
-        except (ApiFout, KeyError, ValueError) as e:
+        except (ApiFout, KeyError, ValueError, TypeError) as e:
             fouten.append(f"{x.get('name') or 'dienst'}: {str(e)[:150]}")
     if klaar:
         c.L(f"Contractcontrole: {'; '.join(klaar)}.")
@@ -381,12 +392,10 @@ def mg_kc_koppel(c: Ctx, b: dict) -> dict:
     org = str(b.get('org') or '').strip()
     if not org:
         raise ApiFout('Geen klantnaam.')
+    los = b.get('companyId') in (None, '')
+    cid = None if los else int(b['companyId'])
+    from .h_afwijkingen import muteer
     with _lock:
-        k = json.loads(GEDEELD.lees_raw('kaseya-klantkoppeling', 0) or '{}')
-        if b.get('companyId') in (None, ''):
-            k.pop(org, None)
-        else:
-            k[org] = int(b['companyId'])
-        GEDEELD.schrijf_raw('kaseya-klantkoppeling', json.dumps(k, separators=(',', ':')))
-    c.L(f'Kaseya-klant gekoppeld: {org}.')
+        muteer('kaseya-klantkoppeling', lambda k: k.pop(org, None) if los else k.update({org: cid}))
+    c.L(f"Kaseya-klant {'losgekoppeld' if los else 'gekoppeld'}: {org}.")
     return {'result': bereken(_STAND['data'], factuur()) if _STAND['data'] else None}

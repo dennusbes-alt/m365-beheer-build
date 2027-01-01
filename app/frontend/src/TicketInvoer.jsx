@@ -13,6 +13,8 @@ import { EindKeuze } from './Autotask.jsx';
 import { WijzigingInvoer, wijzigingOk, wijzigingVelden } from './Wijzigingen.jsx';
 import { MailNaar, useTicketContact } from './Contact.jsx';
 import { TijdErbij, boekErbij, standaardTijd } from './TijdErbij.jsx';
+import { metOrganisatie } from './OrgKiezen.jsx';
+import { GeenTijdReden, afsluiten, geenTijdOk, metToch } from './Afsluiten.jsx';
 
 const MET_TIJD = ['notitie', 'klant', 'todo', 'call', 'oplossing'];   // acties waar de tijd meteen bij geboekt kan worden
 
@@ -71,7 +73,7 @@ export function Invoer({ d, t, klaar, acties }) {
   const leeg = tekst.trim().length < (modus === 'afronden' || modus === 'tijd' ? 0 : 3);
   const [naar, setNaar] = useTicketContact(t);
   const kan = !bezig && !leeg && (modus !== 'klant' || naar?.email) && (modus !== 'todo' || x.for) && (modus !== 'call' || (x.who && x.datum && x.van && x.tot > x.van && waarGegevens(x.waar || WAAR_LEEG).ok))
-    && (modus !== 'tijd' || x.min > 0) && (modus !== 'afronden' || x.min >= 0) && !(wijzigingNodig && !wijzigingOk(x.wijz));
+    && (modus !== 'tijd' || x.min > 0) && (modus !== 'afronden' || (x.min >= 0 && geenTijdOk(x.min, x.reden))) && !(wijzigingNodig && !wijzigingOk(x.wijz));
   const tmin = MET_TIJD.includes(modus) ? (x.tmin ?? standaardTijd(t, d.session)) : 0;
   const verstuur = async () => {
     setBezig(true);
@@ -81,7 +83,7 @@ export function Invoer({ d, t, klaar, acties }) {
     try {
       if (modus === 'notitie') r = await act('sd.notitie', { id: t.id, ticketNumber: t.number, title: (x.titel || '').trim() || 'Notitie', text: tk, internal: x.intern !== false }, { msg: x.intern !== false ? 'Interne notitie toevoegen...' : 'Notitie toevoegen...' });
       if (modus === 'tijd') {
-        r = await act('sd.tijd', { id: t.id, minutes: +x.min, text: tk.length >= 5 ? tk : (tk ? `${tk} (via Justdata beheer)` : ''), note: !!x.note, status: !x.afrond && x.status ? +x.status : null, end: x.afrond ? (x.end || 'complete') : null, resolution: x.afrond ? tk : '', changes: wijzigingNodig ? wijzigingVelden(x.wijz) : [], niveau: x.niveau || d.session?.niveau || null, outside: !!x.outside, start: x.eerder && x.begin ? x.begin : null }, { msg: 'Tijd boeken in Autotask...' });
+        r = await metToch('sd.tijd', { id: t.id, minutes: +x.min, text: tk.length >= 5 ? tk : (tk ? `${tk} (via Justdata beheer)` : ''), note: !!x.note, status: !x.afrond && x.status ? +x.status : null, end: x.afrond ? (x.end || 'complete') : null, resolution: x.afrond ? tk : '', changes: wijzigingNodig ? wijzigingVelden(x.wijz) : [], niveau: x.niveau || d.session?.niveau || null, outside: !!x.outside, start: x.eerder && x.begin ? x.begin : null }, { msg: 'Tijd boeken in Autotask...' });
         if (r) { toast(`${t.number}: ${r.done.join(', ')}.`, 'g'); if (!(x.eerder && x.begin)) klokGeboekt('ticket', t.id); }
       }
       if (modus === 'klant') r = await act('sd.contact.mail', { id: t.id, ticketNumber: t.number, message: tk }, { msg: 'E-mail versturen...' });
@@ -97,14 +99,14 @@ export function Invoer({ d, t, klaar, acties }) {
         if (r?.calendarError) toast(`Niet in de agenda: ${r.calendarError}`, 'e');
       }
       if (modus === 'oplossing') {
-        r = await act('ig.vastleggen', { title: (x.titel || t.title).trim(), problem: t.description || '', solution: tk, keywords: (x.trefwoorden || '').trim(), company: t.company,
+        r = await metOrganisatie('ig.vastleggen', { title: (x.titel || t.title).trim(), problem: t.description || '', solution: tk, keywords: (x.trefwoorden || '').trim(), company: t.company,
           ticket: `${t.number} ${t.title}`, ticketId: t.id }, { msg: 'Nalezen en vastleggen in IT Glue...' });
         if (r) toast(`Vastgelegd in IT Glue bij ${r.org}.`, 'g');
       }
       if (modus === 'afronden') {
-        r = await act('sd.afsluiten', { items: [{ id: t.id, minutes: +x.min, text: tk, end: x.end || 'complete', changes: wijzigingNodig ? wijzigingVelden(x.wijz) : [], niveau: x.niveau || d.session?.niveau || null, outside: !!x.outside, start: x.eerder && x.begin ? x.begin : null }] }, { msg: 'Ticket afronden in Autotask...' });
-        if (r && !r.failed) klokGeboekt('ticket', t.id);
-        if (r && r.failed) { toast(r.results.filter((y) => !y.ok).map((y) => y.error).join('; ').slice(0, 300), 'e'); r = null; } else if (r) toast(`${t.number} afgerond.`, 'g');
+        r = await afsluiten([{ id: t.id, reden: x.reden || '', number: t.number, minutes: +x.min, text: tk, end: x.end || 'complete', changes: wijzigingNodig ? wijzigingVelden(x.wijz) : [], niveau: x.niveau || d.session?.niveau || null, outside: !!x.outside, start: x.eerder && x.begin ? x.begin : null }], 'Ticket afronden in Autotask...');
+        if (r && (!r.failed || r.results.some((y) => y.booked))) klokGeboekt('ticket', t.id);
+        if (r && r.failed) { toast(r.results.filter((y) => !y.ok).map((y) => y.error).join('; ').slice(0, 600), 'e'); r = null; } else if (r) toast(`${t.number} afgerond.`, 'g');
       }
       if (r && tmin > 0) {   // tijd hoort bij de actie: meteen boeken, met de actie als omschrijving
         const wie = (opties.todo?.resources || []).find((p) => String(p.id) === String(x.for))?.name || 'collega';
@@ -141,6 +143,7 @@ export function Invoer({ d, t, klaar, acties }) {
           {modus === 'afronden' && <Kies on={x.min === 0} onClick={() => zet('min', 0)} title="Bijv. een mededeling of opzegging: alleen afronden, geen tijd">Geen tijd</Kies>}
           {t.monitoring && <span className="hint" style={{ margin: 0 }}>monitoring: tot op de minuut</span>}
           <input type="number" min={0} max={960} value={x.min ?? ''} onChange={(e) => zet('min', +e.target.value)} style={{ width: 70 }} />
+          {modus === 'afronden' && <GeenTijdReden min={x.min} value={x.reden} onChange={(v) => zet('reden', v)} />}
           <Wanneer x={x} zet={zet} />
           {d.session && !x.eerder && <span className="hint" style={{ margin: 0 }}>registratie loopt: {d.session.minutes} min (wordt meegenomen)</span>}
           <NiveauKeuze value={x.niveau || d.session?.niveau || ''} onChange={(v) => zet('niveau', v)} compact />

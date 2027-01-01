@@ -18,8 +18,16 @@ VERS = 30
 VERS_ACHTER = 300   # zolang na het verlopen mag het bekende antwoord nog direct getoond worden (en wordt er op de achtergrond ververst)
 
 
+def eis_klant(auth, tid: str) -> None:
+    """De eigen Justdata-tenant is alleen voor de vier globale beheerders (rechten.EIGEN_M365)."""
+    from .rechten import EIGEN_M365_MELDING, mag_klant
+    if not mag_klant(auth, tid):
+        raise ApiFout(EIGEN_M365_MELDING, 403)
+
+
 class Tenant:
     def __init__(self, auth: Auth, tid: str, naam: str = '', stil: bool = False, geen_browser: bool = False):
+        eis_klant(auth, tid)
         self.id = tid
         self.naam = naam
         self.stil = stil   # True = op de achtergrond openen: nooit een browserlogin starten
@@ -412,6 +420,8 @@ class Ctx:
     def t(self) -> Tenant:
         # Altijd de klant van het verzoek gebruiken, niet "de huidige": zo kan een actie
         # nooit bij een andere klant terechtkomen als je tussendoor wisselt.
+        if self.tid:
+            eis_klant(self.staat.auth, self.tid)
         t = self.staat.tenants.get(self.tid) if self.tid else None
         if not t:
             raise ApiFout('Kies eerst een klant.')

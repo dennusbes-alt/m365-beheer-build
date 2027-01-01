@@ -1,6 +1,7 @@
 // Meldingen, wachtvenster en bevestigingsvensters (los van React-state, overal aan te roepen).
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
+import { anderOnderwerp, isOnderwerpTekst, kenmerkVan } from './concept.js';
 
 let st = { toasts: [], busyN: 0, busyMsg: '', modal: null, werk: [] };
 const subs = new Set();
@@ -13,7 +14,14 @@ const TOAST_SOORT = { r: 'e', err: 'e', error: 'e', o: 'o', w: 'o', warn: 'o', b
 export function toast(text, kind = '') {
   kind = TOAST_SOORT[kind] ?? kind;
   const id = ++tid;
-  set({ toasts: [...st.toasts, { id, text, kind }].slice(-6) });
+  // Zelfde uitkomst net al getoond (activiteitregel van de server + melding van het scherm): een keer tonen, in de duidelijkste kleur
+  const t = String(text);
+  const al = st.toasts.find((x) => Date.now() - x.at < 1500 && (String(x.text).includes(t) || t.includes(String(x.text))));
+  if (al && al.kind !== 'e' && kind !== 'e') {
+    set({ toasts: st.toasts.map((x) => (x === al ? { ...x, kind: kind || x.kind } : x)) });
+    return;
+  }
+  set({ toasts: [...st.toasts, { id, text, kind, at: Date.now() }].slice(-6) });
   setTimeout(() => set({ toasts: st.toasts.filter((t) => t.id !== id) }), kind === 'e' ? 9000 : kind === 'o' ? 7000 : 4500);
 }
 export function busy(on, msg) {
@@ -31,14 +39,19 @@ export function werk(msg) {
 }
 // v2.104.11 concepten: wat je in een venster invult blijft bewaard als je het sluit zonder op te slaan (Esc, Sluiten, Annuleren,
 // per ongeluk weggeklikt) en komt terug als je hetzelfde venster (zelfde titel) opnieuw opent. Opslaan (sluiten met een uitkomst)
-// gooit het concept weg. Nooit wachtwoordvelden. In het geheugen en, zolang de poort gelijk blijft, ook in localStorage.
+// gooit het concept weg. Een concept hoort bij één onderwerp (ticket, melding, gebruiker; zie concept.js), dus het komt nooit terug bij
+// een ander onderwerp met dezelfde titel. Vast kenmerk meegeven kan: openModal(render, { concept: 'kenmerk' }). Nooit wachtwoordvelden. In het geheugen en, zolang de poort gelijk blijft, ook in localStorage.
 const CONCEPT_KEY = 'jd.concepten';
 const CONCEPT_DAGEN = 7;
 const concepten = (() => { try { return JSON.parse(localStorage.getItem(CONCEPT_KEY) || '{}'); } catch { return {}; } })();
 const conceptenBewaren = () => { try { localStorage.setItem(CONCEPT_KEY, JSON.stringify(concepten)); } catch { /* vol of geblokkeerd */ } };
 const conceptVelden = (el) => [...el.querySelectorAll('input, textarea, select')].filter((f) => !f.readOnly && !f.disabled
   && !['password', 'file', 'hidden', 'radio', 'button', 'submit'].includes(f.type) && !f.closest('[data-geen-concept]') && !/wachtwoord|password|secret|geheim|token|sleutel/i.test(`${f.name} ${f.placeholder} ${f.autocomplete}`));
-const conceptSleutel = (el) => { const h = el.querySelector('h3, h2'); return h ? h.textContent.trim().replace(/\s+/g, ' ').slice(0, 140) : ''; };
+const conceptSleutel = (el, m) => {
+  const h = el.querySelector('h3, h2');
+  const titel = h ? h.textContent.trim().replace(/\s+/g, ' ').slice(0, 140) : '';
+  return titel && m.kenmerk ? `${titel} | ${m.kenmerk}` : titel;
+};
 const veldId = (f, tel) => {
   const lab = (f.closest('div, label') || {}).querySelector?.('label');
   const b = `${lab ? lab.textContent.trim() : ''}|${f.placeholder || ''}|${f.type || f.tagName}`;
@@ -49,6 +62,16 @@ function conceptMaken(el) {
   const tel = {};
   const v = {};
   conceptVelden(el).forEach((f) => { v[veldId(f, tel)] = f.type === 'checkbox' ? f.checked : f.value; });
+  return v;
+}
+// Wat er bij het openen al ingevuld stond (alleen tekst): hoort bij het onderwerp van het venster
+function beginTekst(el) {
+  const tel = {};
+  const v = {};
+  conceptVelden(el).forEach((f) => {
+    const id = veldId(f, tel);
+    if ((f.tagName === 'TEXTAREA' || ['text', 'email', 'search', 'url', 'tel'].includes(f.type)) && isOnderwerpTekst(f.value)) v[id] = f.value;
+  });
   return v;
 }
 function conceptZetten(el, waarden) {
@@ -70,7 +93,7 @@ function conceptZetten(el, waarden) {
 
 export function openModal(render, opts = {}) {
   return new Promise((resolve) => {
-    const m = { render, wide: opts.wide, xl: opts.xl, key: '', dirty: false };
+    const m = { render, wide: opts.wide, xl: opts.xl, key: '', dirty: false, begin: {}, kenmerk: opts.concept != null ? String(opts.concept) : '' };
     m.close = (v) => {
       if (v !== undefined && v !== null && v !== false) {   // opgeslagen: concept weg
         m.opgeslagen = true;
@@ -78,6 +101,7 @@ export function openModal(render, opts = {}) {
       }
       set({ modal: null }); resolve(v);
     };
+    if (opts.concept == null) { try { m.kenmerk = kenmerkVan(render(m.close)); } catch { /* zonder kenmerk: alleen de titel */ } }
     set({ modal: m });
   });
 }
@@ -113,6 +137,22 @@ function TypeConfirm({ text, word, close, okText = 'Verwijderen' }) {
 }
 export const askType = (text, word, okText) => openModal((close) => <TypeConfirm text={text} word={word} close={close} okText={okText} />).then(Boolean);
 
+// Een regel tekst vragen (i.p.v. het invoervenster van de browser). Annuleren = null.
+function TekstVraag({ text, start, okText, title, plek, min, close }) {
+  const [v, setV] = useState(start);
+  const kort = v.trim().length < min;   // een verplichte reden: niet laten versturen wat de server toch weigert (dan is de tekst weg)
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); if (!kort) close(v); }}>
+      <h3>{title}</h3>
+      <div className="pre">{text}</div>
+      <input value={v} onChange={(e) => setV(e.target.value)} placeholder={plek} autoFocus style={{ width: '100%', marginTop: 8 }} />
+      <div className="foot"><button type="button" className="btn" onClick={() => close(null)}>Annuleren</button><button type="submit" className="btn p" disabled={kort}>{okText}</button>
+        {min > 0 && kort && <span className="hint" style={{ margin: '0 8px 0 0' }}>Schrijf kort waarom (minstens {min} tekens).</span>}</div>
+    </form>);
+}
+export const vraagTekst = (text, { start = '', okText = 'Opslaan', title = 'Invullen', plek = '', min = 0 } = {}) =>
+  openModal((close) => <TekstVraag {...{ text, start, okText, title, plek, min, close }} />).then((r) => (typeof r === 'string' ? r : null));
+
 const icon = { e: XCircle, g: CheckCircle2, '': Info };
 
 export function Overlays() {
@@ -131,16 +171,17 @@ export function Overlays() {
     addEventListener('keydown', k);
     return () => removeEventListener('keydown', k);
   }, [s.modal]);
-  // Concept: bij openen herstellen (zelfde venstertitel), bij elke invoer bijwerken
+  // Concept: bij openen herstellen (zelfde venstertitel en zelfde onderwerp), bij elke invoer bijwerken
   useEffect(() => {
     const m = s.modal;
     const el = ref.current;
     if (!m || !el) return undefined;
     let t = null;
     const herstel = setTimeout(() => {
-      m.key = conceptSleutel(el);
+      m.key = conceptSleutel(el, m);
+      m.begin = beginTekst(el);
       const c = m.key && concepten[m.key];
-      if (c && Date.now() - c.t < CONCEPT_DAGEN * 86400000) {
+      if (c && Date.now() - c.t < CONCEPT_DAGEN * 86400000 && !anderOnderwerp(c.b, m.begin)) {
         if (conceptZetten(el, c.v)) { m.dirty = true; toast('Je eerder ingevulde gegevens (concept) zijn teruggezet.'); }
       }
     }, 80);
@@ -148,8 +189,8 @@ export function Overlays() {
       m.dirty = true;
       clearTimeout(t);
       t = setTimeout(() => {
-        if (!m.key) m.key = conceptSleutel(el);
-        if (m.key && st.modal === m) { concepten[m.key] = { t: Date.now(), v: conceptMaken(el) }; conceptenBewaren(); }
+        if (!m.key) m.key = conceptSleutel(el, m);
+        if (m.key && st.modal === m) { concepten[m.key] = { t: Date.now(), v: conceptMaken(el), b: m.begin }; conceptenBewaren(); }
       }, 250);
     };
     el.addEventListener('input', invoer);
@@ -158,7 +199,7 @@ export function Overlays() {
       clearTimeout(herstel);
       if (t) {   // nog niet bewaarde laatste invoer meteen vastleggen (venster sluit)
         clearTimeout(t);
-        if (m.key && m.dirty && !m.opgeslagen) { concepten[m.key] = { t: Date.now(), v: conceptMaken(el) }; conceptenBewaren(); }
+        if (m.key && m.dirty && !m.opgeslagen) { concepten[m.key] = { t: Date.now(), v: conceptMaken(el), b: m.begin }; conceptenBewaren(); }
       }
       el.removeEventListener('input', invoer); el.removeEventListener('change', invoer);
     };

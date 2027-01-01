@@ -59,7 +59,9 @@ def detail(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     at = A._at()
     tid = int(b['id'])
-    ik = A._ik(at)
+    ik = A.ik_namens(at)   # de administratie heeft geen Autotask-account: alleen lezen (handelingen blijven _ik vragen)
+    lezen = bool(ik.get('namens'))
+    mij = None if lezen else ik['id']
 
     def notities():
         return at.query('TicketNotes', [{'op': 'eq', 'field': 'ticketID', 'value': tid}], None, 500)
@@ -98,18 +100,18 @@ def detail(c: Ctx, b: dict) -> dict:
             continue
         nlijst.append({'id': n['id'], 'title': n.get('title') or '', 'text': (n.get('description') or '').strip(), 'at': _fmt(n.get('createDateTime')),
                        'sort': n.get('createDateTime') or '', 'by': mensen.get(n.get('creatorResourceID')) or _naam(contacten.get(n.get('createdByContactID')) or {}) or 'Autotask',
-                       'customer': bool(n.get('createdByContactID')), 'mine': n.get('creatorResourceID') == ik['id'], 'publish': n.get('publish'),
+                       'customer': bool(n.get('createdByContactID')), 'mine': bool(mij) and n.get('creatorResourceID') == mij, 'publish': n.get('publish'),
                        'internal': intern is not None and str(n.get('publish')) == str(intern)})
     tlijst = []
     for x in ts:
         s, e = _t(x.get('startDateTime')), _t(x.get('endDateTime'))
         tlijst.append({'id': x['id'], 'start': s.strftime('%d-%m-%Y %H:%M') if s else (x.get('dateWorked') or '')[:10], 'startIso': s.strftime('%Y-%m-%dT%H:%M') if s else '',
                        'end': e.strftime('%H:%M') if e else '', 'minutes': round(float(x.get('hoursWorked') or 0) * 60), 'text': (x.get('summaryNotes') or '').strip(),
-                       'by': mensen.get(x.get('resourceID'), ''), 'mine': x.get('resourceID') == ik['id'], 'sort': x.get('startDateTime') or x.get('dateWorked') or '',
+                       'by': mensen.get(x.get('resourceID'), ''), 'mine': bool(mij) and x.get('resourceID') == mij, 'sort': x.get('startDateTime') or x.get('dateWorked') or '',
                        'approved': bool(x.get('billingApprovalDateTime')) or x['id'] in geb,
                        'lockReason': 'In Autotask goedgekeurd en geboekt (Approved & Posted)' if (x.get('billingApprovalDateTime') or x['id'] in geb)
                        else _slot(x.get('resourceID'), x.get('startDateTime') or x.get('dateWorked'), _rr(at, x.get('resourceID'), x.get('roleID'))),
-                       'canEdit': (x.get('resourceID') == ik['id'] or directie) and not x.get('billingApprovalDateTime') and x['id'] not in geb
+                       'canEdit': ((bool(mij) and x.get('resourceID') == mij) or directie) and not x.get('billingApprovalDateTime') and x['id'] not in geb
                        and not _slot(x.get('resourceID'), x.get('startDateTime') or x.get('dateWorked'), _rr(at, x.get('resourceID'), x.get('roleID')))})
     nlijst.sort(key=lambda x: x['sort'], reverse=True)
     tlijst.sort(key=lambda x: x['sort'], reverse=True)
@@ -119,14 +121,14 @@ def detail(c: Ctx, b: dict) -> dict:
     return {'ticket': {'id': tid, 'number': t.get('ticketNumber') or '', 'title': t.get('title') or '', 'description': t.get('description') or '',
                        'statusId': t.get('status'), 'status': lab('status', t.get('status')), 'priorityId': t.get('priority'), 'priority': lab('priority', t.get('priority')),
                        'type': typ, 'kind': soort_van(typ), 'queueId': t.get('queueID'), 'queue': lab('queueID', t.get('queueID')), 'monitoring': _is_monitoring(t.get('queueID')),
-                       'companyId': t.get('companyID'), 'company': bedrijf.get('companyName') or '', 'contactId': t.get('contactID'),
+                       'companyId': t.get('companyID'), 'ciId': t.get('configurationItemID'), 'company': bedrijf.get('companyName') or '', 'contactId': t.get('contactID'),
                        'contact': {'name': _naam(ct), 'email': ct.get('emailAddress') or '', 'phone': ct.get('phone') or '', 'mobile': ct.get('mobilePhone') or ''} if ct else None,
                        'assignedId': t.get('assignedResourceID'), 'assignedRoleId': A.rol_van(t), 'assigned': mensen.get(t.get('assignedResourceID'), ''),
                        'created': _fmt(t.get('createDate')), 'due': _fmt(t.get('dueDateTime')), 'resolution': t.get('resolution') or '',
                        'waiting': wacht.get(str(t.get('status')), ''), 'longRunning': str(tid) in langlopend(), 'checklist': tid in heeft_lijst([tid]),
                        'url': _link(at, tid), 'license': voor_tickets().get(tid), 'monthChanges': _mw(tid), 'orders': _veilig(_bestel).get(tid), 'offers': _veilig(_offer).get(tid), 'hours': round(sum(x['minutes'] for x in tlijst) / 60, 2),
                        **_probleem(at, t)},
-            'notes': nlijst, 'times': tlijst, 'session': stand(tid), 'me': {'id': ik['id'], 'name': ik['name']}, 'directie': directie, 'pax8': __import__('m365beheer.rechten', fromlist=['x']).is_pax8_inkoop(c.staat),
+            'notes': nlijst, 'times': tlijst, 'session': stand(tid), 'me': {'id': mij, 'name': ik['name']}, 'readOnly': lezen, 'directie': directie, 'pax8': __import__('m365beheer.rechten', fromlist=['x']).is_pax8_inkoop(c.staat),
             # done = afgerond (Complete, Ready to Invoice): het venster stuurt die keuze naar de afrondstap (audit T1)
             'statuses': [{'value': p['value'], 'label': p['label'], 'done': str(p['value']) in klaar_st} for p in pl.get('status', []) if p.get('isActive', True)],
             'priorities': [{'value': p['value'], 'label': p['label']} for p in pl.get('priority', []) if p.get('isActive', True)],
@@ -213,6 +215,9 @@ def wijzig(c: Ctx, b: dict) -> dict:
         contract = _standaardcontract(at, nieuw)
         body['contractID'] = contract
         wat.append(f"klant gewijzigd: {oud_naam} -> {_bedrijfnaam(at, nieuw)}" + ('' if contract else ' (geen standaardcontract bij de nieuwe klant)'))
+        if t.get('configurationItemID'):   # het apparaat hoort bij de oude klant: Autotask weigert de wijziging anders
+            body['configurationItemID'] = None
+            wat.append('het gekoppelde apparaat van de vorige klant is losgemaakt')
         if body['contactID']:
             wat.append(f"contactpersoon: {_contactnaam(at, body['contactID'])}")
         A.lijst_wissen(t.get('companyID'), ('t',))
@@ -225,6 +230,10 @@ def wijzig(c: Ctx, b: dict) -> dict:
     toewijzen = b.get('assignedId') not in (None, '') and (int(b['assignedId']) != t.get('assignedResourceID') or (rol and rol != rol_van(t)))
     if not body and not toewijzen:
         return {'changed': False}
+    over, gegeven = [], b.get('overdracht') if isinstance(b.get('overdracht'), dict) else None
+    if toewijzen:   # staat het ticket op jouw naam: eerst een overdracht invullen
+        from .h_controle import overdracht_eis
+        over = overdracht_eis(at, [tid], int(b['assignedId']), rol, gegeven)
     try:
         if toewijzen:
             rid = int(b['assignedId'])
@@ -232,6 +241,9 @@ def wijzig(c: Ctx, b: dict) -> dict:
             A.wijs_ticket_toe(at, tid, rid, {**body, **({'queueID': body.get('queueID')} if body.get('queueID') else {})}, rol)
             mw = next((m for m in A.medewerkers(at) if m['id'] == rid and (not rol or m['roleId'] == rol)), None)
             wat.append(f"toegewezen aan {mw['name'] if mw else _resnaam(at, rid)}" + (f" (was {was})" if was else ''))
+            if over:
+                from .h_controle import overdracht_notitie
+                overdracht_notitie(c, at, over, mw['name'] if mw else _resnaam(at, rid), gegeven)
         else:
             at.req('PATCH', 'Tickets', {'id': tid, **body})
     except ApiFout as e:
@@ -315,7 +327,15 @@ def notitie_weg(c: Ctx, b: dict) -> dict:
         return {'deleted': True}
     except ApiFout as e:
         log.info('Notitie %s verwijderen niet toegestaan (%s): leegmaken', nid, str(e)[:120])
-    oud = at.req('GET', f'Tickets/{tid}/Notes/{nid}').get('item') or {}
+    try:
+        oud = at.req('GET', f'Tickets/{tid}/Notes/{nid}').get('item') or {}
+    except ApiFout as e:
+        if e.status != 404:
+            raise
+        oud = {}
+    if not oud:   # al weg (bijv. het verwijderen was toch gelukt, maar het antwoord kwam niet)
+        c.L('Notitie verwijderd.')
+        return {'deleted': True}
     body = {'id': nid, 'title': f"{WEG} {oud.get('title') or 'Notitie'}"[:250],
             'description': f"Verwijderd door {ik['name']} op {datetime.now():%d-%m-%Y %H:%M} (vergissing)."}
     try:
@@ -354,9 +374,14 @@ def tijd_wijzig(c: Ctx, b: dict) -> dict:
     if len(tekst) < 3:
         raise ApiFout('Vul de omschrijving in.')
     if b.get('start'):
-        start = datetime.fromisoformat(str(b['start'])).astimezone()
+        try:
+            start = datetime.fromisoformat(str(b['start'])).astimezone()
+        except ValueError:
+            raise ApiFout('Vul een geldige begintijd in.') from None
+        from .h_tijdgoedkeuring import eis_open, rij_rol   # ook de week waar de regel heen gaat moet nog open zijn
+        eis_open(x.get('resourceID'), A._iso(start), rij_rol(at, x.get('resourceID'), x.get('roleID')))
     else:
-        start = _t(x.get('startDateTime')) or datetime.now().astimezone()
+        start = _t(x.get('startDateTime')) or _t(x.get('dateWorked')) or datetime.now().astimezone()
     loskoppelen(b.get('ticketId'), x['id'])
     at.req('PATCH', 'TimeEntries', {'id': x['id'], 'startDateTime': A._iso(start), 'endDateTime': A._iso(start + timedelta(minutes=minuten)),
                                      'hoursWorked': round(minuten / 60, 2), 'summaryNotes': tekst[:31000]})
@@ -376,6 +401,8 @@ def tijd_weg(c: Ctx, b: dict) -> dict:
     loskoppelen(b.get('ticketId'), x['id'])
     try:
         at.req('DELETE', f"TimeEntries/{x['id']}")
+    except A.MogelijkVerwerkt:   # geen antwoord is geen weigering
+        raise
     except ApiFout as e:
         raise ApiFout(f'Autotask laat deze tijdregel niet verwijderen ({str(e)[:200]}). Zet hem anders op 1 minuut met een uitleg, of verwijder hem in Autotask.') from None
     c.L(f"Tijdregel van {round(float(x.get('hoursWorked') or 0) * 60)} minuten verwijderd.")

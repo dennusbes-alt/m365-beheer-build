@@ -24,7 +24,7 @@ export const useFilter = (items, q, keys) =>
 
 export const Card = ({ title, icon: I, children, className, right }) => (
   <div className={cx('card', className)}>
-    {title && <h3>{I && <I size={18} />}<span style={{ flex: 1 }}>{title}</span>{right}</h3>}
+    {title && <h3 style={right ? { flexWrap: 'wrap' } : undefined}>{I && <I size={18} />}<span style={{ flex: 1, minWidth: right ? 150 : undefined }}>{title}</span>{right}</h3>}
     {children}
   </div>
 );
@@ -126,6 +126,16 @@ function naarRechts(el) {
   return r.right - rand < 250;
 }
 
+// Een uitklapmenu onderin het scherm: het schuivende vak net genoeg meeschuiven, zodat alle keuzes te zien zijn (als ref op het menu zetten)
+export const menuInBeeld = (el) => {
+  for (let p = el?.parentElement; p && p !== document.body; p = p.parentElement) {
+    if (!/(auto|scroll)/.test(getComputedStyle(p).overflowY)) continue;
+    const over = el.getBoundingClientRect().bottom + 8 - Math.min(p.getBoundingClientRect().bottom, window.innerHeight);
+    if (over > 0) p.scrollTop += over;
+    return;
+  }
+};
+
 export function MeerMenu({ items, s: klein = true, label = 'Meer', title = 'Meer acties', disabled }) {
   const [open, setOpen] = useState(false);
   const [links, setLinks] = useState(false);
@@ -147,7 +157,7 @@ export function MeerMenu({ items, s: klein = true, label = 'Meer', title = 'Meer
       <Btn s={klein} icon={MoreHorizontal} disabled={disabled} aria-haspopup="menu" aria-expanded={open} title={title}
         onClick={() => { setLinks(!!ref.current && naarRechts(ref.current)); setOpen(!open); }}>{label}</Btn>
       {open && (
-        <div className={`meer-menu${links ? ' links' : ''}`} role="menu">
+        <div ref={menuInBeeld} className={`meer-menu${links ? ' links' : ''}`} role="menu">
           {lijst.map(({ icon: I, label: l, onClick, title: t, v, disabled: uit }) => (
             <button key={l} type="button" role="menuitem" disabled={uit} className={v === 'd' ? 'd' : undefined} title={t}
               onClick={() => { setOpen(false); if (onClick) onClick(); }}>{I && <I size={16} />}<span>{l}</span></button>))}
@@ -190,10 +200,10 @@ export function AllesVink({ ids, value, onChange, label = 'Alles selecteren', st
   }, [aan]);
   if (ids.length < 2) return null;
   return (
-    <label className="allesvink" style={style}>
-      <input ref={ref} type="checkbox" checked={aan === ids.length}
+    <label className="allesvink" style={style} title={label ? undefined : `Alles selecteren${aan > 0 ? ` (${aan} van ${ids.length} gekozen)` : ''}`}>
+      <input ref={ref} type="checkbox" aria-label={label ? undefined : 'Alles selecteren'} checked={aan === ids.length}
         onChange={(e) => onChange(e.target.checked ? [...new Set([...value, ...ids])] : value.filter((v) => !ids.includes(v)))} />
-      {label}{aan > 0 && <span className="hint" style={{ margin: 0 }}>({aan} van {ids.length})</span>}
+      {label}{!!label && aan > 0 && <span className="hint" style={{ margin: 0 }}>({aan} van {ids.length})</span>}
     </label>);
 }
 

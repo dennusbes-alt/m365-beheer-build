@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { startTab } from '../store.jsx';
 import { ExternalLink, KeyRound, Pencil, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import { act, api } from '../api.js';
+import Mislukt from '../Mislukt.jsx';
 import { Msg, openModal, toast } from '../overlays.jsx';
 import { Btn, Card, Check, Chip, Loading, Picker, Tabs } from '../ui.jsx';
 
@@ -22,6 +23,7 @@ function Beleid() {
   const laad = async () => { setD(null); const x = await act('auth.methods', {}); setD(x || { methods: [], fout: true }); };
   useEffect(() => { laad(); }, []);
   if (!d) return <Loading text="Beleid ophalen..." />;
+  if (d.fout) return <Mislukt wat="De inlogmethoden" opnieuw={laad} />;
   const bewerk = async (m) => {
     const r = await openModal((close) => <Bewerk m={m} close={close} />, { wide: true });
     if (r && await act('auth.method.set', { id: m.id, ...r }, { msg: 'Opslaan...' })) laad();
@@ -88,8 +90,10 @@ function Bewerk({ m, close }) {
 
 function Sspr() {
   const [d, setD] = useState(null);
-  useEffect(() => { act('auth.sspr', {}).then((x) => setD(x || {})); }, []);
+  const laad = async () => { setD(null); const x = await act('auth.sspr', {}); setD(x || { fout: true }); };
+  useEffect(() => { laad(); }, []);
   if (!d) return <Loading />;
+  if (d.fout) return <Mislukt wat="De instelling voor wachtwoordherstel" opnieuw={laad} />;
   const zet = async (v) => { const x = await act('auth.sspr', { admins: v }, { busy: true, msg: 'Opslaan...' }); if (x) { setD(x); toast('Opgeslagen.', 'g'); } };
   return (
     <>

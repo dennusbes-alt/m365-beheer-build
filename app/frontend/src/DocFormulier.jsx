@@ -83,6 +83,32 @@ export const FORMULIEREN = {
       { k: 'lijst', l: 'Wijzigingen', f: 'l', p: '04-12-2026 - update naar 2024.2 - Justdata' },
     ] },
   ],
+  // v2.170: proceduresjabloon uit het adviesrapport (werkwijze van Justdata of afspraak met de klant)
+  Procedure: [
+    { k: 'kop', t: 'Procedure', I: Info, u: 'Waar gaat het over en wie is ervoor verantwoordelijk?', v: [
+      { k: 'naam', l: 'Naam van het proces', p: 'bijv. Medewerker uit dienst' },
+      { k: 'doel', l: 'Doel', p: 'bijv. Het account is op tijd dicht en de klant betaalt niet voor licenties die niet meer nodig zijn' },
+      { k: 'eigenaar', l: 'Proceseigenaar', p: 'functie, bijv. Teamleider servicedesk' },
+      { k: 'rollen', l: 'Wie doet wat', f: 'l', p: 'Servicedesk: aanvraag vastleggen en uitvoeren\nDirectie: bestelling goedkeuren' },
+    ] },
+    { k: 'stappen', t: 'Stappen', I: ListOrdered, u: 'Eén handeling per stap, in de volgorde waarin je het doet.', v: [
+      { k: 'stappen', l: 'Stappen', f: 's' },
+    ] },
+    { k: 'vastleggen', t: 'Vastleggen en controleren', I: ClipboardCheck, u: 'Waar leg je het vast, en hoe zie je dat het goed is gegaan?', v: [
+      { k: 'systemen', l: 'Gebruikte systemen', p: 'bijv. Justdata beheer, Autotask, Exact' },
+      { k: 'registratie', l: 'Wat leg je vast', f: 'l', p: 'Uren op het ticket\nAfvinklijst volledig' },
+      { k: 'controle', l: 'Controlepunten', f: 'l', p: 'Alle stappen afgevinkt of n.v.t. met reden' },
+      { k: 'afronding', l: 'Klaar als', f: 'l', p: 'De klant weet dat het klaar is\nEr staan geen acties meer open' },
+    ] },
+    { k: 'afwijking', t: 'Als het anders loopt', I: Wrench, u: 'Wat doe je als een stap niet kan of iets niet klopt?', v: [
+      { k: 'lijst', l: 'Afwijkingen', f: 'l', p: 'Klopt er iets niet: meld het bij Controle > Afwijkingen' },
+    ] },
+    { k: 'beheer', t: 'Beheer van dit document', I: FileText, u: 'Zodat iedereen de juiste versie gebruikt.', v: [
+      { k: 'versie', l: 'Versie en datum', p: 'bijv. 1.0, 4 januari 2027' },
+      { k: 'nakijken', l: 'Opnieuw nakijken', f: 'k', o: ['Elke maand', 'Elk kwartaal', 'Elk half jaar', 'Elk jaar'] },
+      { k: 'akkoord', l: 'Akkoord door', p: 'functie, bijv. directie' },
+    ] },
+  ],
   Handleiding: [
     { k: 'doel', t: 'Doel', I: Info, u: 'Waarvoor is deze handleiding en voor wie?', v: [
       { k: 'doel', l: 'Waarvoor', p: 'bijv. Inloggen op de VPN vanaf thuis' },

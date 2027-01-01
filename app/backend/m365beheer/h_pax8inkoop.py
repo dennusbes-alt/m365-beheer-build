@@ -52,6 +52,13 @@ def _eis(c: Ctx) -> None:
         raise ApiFout('Pax8 is nog niet gekoppeld (Instellingen > Pax8).')
 
 
+def eis_beheer(c: Ctx) -> None:
+    """Aantallen wijzigen, minderen en opzeggen: nooit met de tijdelijke toegang van sales bij een offerte (die is alleen om te bestellen)."""
+    from .h_pax8contract import offer_vergunning
+    if offer_vergunning(c.staat) and not is_pax8_inkoop(c.staat):
+        raise ApiFout(PAX8_INKOOP_MELDING)
+
+
 def mag_bedrijf(staat) -> bool:
     """Pax8-bedrijf aanmaken (geen bestelling): inkoop, sales en directie (ook vanuit Sales en het bedrijfsvenster)."""
     return is_pax8_inkoop(staat) or is_sales(staat) or is_directie(staat)
@@ -135,15 +142,27 @@ def _fout_nl(e: ApiFout) -> str:
 
 
 def _logregel(c: Ctx, soort: str, tekst: str, extra: dict | None = None) -> None:
+    """Gedeeld logboek. Faalt nooit: de actie in Pax8 is dan al gedaan en mag niet als mislukt op het scherm komen (dan bestelt iemand nog eens)."""
+    from .h_afwijkingen import muteer
     naam, _ = _ik(c)
-    with _lock:
-        try:
-            lijst = json.loads(GEDEELD.lees_raw(LOG_SLEUTEL, 0) or '[]')
-        except ValueError:
-            lijst = []
+
+    def erbij(lijst: list) -> None:
         lijst.append({'at': datetime.now().strftime('%Y-%m-%d %H:%M'), 'by': naam, 'kind': soort, 'text': tekst[:500], **(extra or {})})
-        GEDEELD.schrijf_raw(LOG_SLEUTEL, json.dumps(lijst[-500:], separators=(',', ':')))
+        del lijst[:-500]
+    try:
+        muteer(LOG_SLEUTEL, erbij, list)
+    except Exception as e:  # noqa: BLE001
+        log.warning('Pax8-logboek niet bijgewerkt: %s', e)
     c.L(tekst)
+
+
+def _namen() -> dict:
+    """{Pax8-bedrijf: naam} voor de melding na een wijziging; niet te lezen = zonder naam (de wijziging zelf is al gedaan)."""
+    try:
+        return {x['id']: x['name'] for x in _bedrijven_alle()}
+    except ApiFout as e:
+        log.info('Pax8-bedrijven voor de melding: %s', e)
+        return {}
 
 
 # ---------------------------------------------------------------- catalogus
@@ -231,7 +250,7 @@ def px_inkoop_catalogus(c: Ctx, b: dict) -> dict:
         if len(q) >= 2:
             j = P._req('GET', '/products', params={'search': q, 'page': 0, 'size': 100})   # noqa: SLF001
             cat = [{'id': x.get('id'), 'name': x.get('name') or '', 'vendor': x.get('vendorName') or '', 'sku': _sku(x),
-                    'desc': (x.get('shortDescription') or '')[:240], 'commit': bool(x.get('requiresCommitment'))} for x in (j.get('content') or [])]
+                    'desc': (x.get('shortDescription') or '')[:240], 'commit': bool(x.get('requiresCommitment'))} for x in ((j.get('content') or []) if isinstance(j, dict) else [])]
     try:
         af = _afgenomen()
     except ApiFout:
@@ -779,9 +798,13 @@ def auto_koppelen(vers: bool = False) -> dict:
                 nieuw.append({'pax8': x['name'], 'autotask': kand[0]['name'], 'autotaskId': kand[0]['id']})
             else:
                 open_.append({'id': x['id'], 'name': x['name'], 'candidates': [{'id': a['id'], 'name': a['name']} for a in kand[:5]]})
-        if nieuw:
-            P._bewaar(k)   # noqa: SLF001
     if nieuw:
+        def erbij(stand: dict) -> None:   # wat een collega intussen koppelde blijft staan
+            for x in nieuw:
+                pid = k['companies'][str(x['autotaskId'])]
+                if str(x['autotaskId']) not in stand['companies'] and pid not in stand['companies'].values():
+                    stand['companies'][str(x['autotaskId'])] = pid
+        P._wijzig(erbij)   # noqa: SLF001
         log.info('Pax8: %d bedrijven automatisch aan Autotask gekoppeld (%d nog open)', len(nieuw), len(open_))
     _AUTO.update(at=time.time(), result={'linked': nieuw, 'open': open_})
     return _AUTO['result']
@@ -852,6 +875,8 @@ def px_inkoop_bedrijf_voorstel(c: Ctx, b: dict) -> dict:
     at = _at()
     cid = int(b['autotaskCompanyId'])
     co = at.req('GET', f'Companies/{cid}').get('item') or {}
+    if not co:
+        raise ApiFout('Dit bedrijf is niet gevonden in Autotask. Vul de gegevens hieronder zelf in.')
     try:
         cts = at.query('Contacts', [{'op': 'eq', 'field': 'companyID', 'value': cid}, {'op': 'eq', 'field': 'isActive', 'value': 1}], limiet=200)
     except (ApiFout, AttributeError, TypeError):
@@ -879,18 +904,17 @@ def px_inkoop_bedrijf_stand(c: Ctx, b: dict) -> dict:
         from .h_rmm import zelfde_naam
         x = next((y for y in bedr if zelfde_naam(y['name'], str(b['name']))), None)
         if x:
-            return {'allowed': True, 'linked': None, 'match': x}
-    return {'allowed': True, 'linked': x}
+            return {'allowed': True, 'linked': None, 'match': x, 'canOrder': is_pax8_inkoop(c.staat)}
+    return {'allowed': True, 'linked': x, 'canOrder': is_pax8_inkoop(c.staat)}
 
 
 @api('px.inkoop.bedrijf.koppel')
 def px_inkoop_bedrijf_koppel(c: Ctx, b: dict) -> dict:
     """{autotaskCompanyId, pax8Id}: bestaand Pax8-bedrijf aan het Autotask-bedrijf koppelen."""
     _eis_bedrijf(c)
-    with P._lock:   # noqa: SLF001
-        k = P._koppeling(True)   # noqa: SLF001
-        k['companies'][str(int(b['autotaskCompanyId']))] = str(b['pax8Id'])
-        P._bewaar(k)   # noqa: SLF001
+    if not b.get('pax8Id') or b.get('autotaskCompanyId') in (None, ''):
+        raise ApiFout('Kies het Pax8-bedrijf en het Autotask-bedrijf.')
+    P.koppel_bedrijf(b['autotaskCompanyId'], b['pax8Id'])
     return {'ok': True}
 
 
@@ -981,10 +1005,7 @@ def px_inkoop_bedrijf_nieuw(c: Ctx, b: dict) -> dict:
         bestaand = _bedrijf_met_domein(body['website'])
         if bestaand and str(bestaand.get('status')) != 'Deleted':
             if b.get('autotaskCompanyId') not in (None, ''):
-                with P._lock:   # noqa: SLF001
-                    k = P._koppeling(True)   # noqa: SLF001
-                    k['companies'][str(int(b['autotaskCompanyId']))] = str(bestaand['id'])
-                    P._bewaar(k)   # noqa: SLF001
+                P.koppel_bedrijf(b['autotaskCompanyId'], bestaand['id'])
             _logregel(c, 'bedrijf', f"Pax8: {body['name']} bestond al in Pax8 als {bestaand['name']}; gekoppeld.", {'companyId': bestaand['id']})
             return {'id': bestaand['id'], 'status': bestaand.get('status') or '', 'name': bestaand['name'], 'existing': True}
         if bestaand:
@@ -993,10 +1014,7 @@ def px_inkoop_bedrijf_nieuw(c: Ctx, b: dict) -> dict:
         raise ApiFout(f"Het websiteadres {body['website']} staat al in Pax8 (bij een bedrijf dat de app niet kan zien). Vul een ander websiteadres in of vraag Pax8 support welk bedrijf het is.") from e
     pid = r.get('id')
     if pid and b.get('autotaskCompanyId') not in (None, ''):
-        with P._lock:   # noqa: SLF001
-            k = P._koppeling(True)   # noqa: SLF001
-            k['companies'][str(int(b['autotaskCompanyId']))] = str(pid)
-            P._bewaar(k)   # noqa: SLF001
+        P.koppel_bedrijf(b['autotaskCompanyId'], pid)
     _C.pop('bedr', None)
     P._CACHE.pop('bedrijven', None)   # noqa: SLF001
     _logregel(c, 'bedrijf', f"Pax8: bedrijf {body['name']} aangemaakt ({r.get('status') or 'status onbekend'}).", {'companyId': pid})
@@ -1066,6 +1084,8 @@ def px_inkoop_bestel(c: Ctx, b: dict) -> dict:
     rid = str(b.get('requestId') or '')
     if rid:   # audit C4: zelfde controle als bij ophogen/opzeggen, en vastgehouden tot de bestelling klaar is (ook bij twee collega's tegelijk)
         _aanvraag_reserveer(rid, _ik(c)[0])
+    onzeker = False
+    begin = datetime.now(timezone.utc)
     try:
         try:
             P._req('POST', '/orders', params={'isMock': 'true'}, body=body)   # noqa: SLF001
@@ -1074,9 +1094,17 @@ def px_inkoop_bestel(c: Ctx, b: dict) -> dict:
         try:
             r = P._req('POST', '/orders', body=body) or {}   # noqa: SLF001
         except ApiFout as e:
-            raise ApiFout(f'Niet besteld: {_fout(e)}') from e
+            if not isinstance(e, P.GeenAntwoord) and e.status < 500:
+                raise ApiFout(f'Niet besteld: {_fout(e)}') from e
+            r = _bestelling_terugzoeken(body, begin)   # geen antwoord: staat hij er toch, dan is het gewoon gelukt
+            if not r:
+                onzeker = True
+                klant = str(b.get('companyName') or '')
+                _logregel(c, 'bestelling', f'Pax8: bestelling voor {klant} zonder antwoord van Pax8; niet zeker of hij geplaatst is.', {'companyId': body['companyId'], 'company': klant})
+                raise ApiFout('Pax8 gaf geen antwoord op de bestelling. Het is niet zeker of hij geplaatst is: kijk eerst bij Bestelhistorie (Vernieuwen) of in Pax8. '
+                              'Bestel pas opnieuw als hij daar over een paar minuten niet staat, anders krijgt de klant dubbele licenties.') from e
     except Exception:
-        if rid:
+        if rid and not onzeker:   # onzeker: de aanvraag blijft 10 minuten vastgehouden
             _aanvraag_los(rid)
         raise
     P._log_velden('order', r)   # noqa: SLF001
@@ -1109,11 +1137,37 @@ def px_inkoop_bestel(c: Ctx, b: dict) -> dict:
                              {'ticketId': b.get('ticketId'), 'ticketNumber': b.get('ticketNumber')}, door=naam_ik, bron='pax8-bestelling')
     klaar = bool(contract) and 'niet aangepast' not in contract
     if aanvraag and klaar:   # contract al bijgewerkt: afronden in Licenties past het niet nog eens aan (audit C9)
-        aanvraag = _aanvraag_bijwerken(c, rid, oid, wat, contract) or aanvraag
+        try:
+            aanvraag = _aanvraag_bijwerken(c, rid, oid, wat, contract) or aanvraag
+        except ApiFout as e:
+            log.warning('Pax8: contract bij aanvraag %s niet vastgelegd: %s', rid, e)
+            contract += ' Let op: dit staat nog niet bij de licentieaanvraag. Kies bij het afronden daarvan geen dienst of pakket, anders komt het er dubbel op.'
     _ticket_notitie(b, 'Besteld in Pax8', f"Besteld in Pax8 voor {klant}: {wat}." + (f" Bestelnummer {oid}." if oid else '') + (f"\n{contract}" if contract else ''))
     if contract:
         c.L(contract)
     return {'orderId': oid, 'what': wat, 'contract': contract, 'contractDone': klaar, 'request': aanvraag, 'ticketId': b.get('ticketId') or None}
+
+
+def _bestelling_terugzoeken(body: dict, begin: datetime) -> dict:
+    """De bestelling die net zonder antwoord bleef opzoeken: zelfde klant, zelfde producten en aantallen, geplaatst na `begin`. Niet gevonden = {}."""
+    zelfde = lambda regels: sorted((str(x.get('productId')), int(float(x.get('quantity') or 0))) for x in regels or [])   # noqa: E731
+    for i in range(3):
+        time.sleep(3)
+        try:
+            j = P._req('GET', '/orders', params={'companyId': body['companyId'], 'page': 0, 'size': 50, 'sort': 'createdDate,desc'})   # noqa: SLF001
+        except ApiFout as e:
+            log.info('Pax8: bestelling terugzoeken: %s', e)
+            continue
+        for o in (j.get('content') or []) if isinstance(j, dict) else []:
+            try:
+                op = datetime.fromisoformat(str(o.get('createdDate') or '').replace('Z', '+00:00'))
+            except ValueError:
+                continue
+            op = op if op.tzinfo else op.replace(tzinfo=timezone.utc)
+            if str(o.get('companyId')) == body['companyId'] and op >= begin - timedelta(minutes=2) and zelfde(o.get('lineItems')) == zelfde(body['lineItems']):
+                log.info('Pax8: bestelling zonder antwoord staat er toch (%s)', o.get('id'))
+                return o
+    return {}
 
 
 def _ticket_notitie(b: dict, titel: str, tekst: str) -> None:
@@ -1146,44 +1200,65 @@ def _bezig(o: dict) -> bool:
 def _aanvraag_reserveer(rid: str, wie: str) -> None:
     """audit C4: de aanvraag vasthouden zolang de bestelling loopt; een tweede klik (of een collega) krijgt een melding."""
     from . import h_licenties as L
-    with L._lock:   # noqa: SLF001
-        lijst = L._stand(True)   # noqa: SLF001
+
+    def doe(lijst: list) -> None:
         o = next((x for x in lijst if x.get('id') == rid), None)
         if not o or o.get('status') == 'afgerond' or o.get('pax8Order'):
             raise ApiFout('Deze aanvraag is al besteld of ingetrokken (misschien door een collega). Vernieuw de lijst.')
         if _bezig(o):
             raise ApiFout(f"Deze aanvraag wordt nu in Pax8 besteld door {o['pax8Busy'].get('by') or 'een collega'}. Vernieuw de lijst over een minuut.")
         o['pax8Busy'] = {'ts': time.time(), 'by': wie}
-        L._bewaar(lijst)   # noqa: SLF001
+    L._wijzig(doe)   # noqa: SLF001
+
 
 def _aanvraag_los(rid: str) -> None:
     from . import h_licenties as L
     try:
-        with L._lock:   # noqa: SLF001
-            lijst = L._stand(True)   # noqa: SLF001
-            o = next((x for x in lijst if x.get('id') == rid), None)
-            if o and o.pop('pax8Busy', None) is not None:
-                L._bewaar(lijst)   # noqa: SLF001
+        L._wijzig(lambda lijst: [x.pop('pax8Busy', None) for x in lijst if x.get('id') == rid])   # noqa: SLF001
     except Exception as e:  # noqa: BLE001 - vervalt na 10 minuten vanzelf
         log.info('Pax8: aanvraag %s vrijgeven: %s', rid, e)
 
 
-def _aanvraag_bijwerken(c: Ctx, rid: str, oid: str, wat: str, contract: str = '') -> str:
+def _aanvraag_bijwerken(c: Ctx, rid: str, oid: str, wat: str, contract: str = '', meer: bool = False) -> str:
     from . import h_licenties as L
     naam, _ = _ik(c)
-    with L._lock:   # noqa: SLF001
-        lijst = L._stand(True)   # noqa: SLF001
+
+    def doe(lijst: list) -> str:
+        nonlocal wat, contract
+        wat, contract = wat0, contract0   # bij opnieuw proberen (een collega was net eerder) weer van voren af aan
         o = next((x for x in lijst if x.get('id') == rid), None)
         if not o:
             return ''
+        if meer:   # er volgt nog een abonnement voor deze aanvraag: onthouden, de aanvraag is nog niet klaar
+            o['pax8Deels'] = [*(o.get('pax8Deels') or []), {'what': wat, 'contract': contract}]
+            return rid
+        eerder = o.pop('pax8Deels', None) or []
+        if eerder:
+            wat = ' '.join([*(y['what'] for y in eerder), wat])
+            contract = ' '.join([*(y['contract'] for y in eerder if y['contract']), contract]).strip()
         o['pax8Order'] = {'id': oid, 'at': datetime.now().strftime('%Y-%m-%d %H:%M'), 'by': naam, 'what': wat}
         o.pop('pax8Busy', None)
         if contract and 'niet aangepast' not in contract:   # contract al bijgewerkt bij het bestellen: lic.afronden doet het niet nog eens
             o['pax8Contract'] = contract
         if o.get('status') == 'open':
             o.update(status='opgepakt', pickedBy=naam, pickedAt=datetime.now().strftime('%Y-%m-%d %H:%M'))
-        L._bewaar(lijst)   # noqa: SLF001
-    return rid
+        return rid
+    wat0, contract0 = wat, contract
+    return L._wijzig(doe)   # noqa: SLF001
+
+
+AANVRAAG_LET_OP = 'Let op: dit is in Pax8 gelukt, maar de licentieaanvraag kon niet worden bijgewerkt. Voer de aanvraag niet nog eens uit.'
+
+
+def _aanvraag_na(c: Ctx, rid: str, wat: str, contract: str = '', meer: bool = False) -> str:
+    """De aanvraag bijwerken na een gelukte wijziging in Pax8. Lukt dat niet, dan een waarschuwing en geen fout (anders gaat iemand het
+    opnieuw doen)."""
+    try:
+        _aanvraag_bijwerken(c, rid, '', wat, contract, meer)
+        return ''
+    except ApiFout as e:
+        log.warning('Pax8: aanvraag %s niet bijgewerkt: %s', rid, e)
+        return AANVRAAG_LET_OP
 
 
 # ---------------------------------------------------------------- abonnementen
@@ -1201,8 +1276,9 @@ def _sub(x: dict, namen: dict) -> dict:
 
 
 def _binnen_7_dagen(x: dict) -> bool:
-    """Microsoft NCE: binnen 7 dagen na bestellen of verlengen mag minderen/opzeggen nog (globaal: laatste wijziging of start)."""
-    for veld in ('startDate', 'updatedDate', 'billingStart', '_verlengd'):
+    """Microsoft NCE: binnen 7 dagen na bestellen of verlengen mag minderen/opzeggen nog (start of begin van de lopende termijn;
+    een gewone wijziging in Pax8 of de factuurdatum opent het venster niet opnieuw)."""
+    for veld in ('startDate', '_verlengd'):
         s = str(x.get(veld) or '')[:10] if veld != '_verlengd' else P.laatste_verlenging(x)
         try:
             if s and date.today() - date.fromisoformat(s) <= timedelta(days=7):
@@ -1235,9 +1311,10 @@ def _sub_vers(sid: str) -> dict:
 
 @api('px.inkoop.wijzig')
 def px_inkoop_wijzig(c: Ctx, b: dict) -> dict:
-    """{id, quantity | delta, requestId?}: aantal van een abonnement aanpassen (direct; Pax8 kent geen wijziging in de toekomst).
+    """{id, quantity | delta, requestId?, requestMore?: er volgen nog abonnementen voor dezelfde aanvraag}: aantal van een abonnement aanpassen (direct; Pax8 kent geen wijziging in de toekomst).
     delta (bijv. 1) telt op bij het aantal dat Pax8 nu geeft: zo overschrijf je nooit een wijziging van een collega."""
     _eis(c)
+    eis_beheer(c)
     sid = str(b['id'])
     if b.get('requestId'):
         _aanvraag_vrij(str(b['requestId']))
@@ -1250,11 +1327,13 @@ def px_inkoop_wijzig(c: Ctx, b: dict) -> dict:
     try:
         r = P._req('PUT', f'/subscriptions/{sid}', body={'quantity': nieuw}) or {}   # noqa: SLF001
     except ApiFout as e:
-        raise ApiFout(_fout(e)) from e
+        r = {}
+        if 0 < e.status < 500 or nieuw == int(float(oud.get('quantity') or 0)) or int(float(_sub_vers(sid).get('quantity') or 0)) != nieuw:   # geen antwoord, maar wel gewijzigd = gelukt
+            raise ApiFout(_fout(e)) from e
     _C.pop('subs', None)
     P._CACHE.pop('abo_alle', None)   # noqa: SLF001
     P._CACHE.pop(('abo', oud.get('companyId')), None)   # noqa: SLF001
-    namen = {x['id']: x['name'] for x in _bedrijven_alle()}
+    namen = _namen()
     klant = namen.get(oud.get('companyId'), '')
     tekst = f"Pax8: {oud.get('productName') or 'abonnement'} bij {klant} van {int(float(oud.get('quantity') or 0))} naar {nieuw}."
     from .h_pax8contract import verwerken
@@ -1267,7 +1346,7 @@ def px_inkoop_wijzig(c: Ctx, b: dict) -> dict:
     _logregel(c, 'wijziging', tekst, {'subscriptionId': sid, 'companyId': oud.get('companyId'), 'company': klant, 'from': oud.get('quantity'), 'to': nieuw})
     _ticket_notitie(b, 'Pax8-abonnement aangepast', tekst)
     if b.get('requestId'):
-        _aanvraag_bijwerken(c, str(b['requestId']), '', tekst, contract)
+        tekst = ' '.join(x for x in (tekst, _aanvraag_na(c, str(b['requestId']), tekst, contract, bool(b.get('requestMore')))) if x)
     return {'subscription': _sub({**oud, **r}, namen), 'what': tekst, 'contract': contract}
 
 
@@ -1275,12 +1354,15 @@ def px_inkoop_wijzig(c: Ctx, b: dict) -> dict:
 def px_inkoop_opzeggen(c: Ctx, b: dict) -> dict:
     """{id, when: 'nu'|'einde'|'JJJJ-MM-DD', confirm}: abonnement opzeggen (DELETE, optioneel met cancelDate)."""
     _eis(c)
+    eis_beheer(c)
     if not b.get('confirm'):
         raise ApiFout('Bevestig het opzeggen.')
     sid = str(b['id'])
     oud = _sub_vers(sid)
     if P.loopt_af(oud):
         raise ApiFout(f"Dit abonnement is al opgezegd en loopt af op {'-'.join(reversed(P.loopt_af(oud).split('-')))}.")
+    if str(oud.get('status') or '') in ('Cancelled', 'Converted'):   # tweede klik of een collega: niet nog eens van het contract af
+        raise ApiFout('Dit abonnement is al opgezegd en gestopt in Pax8.')
     wanneer = str(b.get('when') or 'nu')
     params = None
     if wanneer == 'einde':
@@ -1297,22 +1379,26 @@ def px_inkoop_opzeggen(c: Ctx, b: dict) -> dict:
             d = date.fromisoformat(wanneer[:10])
         except ValueError as e:
             raise ApiFout('Ongeldige datum.') from e
+        if d < date.today():
+            raise ApiFout('Die datum is al geweest. Kies vandaag of later, of Per direct.')
         params = {'cancelDate': datetime(d.year, d.month, d.day, tzinfo=timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}
     try:
         P._req('DELETE', f'/subscriptions/{sid}', params=params)   # noqa: SLF001
-    except ApiFout as e:
-        raise ApiFout(_fout(e)) from e
-    bevestigd, pax8_eind = _opzegging_controleren(sid, wanneer)
+    except ApiFout as e:   # na een time-out probeert de app het nog eens; een weigering kan dan betekenen dat de eerste poging gelukt was
+        if not _opzegging_controleren(sid, wanneer, 1, str(oud.get('endDate') or '')[:10])[0]:
+            raise ApiFout(_fout(e)) from e
+    eind_vooraf = str(oud.get('endDate') or '')[:10]
+    bevestigd, pax8_eind = _opzegging_controleren(sid, wanneer, vooraf=eind_vooraf)
     _C.pop('subs', None)
     P._CACHE.pop('abo_alle', None)   # noqa: SLF001
     P._CACHE.pop(('abo', oud.get('companyId')), None)   # noqa: SLF001
-    namen = {x['id']: x['name'] for x in _bedrijven_alle()}
+    namen = _namen()
     klant = namen.get(oud.get('companyId'), '')
     tekst = (f"Pax8: {oud.get('productName') or 'abonnement'} ({int(float(oud.get('quantity') or 0))}) bij {klant} opgezegd "
              f"{'per direct' if wanneer == 'nu' else 'per ' + '-'.join(reversed(wanneer[:10].split('-')))}.")
     tekst += (f" Gecontroleerd in Pax8: {'stopt' if wanneer == 'nu' else 'loopt af op'} {'-'.join(reversed(pax8_eind.split('-'))) if pax8_eind else 'vandaag'}."
               if bevestigd else ' LET OP: Pax8 liet de opzegging nog niet zien; de app controleert het opnieuw (Pax8 > Abonnementen > Loopt af).')
-    _opzegging_bewaren(oud, klant, wanneer, bevestigd, pax8_eind, b.get('ticketId'), _ik(c)[0])
+    _opzegging_bewaren(oud, klant, wanneer, bevestigd, pax8_eind, b.get('ticketId'), _ik(c)[0], eind_vooraf)
     from .h_pax8contract import verwerken
     naam_ik, _ = _ik(c)
     contract = verwerken(str(oud.get('companyId') or ''), [{'productId': oud.get('productId'), 'productName': oud.get('productName'), 'term': P.sub_termijn(oud),
@@ -1328,9 +1414,9 @@ def px_inkoop_opzeggen(c: Ctx, b: dict) -> dict:
 OPZEG_SLEUTEL = 'pax8-opzeggingen'   # opzeggingen via de app, met de controle in Pax8
 
 
-def _opzegging_controleren(sid: str, wanneer: str, pogingen: int = 4) -> tuple[bool, str]:
+def _opzegging_controleren(sid: str, wanneer: str, pogingen: int = 4, vooraf: str = '') -> tuple[bool, str]:
     """Na DELETE (Pax8 antwoordt alleen 204): lees het abonnement terug. Bevestigd = opgezegd (Cancelled/PendingCancel) of een einddatum
-    (endDate) op de gevraagde dag. Geeft (bevestigd, einddatum volgens Pax8)."""
+    (endDate) op de gevraagde dag. Een einddatum die er voor het opzeggen al stond (vooraf) bewijst niets bij 'per direct'. Geeft (bevestigd, einddatum volgens Pax8)."""
     for i in range(pogingen):
         try:
             x = _sub_vers(sid)
@@ -1340,7 +1426,7 @@ def _opzegging_controleren(sid: str, wanneer: str, pogingen: int = 4) -> tuple[b
         e = str(x.get('endDate') or '')[:10]
         if st == 'Cancelled' or (wanneer == 'nu' and st == 'PendingCancel'):
             return True, e
-        if e and (wanneer == 'nu' or _dagen_verschil(e, wanneer[:10]) <= 1 or st == 'PendingCancel'):
+        if e and ((wanneer == 'nu' and e != vooraf) or (wanneer != 'nu' and _dagen_verschil(e, wanneer[:10]) <= 1) or st == 'PendingCancel'):
             return True, e
         if i < pogingen - 1:
             time.sleep(1.5)
@@ -1355,13 +1441,13 @@ def _dagen_verschil(a: str, b: str) -> int:
         return 99
 
 
-def _opzegging_bewaren(oud: dict, klant: str, wanneer: str, bevestigd: bool, eind: str, ticket, door: str) -> None:
+def _opzegging_bewaren(oud: dict, klant: str, wanneer: str, bevestigd: bool, eind: str, ticket, door: str, vooraf: str = '') -> None:
     try:
         with _lock:
             lijst = json.loads(GEDEELD.lees_raw(OPZEG_SLEUTEL, 0) or '[]')
             lijst.append({'id': str(oud.get('id')), 'companyId': oud.get('companyId'), 'company': klant, 'product': oud.get('productName') or '',
                           'qty': int(float(oud.get('quantity') or 0)), 'date': wanneer[:10] if wanneer != 'nu' else date.today().isoformat(),
-                          'confirmed': bevestigd, 'pax8End': eind, 'by': door, 'ticketId': ticket or None, 'at': datetime.now().strftime('%Y-%m-%d %H:%M')})
+                          'confirmed': bevestigd, 'pax8End': eind, 'now': wanneer == 'nu', 'before': vooraf, 'by': door, 'ticketId': ticket or None, 'at': datetime.now().strftime('%Y-%m-%d %H:%M')})
             GEDEELD.schrijf_raw(OPZEG_SLEUTEL, json.dumps(lijst[-400:]))
     except Exception as e:   # noqa: BLE001
         log.info('Pax8-opzegging bewaren: %s', e)
@@ -1379,7 +1465,7 @@ def opzeggingen_nacontroleren() -> int:
     n = 0
     uit = {}
     for x in open_[-30:]:
-        ok, e = _opzegging_controleren(x['id'], x.get('date') or 'nu', 1)
+        ok, e = _opzegging_controleren(x['id'], 'nu' if x.get('now') else x.get('date') or 'nu', 1, x.get('before') or '')
         uit[(x['id'], x.get('at'))] = (ok, e)
         n += ok
     with _lock:
@@ -1559,6 +1645,8 @@ def _looptijd(x: dict, term: str) -> str:
     """Verbintenis van een abonnement: maand, 1j, 2j, 3j of geen (eenmalig/proef)."""
     ct = x.get('commitmentTerm')
     tekst = str((ct.get('term') or ct.get('name') or '') if isinstance(ct, dict) else (ct or '')).lower()
+    if not tekst and ':' in term:   # echte API: de verbintenis staat in 'commitment'; sub_termijn heeft hem dan al bepaald ('monthly:3-year')
+        tekst = term.split(':', 1)[1]
     maanden = (ct.get('termInMonths') if isinstance(ct, dict) else None) or 0
     try:
         maanden = int(maanden)

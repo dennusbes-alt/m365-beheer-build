@@ -21,7 +21,7 @@ from datetime import datetime
 
 from .clients import ApiFout
 from .context import Ctx, api
-from .h_backup import GEDEELD, _zet_auth
+from .h_backup import GEDEELD, _zet_auth, wijzig_vers
 from .rechten import is_directie
 
 log = logging.getLogger('m365beheer')
@@ -127,9 +127,7 @@ def dienst_voor(at, key: str) -> int:
     except ApiFout as e:
         log.info('Prijzen IPOne-dienst %s: %s', naam, e)
     with _lock:
-        k = json.loads(GEDEELD.lees_raw('ipone-koppeling', 0) or '{}')
-        k[key] = int(sid)
-        GEDEELD.schrijf_raw('ipone-koppeling', json.dumps(k))
+        wijzig_vers('ipone-koppeling', lambda k: k.__setitem__(key, int(sid)), g=GEDEELD)
     return int(sid)
 
 
@@ -228,20 +226,19 @@ def tel_product_set(c: Ctx, b: dict) -> dict:
         raise ApiFout('Vul de productnaam in zoals hij op de IPOne-factuur staat.')
     groep = 'Mobiel' if b.get('group') == 'Mobiel' else 'Telefonie'
     key = str(b.get('key') or '').strip() or 'EIGEN_' + re.sub(r'[^A-Za-z0-9]+', '_', naam)[:40].upper()
-    w = {'name': naam[:140], 'group': groep, 'cost': round(float(b.get('cost') or 0), 2), 'price': round(float(b.get('price') or 0), 2), 'hidden': bool(b.get('hidden'))}
+    w = {'name': naam[:140], 'group': groep, 'cost': _bedrag(b.get('cost'), 'de inkoop'), 'price': _bedrag(b.get('price'), 'de verkoop'), 'hidden': bool(b.get('hidden'))}
     with _lock:
-        e = json.loads(GEDEELD.lees_raw('ipone-catalogus', 0) or '{}')
-        e.setdefault('products', {})[key] = w
-        GEDEELD.schrijf_raw('ipone-catalogus', json.dumps(e))
-    sid = _koppeling().get(key)
+        wijzig_vers('ipone-catalogus', lambda e: e.setdefault('products', {}).__setitem__(key, w), g=GEDEELD)
+    sid, fout = _koppeling().get(key), ''
     if sid:
         try:
             at = A._at()
             at.req('PATCH', 'Services', {'id': int(sid), 'name': dienstnaam(w), 'unitCost': w['cost'], 'unitPrice': w['price']})
         except ApiFout as ex:
             log.info('IPOne-dienst bijwerken: %s', ex)
-    c.L(f"IPOne-product opgeslagen: {naam}.")
-    return {'key': key}
+            fout = f'Het product is opgeslagen, maar de dienst in Autotask is niet bijgewerkt: {str(ex)[:200]}'
+    c.L(f"IPOne-product opgeslagen: {naam}." + (' De dienst in Autotask is niet bijgewerkt.' if fout else ''))
+    return {'key': key, 'error': fout}
 
 
 def _getal(s) -> float:
@@ -249,6 +246,16 @@ def _getal(s) -> float:
     if not s:
         return 0.0
     return float(s.replace('.', '').replace(',', '.')) if ',' in s else float(s)
+
+
+def _bedrag(s, waarvan: str, laagst: float = 0) -> float:
+    try:
+        n = round(_getal(s), 2)
+    except ValueError:
+        n = float('nan')
+    if not laagst <= n < 100000:   # ook nan en oneindig
+        raise ApiFout(f'Het bedrag van {waarvan} klopt niet: {str(s)[:40]}. Er is niets gewijzigd.')
+    return n
 
 
 @api('tel.inlezen')
@@ -277,11 +284,14 @@ def tel_inlezen(c: Ctx, b: dict) -> dict:
         if not inkoop and key not in bekend:
             continue   # verkoopfactuur kent geen productgroep: alleen bestaande producten bijwerken
         t = tel.setdefault(key, {'name': str(r.get('artikelnaam') or key).strip(), 'group': r.get('productgroep') or (bekend.get(key) or {}).get('group'), 'p': {}})
-        p = round(_getal(r.get('stukprijs')), 2)
+        p = _bedrag(r.get('stukprijs'), t['name'], -100000)   # creditregels mogen
         t['p'][p] = t['p'].get(p, 0) + 1
-    nieuw = gewijzigd = 0
-    with _lock:
-        e = json.loads(GEDEELD.lees_raw('ipone-catalogus', 0) or '{}')
+    if not tel:   # bijvoorbeeld alleen verbruik: dan niet de afname per klant leegmaken
+        raise ApiFout('In dit bestand staan geen maandelijkse regels voor telefonie. Er is niets gewijzigd.')
+    import_ = {'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'name': str(b.get('name') or '')[:120], 'kind': 'inkoop' if inkoop else 'verkoop', 'products': len(tel)}
+
+    def bijwerken(e: dict) -> dict:
+        nieuw = gewijzigd = 0
         prods = e.setdefault('products', {})
         for key, t in tel.items():
             prijs = max(t['p'].items(), key=lambda kv: kv[1])[0]
@@ -295,16 +305,17 @@ def tel_inlezen(c: Ctx, b: dict) -> dict:
                 w[veld] = prijs
                 gewijzigd += key in bekend
             prods[key] = w
+        e['import'] = {**import_, 'new': nieuw, 'changed': gewijzigd}
+        return e['import']
+    with _lock:
         if not inkoop:   # verkoopfactuur: per klant wat hij afneemt (voor het voorstel bij aanvragen); alleen in de gedeelde opslag
             per_klant: dict = {}
             for r in rijen:
                 key = str(r.get('artikelnummer') or '').strip()
                 if r.get('Factuurtype') in ('PERIODIC', 'PERIODICFIRST') and key in tel and r.get('klantnaam'):
                     k_ = per_klant.setdefault(str(r['klantnaam']).strip(), {})
-                    k_[key] = k_.get(key, 0) + max(1, int(round(_getal(r.get('aantal')) or 1)))
+                    k_[key] = k_.get(key, 0) + max(1, int(round(_bedrag(r.get('aantal'), f'het aantal {key}', -100000) or 1)))
             GEDEELD.schrijf_raw('ipone-klanten', json.dumps({'at': datetime.now().strftime('%d-%m-%Y'), 'customers': per_klant}))
-        e['import'] = {'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'name': str(b.get('name') or '')[:120], 'kind': 'inkoop' if inkoop else 'verkoop',
-                       'products': len(tel), 'new': nieuw, 'changed': gewijzigd}
-        GEDEELD.schrijf_raw('ipone-catalogus', json.dumps(e))
-    c.L(f"IPOne-{'inkoop' if inkoop else 'verkoop'}factuur ingelezen: {len(tel)} producten, {nieuw} nieuw, {gewijzigd} prijs gewijzigd.")
-    return e['import']
+        r = wijzig_vers('ipone-catalogus', bijwerken, g=GEDEELD)
+    c.L(f"IPOne-{'inkoop' if inkoop else 'verkoop'}factuur ingelezen: {len(tel)} producten, {r['new']} nieuw, {r['changed']} prijs gewijzigd.")
+    return r

@@ -87,7 +87,8 @@ def _labels(c) -> dict:
     r = parallel({'label': lambda: ip.run('Get-Label'), 'pol': lambda: ip.run('Get-LabelPolicy')})
     if isinstance(r['label'], Exception):
         raise r['label']
-    return {'label': r['label'] or [], 'pol': [] if isinstance(r['pol'], Exception) else r['pol'] or []}
+    from .h_labeluitleg import niet_overgenomen
+    return {'label': r['label'] or [], 'pol': [] if isinstance(r['pol'], Exception) else r['pol'] or [], 'mis': niet_overgenomen(c.tid)}
 
 
 def _teams(c) -> list[dict]:
@@ -560,6 +561,8 @@ def _groep_verloop(f):
 def _groep_verloop_zet(c, k):
     v = k.get('v') or {}
     dagen = int(v.get('groep_verloop') or 0)
+    if 0 < dagen < 30:
+        raise ApiFout(f'Microsoft laat groepen op zijn vroegst na 30 dagen verlopen; gekozen is {dagen}. Kies bij de keuzes 30 dagen of meer, of 0 voor niet laten verlopen.')
     p = c.g.all('/groupLifecyclePolicies')
     mail = str(v.get('groep_verloop_mail') or '').strip()
     body = {'groupLifetimeInDays': dagen, 'managedGroupTypes': 'All', 'alternateNotificationEmails': mail}
@@ -802,10 +805,11 @@ def _firewall_zet(c, k):
     v = k.get('v') or {}
     inst = []
     for p, _n in FW_PROFIELEN:
-        inst.append(KS._keuze(_FW + p + '_enablefirewall', '_true'))
-        inst.append(KS._keuze(_FW + p + '_defaultinboundaction', '_1' if v.get('fw_inkomend', True) else '_0'))
-        inst.append(KS._keuze(_FW + p + '_defaultoutboundaction', '_0'))
-        inst.append(KS._keuze(_FW + p + '_disableinboundnotifications', '_false' if v.get('fw_meldingen') else '_true'))
+        # in de instellingencatalogus horen deze drie ONDER 'firewall aan'; los ernaast weigert Microsoft het profiel
+        inst.append(KS._keuze(_FW + p + '_enablefirewall', '_true', [
+            KS._keuze(_FW + p + '_defaultinboundaction', '_1' if v.get('fw_inkomend', True) else '_0'),
+            KS._keuze(_FW + p + '_defaultoutboundaction', '_0'),
+            KS._keuze(_FW + p + '_disableinboundnotifications', '_false' if v.get('fw_meldingen') else '_true')]))
     hoe = _catalogus_zet(c, FW_NAAM, _catalogus_body(FW_NAAM, inst))
     return f"Firewallbeleid {hoe}: aan voor domein, privé en openbaar; inkomend {'geblokkeerd' if v.get('fw_inkomend', True) else 'toegestaan'}, uitgaand toegestaan."
 
@@ -899,6 +903,11 @@ def _labels_meet(f):
         return 'onbekend', 'De gevoeligheidslabels konden niet worden gelezen.'
     lab = [x for x in d['label'] if isinstance(x, dict)]
     pol = [x for x in d['pol'] if isinstance(x, dict)]
+    from .h_labelsm365 import nog_mis
+    half = {str(x.get('DisplayName') or x.get('Name') or ''): nog_mis(x, (d.get('mis') or {}).get(str(x.get('Guid') or '').lower()) or []) for x in lab}
+    half = {n: m for n, m in half.items() if m}
+    if lab and pol and half:
+        return 'afwijking', f'{len(lab)} gevoeligheidslabels gepubliceerd, maar niet alles is overgenomen. ' + ' '.join(f"Bij '{n}': {'; '.join(m)}." for n, m in half.items())
     if lab and pol:
         return 'ok', f'{len(lab)} gevoeligheidslabel{"s" if len(lab) != 1 else ""}, gepubliceerd in {len(pol)} labelbeleid.'
     if lab:
@@ -1106,7 +1115,7 @@ ONDERWERPEN: list[dict] = [
        ('th_groep_verloop', lambda v: int(v.get('groep_verloop') or 0) > 0)],
       [V('teams_min_eigenaren', 'Minimaal aantal eigenaren per Team', 'int', 2, '', unit='eigenaren', min=1, max=5),
        V('groep_verloop', 'Ongebruikte groepen en Teams laten verlopen na', 'int', 0,
-         '0 = niet laten verlopen. Eigenaren krijgen 30, 15 en 1 dag(en) vooraf een mail; actieve Teams worden vanzelf verlengd.', unit='dagen', min=0, max=1095),
+         '0 = niet laten verlopen, anders minimaal 30. Eigenaren krijgen 30, 15 en 1 dag(en) vooraf een mail; actieve Teams worden vanzelf verlengd.', unit='dagen', min=0, max=1095),
        V('groep_verloop_mail', 'Mailadres voor verlopen groepen zonder eigenaar', 'text', '', 'Bijvoorbeeld het servicedeskadres.', als='groep_verloop')],
       [H('teams_extern', 'Externe toegang en gasttoegang in Teams', 'Externe toegang (chatten met andere organisaties) en gasttoegang ingesteld volgens afspraak: {teams_extern}.',
          'Teams-beheercentrum > Gebruikers > Externe toegang en Gasttoegang', 'teams_extern'),

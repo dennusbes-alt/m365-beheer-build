@@ -37,6 +37,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
+import requests
 from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives import hashes, padding as sympad
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
@@ -45,7 +46,7 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from . import vpninstaller
 from .clients import ApiFout
 from .context import Ctx, api
-from .h_backup import GEDEELD, _zet_auth
+from .h_backup import GEDEELD, _zet_auth, wijzig_vers
 from .rechten import is_directie
 
 log = logging.getLogger('m365beheer')
@@ -91,6 +92,10 @@ def _instellingen(vers: bool = False) -> dict:
         d = json.loads(w) if w else {}
     except ValueError:
         return {}
+    return _stand_recht(d)
+
+
+def _stand_recht(d: dict) -> dict:
     for fw in d.get('firewalls') or []:
         # Al gekoppeld op deze server: de API-sleutel staat daar nog, ook als een latere voorbereiding de stand terugzette.
         if fw.get('state') == 'sleutel' and fw.get('linkedAt') and fw.get('pub'):
@@ -99,13 +104,13 @@ def _instellingen(vers: bool = False) -> dict:
 
 
 def _wijzig(fn) -> dict:
-    """Vers lezen, aanpassen, opslaan (nooit op een oude kopie verder bouwen)."""
-    with _lock:
-        d = _instellingen(True)
-        d.setdefault('firewalls', [])
+    """Vers lezen, aanpassen, opslaan; schreef een collega tegelijk, dan opnieuw (fn kan dus vaker dan een keer draaien)."""
+    def doe(d):
+        _stand_recht(d).setdefault('firewalls', [])
         uit = fn(d)
-        GEDEELD.schrijf_raw('pfsense', json.dumps(d))
         return uit if uit is not None else d
+    with _lock:
+        return wijzig_vers('pfsense', doe, g=GEDEELD)
 
 
 def _fw(fid: str, vers: bool = False) -> dict:
@@ -540,7 +545,10 @@ def _schrijf_bestand(pad: str, data: bytes) -> None:
 def _lees_bestand(pad: str) -> bytes | None:
     from .clients import GB
     g, site = _sp()
-    r = g.s.get(f"{GB}/sites/{site}/drive/root:/{quote(pad)}:/content", headers={'Authorization': 'Bearer ' + g._token()}, timeout=60)
+    try:
+        r = g.s.get(f"{GB}/sites/{site}/drive/root:/{quote(pad)}:/content", headers={'Authorization': 'Bearer ' + g._token()}, timeout=60)
+    except requests.RequestException as e:
+        raise ApiFout('SharePoint is niet bereikbaar. Probeer het opnieuw.') from e
     if r.status_code == 404:
         return None
     if r.status_code >= 400:
@@ -825,9 +833,14 @@ def pf_toevoegen(c: Ctx, b: dict) -> dict:
         raise ApiFout("Maak eerst in Datto RMM het component 'Justdata pfSense' (zie de uitleg in het venster).")
     adres = _check_adres(b.get('address'))
     schema = 'http' if b.get('scheme') == 'http' else 'https'
-    poort = int(b.get('port') or (80 if schema == 'http' else 443))
+    try:
+        poort = int(str(b.get('port') or '').strip() or (80 if schema == 'http' else 443))
+    except ValueError:
+        raise ApiFout('Ongeldige poort.') from None
     if not 1 <= poort <= 65535:
         raise ApiFout('Ongeldige poort.')
+    if any(x.get('address') == adres and x.get('port') == poort and str(x.get('companyId')) == str(b['companyId']) for x in _instellingen(True).get('firewalls') or []):
+        raise ApiFout(f'{adres} van deze klant staat al in de app.')
     fw = {'id': secrets.token_hex(6), 'companyId': int(b['companyId']), 'companyName': str(b.get('companyName') or ''), 'name': str(b.get('name') or 'pfSense').strip()[:60],
           'address': adres, 'port': poort, 'scheme': schema, 'deviceUid': str(b['deviceUid']), 'deviceName': str(b.get('deviceName') or ''), 'state': 'voorbereiden',
           'addedAt': datetime.now().strftime('%d-%m-%Y %H:%M'), 'addedBy': _wie(c)}

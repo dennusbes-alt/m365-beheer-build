@@ -59,19 +59,19 @@ export default function Autopilot() {
       <div className="card">
         <div className="headrow">
           <div className="m">
-            <h3 style={{ margin: 0 }}><Rocket size={18} style={{ verticalAlign: -3 }} /> {items.length} geregistreerde apparaten</h3>
+            <h3 style={{ margin: 0 }}><Rocket size={18} style={{ verticalAlign: -3 }} /> {d.fout ? 'Autopilot-apparaten niet opgehaald' : `${items.length} geregistreerde apparaten`}</h3>
             <div className="hint" style={{ margin: '4px 0 0' }}>
               Laatste synchronisatie: {d.lastSync ? dt(d.lastSync) : 'onbekend'} {sync && <Chip k={sync[1]}>{sync[0]}</Chip>}
               {d.lastManualSync && <> · handmatig gestart: {dt(d.lastManualSync)}</>}
             </div>
           </div>
           <div className="btns">
-            <Btn v="p" icon={RefreshCw} onClick={synchroniseer}>Synchroniseren</Btn>
+            <Btn v="p" icon={RefreshCw} disabled={d.fout} title={d.fout ? 'Kan pas als de Autopilot-gegevens zijn opgehaald' : undefined} onClick={synchroniseer}>Synchroniseren</Btn>
             <Btn icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn>
           </div>
         </div>
       </div>
-      {d.fout && <Msg kind="warn">De Autopilot-gegevens konden niet opgehaald worden.</Msg>}
+      {d.fout && <Msg kind="warn">De Autopilot-gegevens konden niet opgehaald worden. Klik op Vernieuwen om het opnieuw te proberen. Heeft deze klant geen licentie met Intune, dan is Autopilot er niet.</Msg>}
       <div className="card">
         <div className="row">
           <SearchBox value={q} onChange={setQ} placeholder="Zoek op serienummer, model, group tag of gebruiker..." />
@@ -114,7 +114,7 @@ export default function Autopilot() {
                   <td className="r"><Btn s v="dl" icon={Trash2} onClick={() => verwijder([x])} title="Registratie verwijderen" /></td>
                 </tr>
               ))}
-              {!shown.length && <tr><td colSpan={8} className="hint">Geen Autopilot-apparaten gevonden.</td></tr>}
+              {!shown.length && <tr><td colSpan={8} className="hint">{d.fout ? 'Niet opgehaald.' : 'Geen Autopilot-apparaten gevonden.'}</td></tr>}
             </tbody>
           </table>
         </div>
@@ -124,7 +124,7 @@ export default function Autopilot() {
   );
 }
 
-function Weg({ lijst, close }) {
+export function Weg({ lijst, close }) {
   const inIntune = lijst.filter((x) => x.intune).length;
   const [intune, setIntune] = useState(inIntune > 0);
   const naam = lijst.length === 1 ? lijst[0].serial : `${lijst.length} apparaten`;

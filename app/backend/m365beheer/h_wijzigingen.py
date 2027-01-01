@@ -55,9 +55,27 @@ def _lees(vers: bool = False) -> dict:
     return d
 
 
-def _schrijf(d: dict) -> None:
+def _opschonen(d: dict) -> None:
     grens = datetime.now().timestamp() - 400 * 86400
     d['items'] = [x for x in d['items'] if not x.get('exact') or (x.get('ts') or 0) > grens]
+
+
+def _wijzig(fn):
+    """De gedeelde lijst vers lezen, met fn(d) aanpassen en wegschrijven. Legt een collega op hetzelfde moment iets vast, dan blijft dat
+    staan (anders kwam die wijziging nooit in Exact)."""
+    from .h_afwijkingen import muteer
+
+    def doe(d: dict):
+        d.setdefault('items', [])
+        uit = fn(d)
+        _opschonen(d)
+        return uit
+    with _lock:
+        return muteer(SLEUTEL, doe)
+
+
+def _schrijf(d: dict) -> None:
+    _opschonen(d)
     GEDEELD.schrijf_raw(SLEUTEL, json.dumps(d, ensure_ascii=False, separators=(',', ':')))
 
 
@@ -123,10 +141,7 @@ def per_ticket() -> dict:
 def toevoegen(x: dict) -> dict:
     nu = datetime.now()
     e = {'id': uuid.uuid4().hex[:10], 'ts': nu.timestamp(), 'at': nu.strftime('%Y-%m-%d %H:%M'), 'month': nu.strftime('%Y-%m'), 'exact': None, **x}
-    with _lock:
-        d = _lees(True)
-        d['items'].append(e)
-        _schrijf(d)
+    _wijzig(lambda d: d['items'].append(e))
     return e
 
 
@@ -163,11 +178,11 @@ def rti_ticket(at, company_id, company: str, tekst: str) -> tuple:
                 at.req('PATCH', 'Tickets', {'id': t['id'], 'status': st, 'resolution': 'Abonnementswijziging, te verwerken in Exact.'})
             except ApiFout as e:
                 log.info('Ticket %s op Ready to Invoice: %s', t.get('number'), e)
-            with _lock:
-                d = _lees(True)
+
+            def onthoud(d: dict) -> None:
                 d.setdefault('rti', {})[sleutel] = {'id': t['id'], 'number': t.get('number') or ''}
                 d['rti'] = dict(list(d['rti'].items())[-400:])
-                _schrijf(d)
+            _wijzig(onthoud)
             log.info('Ready to Invoice-ticket %s voor abonnementswijzigingen van %s', t.get('number'), company or company_id)
             return t['id'], t.get('number') or ''
     except Exception as e:  # noqa: BLE001 - de wijziging zelf telt; het ticket is een hulpmiddel
@@ -489,20 +504,22 @@ def lic_mw_exact(c: Ctx, b: dict) -> dict:
         raise ApiFout('Kies minstens een wijziging.')
     at = A._at()
     wie = _ik_naam(at)
-    with _lock:
-        d = _lees(True)
-        tickets = set()
-        n = 0
+
+    def vink(d: dict) -> tuple:
+        tickets, n = set(), 0
         for x in d['items']:
             if x['id'] in ids:
                 x['exact'] = {'by': wie, 'at': datetime.now().strftime('%Y-%m-%d %H:%M'), 'note': str(b.get('note') or '')[:300]} if b.get('done', True) else None
                 n += 1
                 if x.get('ticketId'):
                     tickets.add(int(x['ticketId']))
-        _schrijf(d)
+        if not n:
+            raise ApiFout('Deze wijzigingen staan niet meer in de lijst. Ververs het scherm.')
+        return tickets, n, list(d['items'])
+    tickets, n, items = _wijzig(vink)
     ok, fout, blijft = (0, [], [])
     if b.get('done', True) and b.get('closeTickets', True) and tickets:
-        ok, fout, blijft = _ticket_klaar(at, tickets, d['items'])
+        ok, fout, blijft = _ticket_klaar(at, tickets, items)
     c.L(f"Maandwijzigingen: {n} {'verwerkt in Exact' if b.get('done', True) else 'teruggezet'}" + (f'; {ok} ticket(s) van Ready to Invoice naar Complete' if ok else '')
         + (f"; blijft op Ready to Invoice (nog open in Facturatie): {', '.join(blijft)}" if blijft else '') + '.')
     return {'changed': n, 'closed': ok, 'errors': fout, 'kept': blijft}
@@ -520,9 +537,13 @@ def lic_mw_nieuw(c: Ctx, b: dict) -> dict:
     tekst = str(b.get('text') or '').strip()
     if len(tekst) < 3 or b.get('companyId') in (None, ''):
         raise ApiFout('Vul de klant en de wijziging in.')
+    try:
+        aantal = int(b.get('qty') or 0)
+    except (TypeError, ValueError):
+        raise ApiFout('Vul het aantal in als heel getal (bijv. 1 of -1).') from None
     at = A._at()
     e = toevoegen({'companyId': int(b['companyId']), 'company': str(b.get('company') or '') or _bedrijfsnaam(at, b['companyId']), 'kind': b['kind'], 'item': tekst[:200],
-                   'qty': int(b.get('qty') or 0), 'contract': '', 'ticketId': int(b['ticketId']) if b.get('ticketId') else None,
+                   'qty': aantal, 'contract': '', 'ticketId': int(b['ticketId']) if b.get('ticketId') else None,
                    'ticketNumber': str(b.get('ticketNumber') or ''), 'by': _ik_naam(at), 'source': 'handmatig'})
     c.L(f"Maandwijziging vastgelegd: {tekst} ({e['company']}).")
     return {'item': e}
@@ -534,10 +555,10 @@ def lic_mw_weg(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     if not _mag_afvinken(c):
         raise ApiFout('Alleen de directie haalt een wijziging weg.')
-    with _lock:
-        d = _lees(True)
+
+    def weg(d: dict) -> None:
         d['items'] = [x for x in d['items'] if x['id'] != str(b.get('id'))]
-        _schrijf(d)
+    _wijzig(weg)
     return {}
 
 

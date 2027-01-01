@@ -12,6 +12,7 @@ import { WijzigingInvoer, wijzigingOk, wijzigingVelden } from './Wijzigingen.jsx
 import { doorgeven, naast, openTicket } from './store.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
 import { klokGeboekt, klokMinuten } from './Klok.jsx';
+import { metToch } from './Afsluiten.jsx';
 
 // vanuit een tijdregel naar het ticket (ticketvenster) of het project
 const openBron = (e) => {
@@ -83,7 +84,7 @@ export default function Timesheet() {
   const nieuw = async (bron, start, minuten = 30) => {
     const r = await openModal((close) => <Blok bron={bron} start={start} minuten={minuten} close={close} />);
     if (!r) return;
-    const x = await act('ts.nieuw', { kind: bron.kind, refId: bron.id, start: r.start.toISOString(), end: r.end.toISOString(), notes: r.notes, outside: r.outside || false, niveau: r.niveau || null, close: r.close || '', changes: r.changes || [], klok: !!r.klok }, { msg: r.close ? 'Tijd boeken en ticket afronden...' : 'Tijd boeken in Autotask...' });
+    const x = await metToch('ts.nieuw', { kind: bron.kind, refId: bron.id, start: r.start.toISOString(), end: r.end.toISOString(), notes: r.notes, outside: r.outside || false, niveau: r.niveau || null, close: r.close || '', changes: r.changes || [], klok: !!r.klok }, { msg: r.close ? 'Tijd boeken en ticket afronden...' : 'Tijd boeken in Autotask...' });
     laad();   // altijd herladen, ook na een fout: wat al geboekt is staat dan in het schema (audit B5)
     if (x) {
       if (r.klok || x.closed) klokGeboekt(bron.kind, bron.id);   // timer zat in dit blok of het ticket is afgerond: timer weg (audit B3)
@@ -192,8 +193,10 @@ const weekMaandag = (code) => { const j = +code.slice(0, 4), w = +code.slice(6);
 function WeekBalk({ datum, onWissel, onGewijzigd }) {
   const week = isoWeek(datum);
   const [s, setS] = useState(null);
-  const laad = (fresh) => api('tg.mijn', { week, fresh: !!fresh }, { quiet: true }).then(setS).catch(() => setS(null));
+  const [fout, setFout] = useState('');
+  const laad = (fresh) => api('tg.mijn', { week, fresh: !!fresh }, { quiet: true }).then((r) => { setS(r); setFout(''); }).catch((e) => { setS(null); setFout(e.message || 'onbekende fout'); });
   useEffect(() => { laad(false); }, [week]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (fout) return <div className="tg-balk"><div className="m"><b>Weekstatus niet opgehaald</b><small>{fout}</small></div><Btn s onClick={() => laad(true)}>Opnieuw</Btn></div>;
   if (!s || !s.setup || !s.needsApproval) return null;
   const nr = +week.slice(6);
   if (s.mode === 'autotask') {   // indienen gebeurt in Autotask zelf; de app herinnert en opent Autotask
@@ -464,7 +467,7 @@ function SnelTicket({ start, close }) {
       start: s.toISOString(), end: e.toISOString(), done: v.done, endStatus: v.end, resolution: v.resolution.trim(), changes: wijzigingNodig ? wijzigingVelden(v.wijz) : [] };
     setBezig(true);
     if (gemaakt) {
-      const y = await act('ts.nieuw', { kind: 'ticket', refId: gemaakt.id, start: r.start, end: r.end, notes: r.notes, close: r.done ? r.endStatus : '', resolution: r.resolution, changes: r.changes },
+      const y = await metToch('ts.nieuw', { kind: 'ticket', refId: gemaakt.id, start: r.start, end: r.end, notes: r.notes, close: r.done ? r.endStatus : '', resolution: r.resolution, changes: r.changes },
         { msg: `Tijd boeken op ticket ${gemaakt.number}...` });
       setBezig(false);
       if (y) close({ ticket: gemaakt, closed: y.closed, warning: y.warning });

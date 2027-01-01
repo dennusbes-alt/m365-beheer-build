@@ -201,7 +201,14 @@ def lic_regelen(c: Ctx, b: dict) -> dict:
                     if not r['ticketId']:
                         r.pop('ticketId')
                 y = API['lic.aanvragen'](c, erbij)
-                API['lic.aanvragen'](c, eraf)
+                try:
+                    API['lic.aanvragen'](c, eraf)
+                except Exception as e:  # noqa: BLE001 - nooit een halve upgrade laten staan: opnieuw proberen zou dan dubbel bestellen
+                    try:
+                        API['lic.weg'](c, {'id': y['request']['id']})
+                    except Exception as e2:  # noqa: BLE001
+                        raise ApiFout(f"alleen {n}x {naar} erbij is aangevraagd, {oud} eraf niet ({str(e)[:80]}). Vraag alleen het opzeggen nog aan") from e2
+                    raise ApiFout(f"er is niets aangevraagd ({str(e)[:120]}). Probeer het opnieuw") from e
                 uit.append({'title': titel, 'ok': True, 'text': f"Upgrade aangevraagd bij de directie ({n}x {oud} naar {naar})"
                             + (f". {y['waitError']}" if (y or {}).get('waitError') else '.')})
             elif a.get('kind') == 'abo':

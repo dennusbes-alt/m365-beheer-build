@@ -52,10 +52,7 @@ def _org(naam: str) -> dict:
     from . import h_itglue as IG
     if IG._sleutel() is None:
         raise ApiFout('IT Glue is nog niet gekoppeld (app-beheerder: Instellingen > IT Glue).')
-    o = IG._organisatie(naam or '')
-    if not o:
-        raise ApiFout(f"Geen IT Glue-organisatie gevonden voor '{naam}'.")
-    return o
+    return IG.eis_organisatie(naam or '')
 
 
 def _velden_loggen(soort: str, a: dict) -> None:
@@ -428,7 +425,7 @@ _STAAT = {'enabled': 'aan', 'disabled': 'uit', 'enabledForReportingButNotEnforce
 
 
 def _tekst_m365(f: dict) -> str:
-    r = [f"# Tenant", f"- Naam: {f['tenant']}", f"- Tenant-ID: {f['tenantId']}"]
+    r = ["# Tenant", f"- Naam: {f['tenant']}", f"- Tenant-ID: {f['tenantId']}"]
     if f.get('created'):
         r.append(f"- Aangemaakt: {f['created']}")
     if f.get('users') is not None:
@@ -500,8 +497,13 @@ def _opbouwen(c: Ctx, o: dict, soort: str) -> str:
         return DH.werkplekken(devs, o['name'])
     if soort == 'backup':
         from .h_rmm import zelfde_naam
-        r = API['bk.overzicht'](c, {})
-        k = next((x for x in r.get('customers') or [] if zelfde_naam(o['name'], x['name'])), None)
+        einde = time.monotonic() + 60
+        while True:   # het overzicht kan nog bezig zijn met ophalen: even wachten in plaats van een fout
+            r = API['bk.overzicht'](c, {})
+            k = next((x for x in r.get('customers') or [] if zelfde_naam(o['name'], x['name'])), None)
+            if k or not r.get('busy') or time.monotonic() > einde:
+                break
+            time.sleep(1)
         if not k:
             raise ApiFout('Geen back-up gevonden voor deze klant in het back-upoverzicht' + (' (wordt nog opgehaald, probeer het zo opnieuw)' if r.get('busy') else '') + '.')
         return DH.backup(k['items'], o['name'])
@@ -643,10 +645,23 @@ def _dns_info(doms: list[str]) -> list[dict]:
     def een(d):
         r = parallel({'ns': lambda: _dns(d, 'NS'), 'mx': lambda: _dns(d, 'MX'), 'txt': lambda: _dns(d, 'TXT'),
                       'dmarc': lambda: _dns(f'_dmarc.{d}', 'TXT'), 'ad': lambda: _dns(f'autodiscover.{d}', 'CNAME')})
+        if any(r.get(k) == ['?'] or isinstance(r.get(k), Exception) for k in r):
+            raise ApiFout('DNS kon niet worden opgevraagd.')   # anders staat er 'geen SPF' of 'geen DMARC' in IT Glue terwijl we het niet weten
         lijst = lambda k: r[k] if isinstance(r.get(k), list) else []  # noqa: E731
         return {'domain': d, 'ns': lijst('ns'), 'mx': lijst('mx'), 'spf': next((x for x in lijst('txt') if x.lower().startswith('v=spf1')), ''),
                 'dmarc': next((x for x in lijst('dmarc') if x.lower().startswith('v=dmarc1')), ''), 'autodiscover': ', '.join(lijst('ad'))}
     return [een(d) for d in doms]
+
+
+def _auto_zet(org_id, soort: str, doc_id):
+    """Onthouden welk IT Glue-document bij dit onderdeel hoort; geeft het vorige id terug."""
+    from .h_afwijkingen import muteer
+
+    def doe(d):
+        e = d.setdefault(str(org_id), {})
+        oud, e[soort] = e.get(soort), doc_id
+        return oud
+    return muteer('doc-auto', doe)
 
 
 def maak_auto(c: Ctx, o: dict, soort: str) -> dict:
@@ -660,10 +675,7 @@ def maak_auto(c: Ctx, o: dict, soort: str) -> dict:
     try:
         r = MAP.bewaar(o['id'], soort, f'auto:{soort}', titel, inhoud)
         with _lock:
-            d = GEDEELD.lees_json('doc-auto', 0)
-            oud = (d.get(str(o['id'])) or {}).get(soort)
-            d.setdefault(str(o['id']), {})[soort] = f"d{r['id']}"
-            GEDEELD.schrijf_raw('doc-auto', d)
+            oud = _auto_zet(o['id'], soort, f"d{r['id']}")
         if oud and oud != f"d{r['id']}":
             MAP.archiveer_asset(oud)
         return {'kind': soort, 'title': titel, 'id': f"d{r['id']}", 'url': r['url'], 'folder': r['folder']}
@@ -691,9 +703,7 @@ def maak_auto(c: Ctx, o: dict, soort: str) -> dict:
         aid = (r.get('data') or {}).get('id')
         url = ((r.get('data') or {}).get('attributes') or {}).get('resource-url') or ''
         with _lock:
-            d = GEDEELD.lees_json('doc-auto', 0)
-            d.setdefault(str(o['id']), {})[soort] = aid
-            GEDEELD.schrijf_raw('doc-auto', d)
+            _auto_zet(o['id'], soort, aid)
     return {'kind': soort, 'title': titel, 'id': aid, 'url': url}
 
 
@@ -724,7 +734,8 @@ _JOB: dict = {'bezig': False, 'klaar': 0, 'totaal': 0, 'fouten': [], 'eind': ''}
 def actieve_orgs() -> list[dict]:
     """Alle actieve IT Glue-organisaties (de klanten die Autotask doorsynchroniseert)."""
     from . import h_itglue as IG
-    return [o for o in IG._INDEX.get('orgs') or [] if o.get('name') and not re.search(r'inactie?f|inactive', str(o.get('status') or ''), re.I)]
+    return [o for o in IG.orgs_snel() if o.get('name')   # ook als de kennisindex nog geladen wordt
+            and not re.search(r'inactie?f|inactive', str(o.get('status') or ''), re.I)]
 
 
 # Geen gegevens in de app voor dit onderdeel = overslaan (geen fout): klant zonder GDAP, zonder Datto-site, zonder back-up of contactpersonen
@@ -770,6 +781,17 @@ def doc_auto_alle(c: Ctx, b: dict) -> dict:
     return dict(_JOB)
 
 
+def _org_van(klant: str) -> dict | None:
+    """Organisatie bij een klantnaam, ook bij een andere schrijfwijze, maar alleen als er precies een past."""
+    from . import h_itglue as IG
+    from .h_rmm import zelfde_naam
+    o = IG._organisatie(klant)
+    if o or IG._kandidaten(klant):
+        return o
+    l = [x for x in actieve_orgs() if zelfde_naam(klant, x['name'])]
+    return l[0] if len(l) == 1 else None
+
+
 def na_wijziging(c: Ctx, klant: str, soort: str) -> None:
     """Na een wijziging in de app (bijv. contactpersoon of primaire contactpersoon) het automatische document van die klant
     direct op de achtergrond bijwerken (vervangt de inhoud van hetzelfde document). Fouten alleen in het logboek."""
@@ -778,11 +800,10 @@ def na_wijziging(c: Ctx, klant: str, soort: str) -> None:
 
     def run():
         from . import h_itglue as IG
-        from .h_rmm import zelfde_naam
         try:
             if IG._sleutel() is None:
                 return
-            o = IG._organisatie(klant) or next((x for x in actieve_orgs() if zelfde_naam(klant, x['name'])), None)
+            o = _org_van(klant)
             if not o:
                 log.info('Documentatie bijwerken na wijziging: geen IT Glue-organisatie voor %s', klant)
                 return
@@ -798,12 +819,11 @@ def bijwerken_als_bestaat(c: Ctx, klant: str, soort: str, klaar=None) -> None:
     """v2.129.0: het automatische document bijwerken, maar alleen als de klant het in IT Glue al heeft (nooit aanmaken). klaar(gelukt)."""
     def run():
         from . import h_itglue as IG
-        from .h_rmm import zelfde_naam
         ok = False
         try:
             if IG._sleutel() is None:
                 return
-            o = IG._organisatie(klant) or next((x for x in actieve_orgs() if zelfde_naam(klant, x['name'])), None)
+            o = _org_van(klant)
             if not o or not (GEDEELD.lees_json('doc-auto', 0).get(str(o['id'])) or {}).get(soort):
                 log.info('%s van %s niet bijgewerkt: de klant heeft dit document niet in IT Glue', AUTO.get(soort, soort), klant)
                 return
@@ -956,7 +976,8 @@ def doc_vraag(c: Ctx, b: dict) -> dict:
         raise ApiFout('Stel een vraag.')
     if IG._sleutel() is None:
         raise ApiFout('IT Glue is nog niet gekoppeld.')
-    IG.index_achtergrond()
+    if not IG.index_achtergrond():   # nog geen kennis in het geheugen (net gestart): dat is iets anders dan 'niets gevonden'
+        return {'answer': '', 'found': False, 'sources': [], 'ai': False, 'loading': True}
     org = str(b.get('org') or '')
     intern = lambda n: not n or re.search(r'justdata', n, re.I)  # noqa: E731 - interne kennis telt altijd mee
     docs = [d for d in IG._INDEX.get('docs') or [] if not org or d['org'] == org or intern(d['org'])]

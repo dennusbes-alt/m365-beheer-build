@@ -1,7 +1,7 @@
 // Domeinen: overzicht, live DNS-controle, toevoegen en verifiëren, standaarddomein, Exchange-domeintype en verwijderen.
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Copy, ExternalLink, Globe, List, Plus, RefreshCw, Server, Settings, ShieldCheck, Star, Trash2 } from 'lucide-react';
-import { act } from '../api.js';
+import { act, api } from '../api.js';
 import { Msg, ask, askType, openModal, toast } from '../overlays.jsx';
 import { useApp } from '../store.jsx';
 import { Btn, Chip, Field, Loading, SearchBox, Tabs, useFilter } from '../ui.jsx';
@@ -14,6 +14,20 @@ const UITLEG = {
   ontbreekt: 'Dit record staat niet in de DNS.',
 };
 const kopieer = (t) => navigator.clipboard.writeText(t).then(() => toast('Gekopieerd.', 'g'), () => toast('Kopiëren is niet gelukt.', 'e'));
+const portaal = (url) => act('open.url', { url }, { nobusy: true });
+let PORTAAL = '';   // domeinenscherm in het beheercentrum van de open klant (uit dom.list)
+
+// Domein wijzigen. Weigert Microsoft het (recht van de app of rol), dan een venster met de knop naar het beheercentrum van de klant.
+async function wijzig(naam, body, msg) {
+  try { return await api(naam, body, { msg, quiet: true }); } catch (e) {
+    if (e.stale) return null;
+    if (!/beheercentrum van de klant/i.test(e.message) || !PORTAAL) { toast(e.message, 'e'); return null; }
+    await openModal((close) => (
+      <><h3>Dit kan niet vanuit de app</h3><p>{e.message}</p>
+        <div className="foot"><Btn onClick={() => close()}>Sluiten</Btn><Btn v="p" icon={ExternalLink} onClick={() => { portaal(PORTAAL); close(); }}>Beheercentrum openen</Btn></div></>));
+    return null;
+  }
+}
 
 export default function Domeinen() {
   const { herlaadInfo } = useApp();
@@ -22,6 +36,7 @@ export default function Domeinen() {
   const [sel, setSel] = useState(null);
   const laad = async (fresh, poging = 0) => {
     const x = await act('dom.list', fresh ? { fresh: true } : {}, { msg: 'Domeinen ophalen...', quiet: poging > 0 });
+    if (x) PORTAAL = x.portaal || '';
     if (x || !poging) setD(x || { domains: [] });
     // Exchange-gegevens (domeintype) nog niet klaar: de lijst staat er al, het type wordt even later aangevuld
     if (x && x.exoPending && poging < 12) setTimeout(() => laad(false, poging + 1), 1500);
@@ -34,7 +49,7 @@ export default function Domeinen() {
   const toevoegen = async () => {
     const naam = await openModal((close) => <Toevoegen close={close} />);
     if (!naam) return;
-    if (await act('dom.add', { id: naam }, { msg: 'Domein toevoegen...' })) gewijzigd(naam);
+    if (await wijzig('dom.add', { id: naam }, 'Domein toevoegen...')) gewijzigd(naam);
   };
   const dom = d.domains.find((x) => x.id === sel);
   return (
@@ -45,7 +60,7 @@ export default function Domeinen() {
         <div className="sticky">
           <div className="row">
             <SearchBox value={q} onChange={setQ} placeholder="Zoek domein..." />
-            <div className="n btns"><Btn v="p" s icon={Plus} onClick={toevoegen}>Toevoegen</Btn><Btn s icon={RefreshCw} onClick={() => laad()}>Vernieuwen</Btn></div>
+            <div className="n btns"><Btn v="p" s icon={Plus} onClick={toevoegen}>Toevoegen</Btn><Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn></div>
           </div>
           <div className="list" style={{ maxHeight: 'calc(100vh - 320px)' }}>
             {shown.map((x) => (
@@ -104,8 +119,6 @@ function Detail({ dom, exo, onChanged }) {
     </>
   );
 }
-
-const portaal = (url) => act('open.url', { url }, { nobusy: true });
 
 function MsDnsBalk({ g }) {
   if (!g.msDns) return null;
@@ -178,7 +191,7 @@ function Dns({ g }) {
 
 function Verificatie({ dom, g, herlaad, onChanged }) {
   const v = (g.verification || [])[0];
-  const verifieer = async () => { if (await act('dom.verify', { id: dom.id }, { msg: 'Verifiëren...' })) onChanged(dom.id); };
+  const verifieer = async () => { if (await wijzig('dom.verify', { id: dom.id }, 'Verifiëren...')) onChanged(dom.id); };
   return (
     <>
       <p style={{ marginTop: 0 }}>Voeg dit TXT-record toe bij de DNS-provider van <b>{dom.id}</b> en klik daarna op <b>Verifiëren</b>.</p>
@@ -203,7 +216,7 @@ function Instellingen({ dom, g, exo, onChanged }) {
   const [type, setType] = useState(dom.exoType || 'Authoritative');
   const standaard = async () => {
     if (await ask(`${dom.id} instellen als standaarddomein?\n\nNieuwe gebruikers en groepen krijgen dan standaard een adres op dit domein. Bestaande adressen veranderen niet.`, 'Instellen')
-      && await act('dom.default', { id: dom.id }, { msg: 'Standaarddomein instellen...' })) onChanged();
+      && await wijzig('dom.default', { id: dom.id }, 'Standaarddomein instellen...')) onChanged();
   };
   const bewaarType = async () => {
     if (await act('dom.exotype', { id: dom.id, type }, { msg: 'Exchange-domeintype opslaan...' })) onChanged();
@@ -212,7 +225,7 @@ function Instellingen({ dom, g, exo, onChanged }) {
     if (!await askType(`Domein ${dom.id} verwijderen uit de tenant van deze klant?\n\n`
       + (g.references ? `Er zijn nog ${g.references} gebruiker(s), groep(en) of app(s) met een adres op dit domein; die moeten eerst naar een ander domein.\n\n` : '')
       + 'E-mail naar dit domein komt daarna niet meer aan in Microsoft 365.', 'VERWIJDEREN')) return;
-    if (await act('dom.delete', { id: dom.id }, { msg: 'Domein verwijderen...' })) onChanged(null);
+    if (await wijzig('dom.delete', { id: dom.id }, 'Domein verwijderen...')) onChanged(null);
   };
   return (
     <>

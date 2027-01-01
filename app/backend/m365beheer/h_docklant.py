@@ -25,6 +25,11 @@ _BEKEND: dict = {}           # documentId ('d123') -> document (voor doc.lees / 
 _lock = threading.Lock()
 
 
+def in_mappen(lijst: list[dict]) -> bool:
+    """Zitten er documenten uit mappen in dit antwoord? De lijst 'zonder map' geeft bij IT Glue meestal alle documenten van de organisatie."""
+    return any((d.get('attributes') or {}).get('document-folder-id') for d in lijst)
+
+
 def ophalen_klantdocs(org_id) -> dict:
     """Mappen en documenten van één organisatie (los te vervangen in de testmodus)."""
     from . import h_docweergave as DW
@@ -37,14 +42,19 @@ def ophalen_klantdocs(org_id) -> dict:
         mappen, ok, fout = [], False, str(e)
     pad = f'/organizations/{org_id}/relationships/documents'
 
+    mist = []
+
     def lijst(fid):
         try:
             return fid, IG._alle(pad, {'filter[document_folder_id]': fid or 'null', 'filter[archived]': 'false'}, 3000)
         except ApiFout as e:
             log.info('IT Glue-documenten (organisatie %s, map %s): %s', org_id, fid, e)
+            mist.append(fid)
             return fid, []
-    with Draden(max_workers=6) as ex:
-        res = list(ex.map(lijst, [None] + [m['id'] for m in mappen]))
+    res = [lijst(None)]
+    if not in_mappen(res[0][1]):
+        with Draden(max_workers=6) as ex:
+            res += list(ex.map(lijst, [m['id'] for m in mappen]))
     docs, gezien = [], set()
     for fid, l in res:
         for d in l:
@@ -55,7 +65,7 @@ def ophalen_klantdocs(org_id) -> dict:
             docs.append({'id': f"d{d['id']}", 'title': str(a.get('name') or 'Zonder titel')[:200], 'folder': str(a.get('document-folder-id') or fid or '') or None,
                          'updated': (a.get('updated-at') or '')[:10], 'url': a.get('resource-url') or '',
                          'text': DW.tekst(DW.document_html(a.get('content')))[:6000]})
-    return {'folders': mappen, 'docs': docs, 'supported': ok, 'error': fout}
+    return {'folders': mappen, 'docs': docs, 'supported': ok, 'error': fout, 'incomplete': bool(mist)}
 
 
 def vergeet(org_id=None) -> None:
@@ -216,7 +226,7 @@ def doc_map_hernoem(c: Ctx, b: dict) -> dict:
 
 @api('doc.map.weg')
 def doc_map_weg(c: Ctx, b: dict) -> dict:
-    """{org, ids, force?}: mappen verwijderen. Een map met documenten (ook in submappen) alleen met force; submappen gaan mee."""
+    """{org, ids}: lege mappen verwijderen (met hun lege submappen). Staan er nog documenten in, dan weigert de app: die blijven altijd staan."""
     from . import h_itgluemap as MAP
     from .h_documentatie import _probeer
     o, mappen = _mappen_org(c, b)
@@ -225,7 +235,8 @@ def doc_map_weg(c: Ctx, b: dict) -> dict:
     for m in mappen:
         if m['parent']:
             kids.setdefault(str(m['parent']), []).append(str(m['id']))
-    docs = _ruw(o['id'], False)['docs']
+    ruw = _ruw(o['id'], False)   # zojuist vers opgehaald door _mappen_org
+    docs = ruw['docs']
 
     def onder(mid):
         return [mid] + [y for k in kids.get(mid, []) for y in onder(k)]
@@ -237,8 +248,11 @@ def doc_map_weg(c: Ctx, b: dict) -> dict:
     if any(i in vast for i in top):
         raise ApiFout('De vaste mappen van de app (1 t/m 9) kun je niet verwijderen; de app maakt ze anders opnieuw aan.')
     met_docs = sum(1 for d in docs if str(d.get('folder')) in alle)
-    if met_docs and not b.get('force'):
-        return {'needForce': True, 'documents': met_docs, 'folders': len(alle)}
+    if met_docs:
+        raise ApiFout(f"Er {'staat nog 1 document' if met_docs == 1 else f'staan nog {met_docs} documenten'} in {'deze map' if len(top) == 1 else 'deze mappen'} (of een submap). "
+                      'Maak de map eerst leeg: verplaats of archiveer de documenten, daarna kun je de map verwijderen.')
+    if ruw.get('incomplete'):
+        raise ApiFout('IT Glue gaf niet alle documenten door, dus de app weet niet zeker of de map leeg is. Er is niets verwijderd; probeer het zo opnieuw.')
     klaar, fout = [], []
     for i in top:
         volgorde = list(reversed(onder(i)))   # eerst de diepste submappen
@@ -261,5 +275,5 @@ def doc_map_weg(c: Ctx, b: dict) -> dict:
         MAP._GEHEUGEN.pop(str(o['id']), None)
     _klaar(o['id'])
     if klaar:
-        c.L(f"IT Glue {o['name']}: map{'pen' if len(klaar) > 1 else ''} {', '.join(klaar)} verwijderd{f' (met {met_docs} documenten)' if met_docs else ''}.")
+        c.L(f"IT Glue {o['name']}: map{'pen' if len(klaar) > 1 else ''} {', '.join(klaar)} verwijderd.")
     return {'done': klaar, 'errors': fout}

@@ -23,6 +23,7 @@ import json
 import logging
 import re
 import threading
+import time
 import uuid
 from datetime import datetime, timedelta
 
@@ -72,25 +73,70 @@ def contact_naam(v) -> str:
     return t[:120]
 
 
+class _Lijst(list):
+    """De aanvragen met de versie waarin ze gelezen zijn: `_bewaar` ziet daaraan of een collega tussendoor schreef."""
+    tag = ''
+    basis: dict = {}
+
+
+def _plat(o) -> str:
+    return json.dumps(o, separators=(',', ':'), sort_keys=True)
+
+
 def _stand(vers: bool = False) -> list:
     w = GEDEELD.lees_raw(SLEUTEL, 0 if vers else 20)
+    lijst = _Lijst()
     try:
-        lijst = json.loads(w) if w else []
+        ruw = json.loads(w) if w else []
     except ValueError:
-        return []
-    for o in lijst if isinstance(lijst, list) else []:   # v2.140: de interne goedkeuring is vervallen, die offertes mogen meteen naar de klant
-        if isinstance(o, dict) and o.get('status') in ('ter_goedkeuring', 'goedgekeurd'):
+        if vers:   # nooit verder schrijven op een onleesbare lijst: dan waren alle aanvragen weg
+            raise ApiFout('De offerteaanvragen zijn nu niet te lezen; er is niets gewijzigd. Probeer het opnieuw.') from None
+        return lijst
+    lijst.extend(x for x in ruw if isinstance(x, dict)) if isinstance(ruw, list) else None
+    for o in lijst:   # v2.140: de interne goedkeuring is vervallen, die offertes mogen meteen naar de klant
+        if o.get('status') in ('ter_goedkeuring', 'goedgekeurd'):
             o['status'] = 'in_behandeling'
-    for o in lijst if isinstance(lijst, list) else []:   # oude offertes met het hele contact als naam
-        if isinstance(o, dict) and o.get('contactName') and not isinstance(o['contactName'], str) or (isinstance(o, dict) and str(o.get('contactName') or '').startswith('{')):
+    for o in lijst:   # oude offertes met het hele contact als naam
+        if o.get('contactName') and not isinstance(o['contactName'], str) or str(o.get('contactName') or '').startswith('{'):
             o['contactName'] = contact_naam(o['contactName'])
+    if vers:
+        versie = (getattr(GEDEELD, 'versie', None) or {}).get(SLEUTEL)
+        lijst.tag = versie[1] if versie and versie[0] == w else ''
+        lijst.basis = {x.get('id'): _plat(x) for x in lijst}
     return lijst
 
 
 def _bewaar(lijst: list) -> None:
+    """Schrijven met versie. Was een collega net eerder, dan alleen onze eigen wijzigingen op zijn stand zetten; wijzigde hij dezelfde
+    aanvraag, dan een melding (zo wordt een akkoord nooit door twee mensen tegelijk uitgevoerd)."""
+    from .h_backup import Botsing
     grens = (datetime.now() - timedelta(days=400)).strftime('%Y-%m-%d')
-    lijst = [x for x in lijst if x.get('status') in OPEN or str(x.get('at') or '') >= grens]
-    GEDEELD.schrijf_raw(SLEUTEL, json.dumps(lijst, separators=(',', ':')))
+    for poging in range(6):
+        w = json.dumps([x for x in lijst if x.get('status') in OPEN or str(x.get('at') or '') >= grens], separators=(',', ':'))
+        tag = getattr(lijst, 'tag', '')
+        if not tag:
+            GEDEELD.schrijf_raw(SLEUTEL, w)
+            return
+        try:
+            GEDEELD.schrijf_als(SLEUTEL, w, tag)
+            return
+        except Botsing:
+            time.sleep(0.3 * (poging + 1))
+        nu = _stand(True)
+        for x in lijst:
+            oud = lijst.basis.get(x.get('id'))
+            if oud == _plat(x):
+                continue
+            if oud is None:   # nieuwe aanvraag: nummer kan intussen vergeven zijn
+                if any(y.get('nr') == x.get('nr') for y in nu):
+                    x['nr'] = _volgend_nummer(nu)
+                nu.append(x)
+            elif nu.basis.get(x.get('id')) != oud:
+                raise ApiFout('Een collega werkte deze offerte net ook bij. Ververs het venster en kijk eerst wat er is veranderd.')
+            else:
+                nu[next(i for i, y in enumerate(nu) if y.get('id') == x['id'])] = x
+        lijst = nu
+    raise ApiFout('Een collega wijzigde de offertes tegelijk. Probeer het opnieuw.')
 
 
 def _zoek(lijst: list, oid) -> dict:
@@ -133,6 +179,13 @@ def soort_regel(r: dict) -> str:
     return SOORT.get(str(r.get('code') or '').strip()[:1].upper(), 'eenmalig' if r.get('periode') == 'eenmalig' else 'abonnement')
 
 
+def _getal(v) -> float:
+    try:
+        return float(str(v or 0).replace(',', '.'))
+    except ValueError:
+        return 0.0   # een foute regel mag de lijst met alle offertes niet laten stoppen
+
+
 def totalen(o: dict) -> dict:
     """Eenmalig, per maand en per jaar; arbeid apart (vaste prijs of schatting bij nacalculatie)."""
     q = o.get('quote') or {}
@@ -140,7 +193,7 @@ def totalen(o: dict) -> dict:
     for r in q.get('regels') or []:
         if not str(r.get('naam') or '').strip():
             continue
-        bedrag = float(r.get('prijs') or 0) * float(r.get('aantal') or 0)
+        bedrag = _getal(r.get('prijs')) * _getal(r.get('aantal'))
         s = soort_regel(r)
         if s == 'arbeid':
             t['arbeid'] += bedrag
@@ -466,11 +519,18 @@ def _kans_bedrag(at, o: dict) -> None:
 
 def _quote(o: dict, b: dict, ik: dict) -> dict:
     """De ingevulde offerte zoals hij bewaard wordt. rev: telt op bij elke keer opslaan (het scherm ziet zo of het de nieuwste stand heeft)."""
-    regels = [r for r in (b.get('regels') or []) if isinstance(r, dict) and str(r.get('naam') or '').strip()]
+    regels = [dict(r) for r in (b.get('regels') or []) if isinstance(r, dict) and str(r.get('naam') or '').strip()]
+    for r in regels:
+        for k, wat in (('aantal', 'aantal'), ('prijs', 'prijs')):
+            if isinstance(r.get(k), str) and r[k].strip():
+                try:
+                    r[k] = float(r[k].strip().replace(',', '.'))
+                except ValueError:
+                    raise ApiFout(f"Vul bij '{r['naam']}' een geldig getal in als {wat}.") from None
     return {'regels': [{k: r.get(k) for k in ('code', 'naam', 'omschrijving', 'aantal', 'prijs', 'periode', 'productId', 'serviceId', 'iponeKey',
                                               'aboKey', 'unit', 'kost', 'abo', 'bij', 'eerst', 'productNaam', 'productOms') if r.get(k) not in (None, '')} for r in regels][:200],
             'labour': b.get('labour') if b.get('labour') in ('vast', 'nacalculatie') else '', 'intro': str(b.get('intro') or '')[:3000],
-            'validDays': int(b.get('validDays') or 30), 'tarieven': b.get('tarieven') if isinstance(b.get('tarieven'), dict) else {},
+            'validDays': int(_getal(b.get('validDays'))) or 30, 'tarieven': b.get('tarieven') if isinstance(b.get('tarieven'), dict) else {},
             'savedAt': _nu(), 'savedBy': ik['name'], 'rev': int((o.get('quote') or {}).get('rev') or 0) + 1}
 
 
@@ -517,7 +577,7 @@ def _controleer(o: dict) -> None:
         raise ApiFout('De offerte heeft nog geen regels.')
     if any(soort_regel(r) == 'arbeid' for r in regels) and q.get('labour') not in ('vast', 'nacalculatie'):
         raise ApiFout('Kies voor de arbeid: vaste prijs of nacalculatie.')
-    nul = [r['naam'] for r in regels if soort_regel(r) != 'arbeid' and not float(r.get('prijs') or 0) and soort_regel(r) != 'pakket']
+    nul = [r['naam'] for r in regels if soort_regel(r) != 'arbeid' and not _getal(r.get('prijs')) and soort_regel(r) != 'pakket']
     if nul:
         raise ApiFout(f"Vul de prijs in bij: {', '.join(nul[:5])}.")
 
@@ -544,7 +604,11 @@ def oa_pdf(c: Ctx, b: dict) -> dict:
         map_ = Path.home()
     veilig = re.sub(r'[^\w\- ]+', '', str(o.get('company') or 'klant')).strip().replace(' ', '-') or 'klant'
     pad = map_ / f"Offerte-{o['nr']}-{veilig}{'-concept' if concept else ''}.pdf"
-    pad.write_bytes(data)
+    try:
+        pad.write_bytes(data)
+    except PermissionError:   # vorige PDF staat nog open in de PDF-lezer
+        pad = pad.with_name(f'{pad.stem}-{datetime.now():%H%M%S}.pdf')
+        pad.write_bytes(data)
     _openen(pad)
     c.L(f"Offerte {o['nr']} als PDF opgeslagen: {pad.name}.")
     return {'path': str(pad), 'concept': concept}
@@ -580,6 +644,7 @@ def oa_reactie(c: Ctx, b: dict) -> dict:
     _eis_sales(c)
     ik = _ik(c)
     ok = bool(b.get('ok'))
+    at = A._at()   # eerst kijken of Autotask er is: anders staat het akkoord vast zonder dat er iets in gang is gezet
     with _lock:
         lijst = _stand(True)
         o = _zoek(lijst, b.get('id'))
@@ -595,7 +660,6 @@ def oa_reactie(c: Ctx, b: dict) -> dict:
                     x['status'] = 'akkoord'
         _historie(o, ik, 'in_uitvoering' if ok else 'afgewezen', ('Akkoord klant' if ok else 'Klant heeft afgezien') + (f": {b.get('note')}" if b.get('note') else ''))
         _bewaar(lijst)
-    at = A._at()
     if not ok:
         if o.get('opportunityId'):
             try:
@@ -614,15 +678,18 @@ def oa_reactie(c: Ctx, b: dict) -> dict:
     except Exception as e:  # noqa: BLE001 - audit C10: als fout in de uitvoering vastleggen, dan verschijnt de afrondknop
         log.exception('Offerte %s uitvoeren', o.get('nr'))
         uit = {'steps': [], 'errors': [f"Uitvoeren afgebroken: {str(e)[:200]}"], 'contract': None, 'licenseRequests': o.get('licenseRequests') or []}
-    with _lock:
-        lijst = _stand(True)
-        x = _zoek(lijst, o['id'])
-        x['execution'] = {**uit, 'at': _nu(), 'by': ik['name']}
-        if not uit['errors']:
-            # Sales is klaar: het werk zelf loopt verder in het ticket of project van de medewerker.
-            _historie(x, ik, 'afgerond', 'Offerte afgerond: alles in gang gezet; het werk loopt verder in het ticket/project')
-        _bewaar(lijst)
-        o = x
+    try:
+        with _lock:
+            lijst = _stand(True)
+            x = _zoek(lijst, o['id'])
+            x['execution'] = {**uit, 'at': _nu(), 'by': ik['name']}
+            if not uit['errors']:
+                # Sales is klaar: het werk zelf loopt verder in het ticket of project van de medewerker.
+                _historie(x, ik, 'afgerond', 'Offerte afgerond: alles in gang gezet; het werk loopt verder in het ticket/project')
+            _bewaar(lijst)
+            o = x
+    except ApiFout as e:   # alles is al in gang gezet: laat zien wat, zodat niemand het nog een keer doet
+        uit['errors'].append(f'De uitkomst kon niet bij de offerte worden bewaard ({str(e)[:140]}). Het akkoord is wel uitgevoerd; rond de offerte straks met de hand af.')
     _notitie(o, f"Offerte {o['nr']} akkoord: uitvoeren", '\n'.join([f"Akkoord van de klant ({o['customer'].get('who') or 'klant'}), vastgelegd door {ik['name']}.", ''] + uit['steps']
                                                                 + ([''] + ['Let op: ' + f for f in uit['errors']] if uit['errors'] else [])))
     _mail_sturen(c, [o.get('byMail')], 'Akkoord klant: aan de slag', f"{o.get('company')} is akkoord met de offerte. Je kunt het werk inplannen.", o,
@@ -748,7 +815,7 @@ def bestellen(o: dict, regels: list[dict], ik: dict) -> int:
                  'note': f"Offerte {o['nr']}" + (f": {r['omschrijving']}" if r.get('omschrijving') else ''),
                  'productId': int(r['productId']) if r.get('productId') else None, 'price': round(float(r.get('prijs') or 0), 2),
                  'company': str(o.get('company') or '')[:100], 'companyId': o.get('companyId'), 'quoteNumber': o['nr'], 'quoteLine': sleutel[1],
-                 'offerId': o['id'], 'opportunityId': o.get('opportunityId'), 'source': 'offerteaanvraag', 'status': 'open', 'charged': False}
+                 'offerId': o['id'], 'opportunityId': o.get('opportunityId'), 'source': 'offerteaanvraag', 'status': 'open', 'charged': False, 'deliver': True}
             for k in ('ticketId', 'ticketNumber', 'ticketTitle', 'projectId', 'projectName', 'taskId', 'taskTitle'):
                 if o.get(k) not in (None, ''):
                     x[k] = o[k]
@@ -922,7 +989,7 @@ def oa_afname(c: Ctx, b: dict) -> dict:
         return (tid and str(x.get('ticketId') or '') == tid) or (pid and str(x.get('projectId') or '') == pid)
     offertes = [_vorm(c, x, mail) for x in _stand() if hoort(x)]
     orders = []
-    from .h_voorraad import order_status
+    from .h_voorraad import kan_leveren, open_afwijkingen, order_status, te_laat, te_leveren, verwacht
     dt = lambda v: (lambda s: f'{s[8:10]}-{s[5:7]}-{s[:4]}{" " + s[11:16] if len(s) > 11 else ""}' if len(s) >= 10 else s)(str(v or '').replace('T', ' '))  # noqa: E731
     for x in vr_stand()['orders']:
         if hoort(x):
@@ -934,10 +1001,14 @@ def oa_afname(c: Ctx, b: dict) -> dict:
                            'price': x.get('price'), 'charged': bool(x.get('charged')) or x.get('status') == 'binnen',
                            'orderedBy': x.get('orderedBy') or '', 'orderedAt': dt(x.get('orderedAt')), 'supplier': x.get('supplier') or '',
                            'po': x.get('poNumber') or '', 'supplierRef': x.get('supplierRef') or x.get('kenmerk') or '',
-                           'expected': dt(x.get('expected') or lev.get('date')), 'delivery': lev or None, 'receivedBy': x.get('receivedBy') or '', 'receivedAt': dt(x.get('receivedAt')),
+                           'expected': dt(verwacht(x)), 'delivery': lev or None, 'receivedBy': x.get('receivedBy') or '', 'receivedAt': dt(x.get('receivedAt')),
                            'note': x.get('note') or '', 'contactId': x.get('contactId'), 'history': x.get('history') or [],
-                           'next': 'Sales: bestellen' if x.get('status') == 'open' else 'Melden als binnen (Voorraad)' if x.get('status') == 'besteld' else ''})
-    orders.sort(key=lambda o: ({'open': 0, 'besteld': 1}.get(o['status'], 2)))
+                           'wanted': dt(x.get('wanted')), 'responsible': x.get('responsible') or '', 'deliveredBy': x.get('deliveredBy') or '', 'deliveredAt': dt(x.get('deliveredAt')),
+                           'late': te_laat(x), 'canDeliver': kan_leveren(x), 'toDeliver': te_leveren(x), 'deviations': [d.get('text') for d in open_afwijkingen(x)],
+                           'reason': x.get('stopReason') or '', 'approval': x.get('approval') or '', 'poCheck': bool(x.get('poCheck')),
+                           'next': 'Klant: akkoord geven' if x.get('status') == 'open' and x.get('approval') == 'wacht' else 'Sales: bestellen' if x.get('status') == 'open' else
+                                   'Leveren aan de klant' if te_leveren(x) else 'Melden als binnen (Voorraad)' if x.get('status') == 'besteld' else ''})
+    orders.sort(key=lambda o: ({'open': 0, 'besteld': 1, 'binnen': 2 if o['toDeliver'] else 3}.get(o['status'], 4)))
     lic = []
     if tid:
         for x in lic_stand():

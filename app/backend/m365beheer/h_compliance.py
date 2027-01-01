@@ -78,6 +78,7 @@ _GEEN_ROL = re.compile(r'insufficient privileges|authorization_requestdenied|not
 
 class RolOntbreekt(ApiFout):
     """Het Justdata-account mist een rol bij deze klant; met een beheeraccount van de klant lukt het wel."""
+    klant_login = True   # server.py geeft dit door, zodat het scherm de aanmelding zelf kan aanbieden
 
 
 def klant_graph(c: Ctx):
@@ -413,7 +414,8 @@ def ss_apply(c: Ctx, b: dict) -> dict:
     opl = OPLOSSINGEN.get(sleutel)
     if not opl:
         raise ApiFout('Deze actie kan de app niet direct toepassen; gebruik de link naar het beheercentrum.')
-    opl['fn'](c)
+    from .h_baselineregels import zet   # regelt ook de eenmalige Enable-OrganizationCustomization als Exchange daarom vraagt
+    zet({'zet': lambda c2, keus: opl['fn'](c2)}, c, {})
     c.t.weg('securescore')
     c.L(f"Secure Score-actie toegepast ({b.get('id')}): {opl['wat']} Microsoft werkt de score binnen 24-48 uur bij.")
     return {}
@@ -750,6 +752,8 @@ def _gebruikers(c: Ctx) -> dict:
     zelf_toestemming = any(str(x).startswith('ManagePermissionGrantsForSelf.') for x in dur.get('permissionGrantPoliciesAssigned') or [])
     actief = [u for u in lijst if u['mfa'] not in ('disabled', 'shared')]
     zonder = [u for u in actief if u['mfa'] == 'none']
+    onbekend = [u for u in actief if u['mfa'] == 'unknown']
+    geen_auth = isinstance(r['auth'], Exception)   # niet gelezen is niet hetzelfde als in orde
     admin_zonder = [u for u in zonder if u['roles']]
     fwd = r['fwd'] if not isinstance(r['fwd'], Exception) else None
     extern = [f for f in (fwd or {}).get('list', []) if f['external']]
@@ -761,32 +765,32 @@ def _gebruikers(c: Ctx) -> dict:
     oud_gast = [x for x in gasten if _oud(x)]
     controles = [
         {'key': 'mfa', 'title': 'MFA geregistreerd voor alle actieve gebruikers',
-         'status': 'ok' if not zonder else ('err' if admin_zonder else 'warn'),
-         'text': 'Alle actieve gebruikers hebben MFA geregistreerd.' if not zonder else
+         'status': ('unknown' if onbekend else 'ok') if not zonder else ('err' if admin_zonder else 'warn'),
+         'text': (f'Van {len(onbekend)} van {len(actief)} actieve gebruikers is niet bekend of ze MFA hebben.' if onbekend else 'Alle actieve gebruikers hebben MFA geregistreerd.') if not zonder else
                  f'{len(zonder)} van {len(actief)} actieve gebruikers hebben geen MFA' + (f', waarvan {len(admin_zonder)} beheerder(s)!' if admin_zonder else '.')},
         {'key': 'enforce', 'title': 'MFA wordt afgedwongen',
-         'status': 'ok' if afgedwongen else ('warn' if ca['mfaAdmins'] else 'err'),
-         'text': 'Security Defaults staan aan (MFA voor iedereen).' if sd else
+         'status': 'ok' if afgedwongen else 'unknown' if ca_fout else ('warn' if ca['mfaAdmins'] else 'err'),
+         'text': 'Conditional Access kon niet worden gelezen.' if ca_fout and not sd else 'Security Defaults staan aan (MFA voor iedereen).' if sd else
                  ('Een Conditional Access-beleid vraagt MFA voor alle gebruikers en apps.' if ca['mfaAll'] else
                   ('MFA wordt alleen afgedwongen voor beheerders of een selectie, niet voor iedereen.' if ca['mfaAdmins'] else
                    'Er is geen Security Defaults en geen Conditional Access-beleid dat MFA vraagt: registratie alleen is niet genoeg.'))},
         {'key': 'legacy', 'title': 'Verouderde aanmeldmethoden (basisverificatie) geblokkeerd',
-         'status': 'ok' if (sd or ca['legacyBlock']) else 'warn',
-         'text': 'Geblokkeerd via ' + ('Security Defaults.' if sd else 'Conditional Access.') if (sd or ca['legacyBlock'])
+         'status': 'ok' if (sd or ca['legacyBlock']) else 'unknown' if ca_fout else 'warn',
+         'text': 'Conditional Access kon niet worden gelezen.' if ca_fout and not sd else 'Geblokkeerd via ' + ('Security Defaults.' if sd else 'Conditional Access.') if (sd or ca['legacyBlock'])
                  else 'Geen beleid gevonden dat oude protocollen (ActiveSync, IMAP/POP met wachtwoord) blokkeert. Exchange Online heeft basisverificatie wel zelf al uitgezet.'},
         {'key': 'ga', 'title': 'Aantal Global Administrators (advies: 2 tot 4)',
          'status': 'ok' if 2 <= len(ga) <= 4 else ('warn' if len(ga) else 'unknown'),
          'text': f'{len(ga)} Global Administrator(s).' + (' Eén is te weinig (geen reserve bij uitsluiting).' if len(ga) == 1 else '')
                  + (' Meer dan 4 vergroot het risico.' if len(ga) > 4 else '') if rol_data else 'Rollen konden niet worden gelezen.'},
         {'key': 'consent', 'title': 'Gebruikers mogen zelf apps toestemming geven',
-         'status': 'warn' if zelf_toestemming else 'ok',
-         'text': 'Ja: gebruikers kunnen apps van derden toegang geven tot hun gegevens (risico op "consent phishing").' if zelf_toestemming
+         'status': 'unknown' if geen_auth else 'warn' if zelf_toestemming else 'ok',
+         'text': 'Kon niet worden gelezen.' if geen_auth else 'Ja: gebruikers kunnen apps van derden toegang geven tot hun gegevens (risico op "consent phishing").' if zelf_toestemming
                  else 'Nee: alleen beheerders geven toestemming aan apps.'},
         {'key': 'apps', 'title': 'Gebruikers mogen app-registraties maken',
-         'status': 'warn' if dur.get('allowedToCreateApps') else 'ok',
-         'text': 'Ja: iedere gebruiker kan apps registreren in Entra.' if dur.get('allowedToCreateApps') else 'Nee.'},
+         'status': 'unknown' if geen_auth else 'warn' if dur.get('allowedToCreateApps') else 'ok',
+         'text': 'Kon niet worden gelezen.' if geen_auth else 'Ja: iedere gebruiker kan apps registreren in Entra.' if dur.get('allowedToCreateApps') else 'Nee.'},
         {'key': 'invite', 'title': 'Wie mag gasten uitnodigen',
-         'status': 'warn' if auth.get('allowInvitesFrom') == 'everyone' else 'ok',
+         'status': 'unknown' if geen_auth else 'warn' if auth.get('allowInvitesFrom') == 'everyone' else 'ok',
          'text': {'everyone': 'Iedereen, ook gasten zelf.', 'adminsGuestInvitersAndAllMembers': 'Alle leden (standaard).',
                   'adminsAndGuestInviters': 'Alleen beheerders en Gastuitnodigers.', 'none': 'Niemand.'}.get(auth.get('allowInvitesFrom'), auth.get('allowInvitesFrom') or 'Onbekend')},
         {'key': 'fwd', 'title': 'Postvakken die extern doorsturen',
@@ -829,8 +833,16 @@ def cd_cleanup(c: Ctx, b: dict) -> dict:
         raise ApiFout('Onbekende actie.')
     g = c.g
 
+    def _weg(pad: str) -> None:
+        try:
+            g.delete(pad)
+        except ApiFout as e:
+            if e.status != 404:   # 404 = al weg (bijv. na een time-out nog een keer): gewoon door met de rest
+                raise
+
     def een(d: dict):
         naam = d.get('name') or d.get('id')
+        klaar = ''
         try:
             if actie in ('disable', 'enable'):
                 if not d.get('entraId'):
@@ -838,15 +850,18 @@ def cd_cleanup(c: Ctx, b: dict) -> dict:
                 g.patch(f"/devices/{d['entraId']}", {'accountEnabled': actie == 'enable'})
                 return f"{naam}: {'uitgeschakeld' if actie == 'disable' else 'weer ingeschakeld'} in Entra ID."
             if d.get('intune'):
-                g.delete(f"/deviceManagement/managedDevices/{d['id']}")
+                _weg(f"/deviceManagement/managedDevices/{d['id']}")
+                klaar = ' Uit Intune is het al verwijderd.'
             if d.get('entraId'):
-                g.delete(f"/devices/{d['entraId']}")
+                _weg(f"/devices/{d['entraId']}")
             return f'{naam}: verwijderd' + (' uit Intune en Entra ID.' if d.get('intune') and d.get('entraId') else '.')
         except ApiFout as e:
             fout = str(e)
             if 'autopilot' in fout.lower() or 'ZtdDeviceAssigned' in fout:
                 fout = 'staat in Autopilot; verwijder het eerst daar (Apparaten > Autopilot).'
-            return f'FOUT {naam}: {fout[:200]}'
+            elif e.status == 404:
+                fout = 'bestaat niet meer in Entra ID; vernieuw de lijst.'
+            return f'FOUT {naam}: {fout[:200]}{klaar}'
     with ThreadPoolExecutor(max_workers=6) as ex:
         regels = list(ex.map(een, b.get('items') or []))
     for r in regels:

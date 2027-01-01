@@ -202,7 +202,8 @@ def _flush(s: dict) -> None:
 
 def opnemen(tid) -> dict | None:  # noqa: C901
     """Voor handmatig boeken (tijd boeken, afronden, meekijken): de lopende sessie stopt en de app-tijdregel verdwijnt; de
-    handmatige tijdregel neemt alle acties op. Geeft {start (datetime), minutes, text} terug, of None."""
+    handmatige tijdregel neemt alle acties op. Geeft {start (datetime), minutes, text} terug, of None.
+    Lukt het boeken daarna niet, dan zet terugzetten() de registratie weer klaar."""
     _laad()
     k = str(int(tid))
     with _lk:
@@ -210,7 +211,7 @@ def opnemen(tid) -> dict | None:  # noqa: C901
         if not s:
             return None
         if _verlopen(s):
-            if s.get('dirty'):
+            if s.get('dirty') and (s.get('tijd') or {}).get('id'):
                 _S.pop(k, None)
                 _flush_veilig(s)   # oude sessie gewoon afmaken
             else:
@@ -230,7 +231,25 @@ def opnemen(tid) -> dict | None:  # noqa: C901
                         'minutes': 0, 'text': '', 'kept': True}
     _bewaar()
     regels = '\n'.join(f"- {datetime.fromtimestamp(i['t']):%H:%M} {i['tekst']}" for i in s['items'])
-    return {'start': datetime.fromtimestamp(s['start'], timezone.utc), 'minutes': minuten(s), 'text': 'Uitgevoerde acties:\n' + regels, 'niveau': s.get('niveau') or ''}
+    uit = {'start': datetime.fromtimestamp(s['start'], timezone.utc), 'minutes': minuten(s), 'text': 'Uitgevoerde acties:\n' + regels, 'niveau': s.get('niveau') or '', 'sessie': s}
+    s['tijd'] = None   # die regel is weg (of was er niet)
+    return uit
+
+
+def terugzetten(opgenomen: dict | None) -> None:
+    """Het boeken lukte niet: de opgenomen acties komen terug in de lopende registratie, zodat er geen tekst kwijt is."""
+    s = (opgenomen or {}).get('sessie')
+    if not s:
+        return
+    with _lk:
+        nu = _S.get(s['tid'])   # intussen ging iemand verder: samenvoegen
+        if nu and nu is not s:
+            nu['items'] = s['items'] + [i for i in nu['items'] if i not in s['items']]
+            nu['start'] = min(nu['start'], s['start'])
+        else:
+            s['last'] = time.time()
+            _S[s['tid']] = s
+    _bewaar()
 
 
 def loskoppelen(tid, time_id) -> None:
@@ -311,9 +330,11 @@ ACTIES = {
     'sd.tijd.wijzig': ('ticketId', lambda b, d, r: 'Eerdere tijdregel gecorrigeerd.', True),
     'sd.tijd.weg': ('ticketId', lambda b, d, r: 'Eerdere tijdregel verwijderd (vergissing gecorrigeerd).', True),
     'sd.ticket.wijzig': ('id', lambda b, d, r: _log(r) or 'Ticketgegevens bijgewerkt.'),
+    'sd.ticket.koppelapparaat': ('id', lambda b, d, r: _log(r)),
     'sd.status': ('id', lambda b, d, r: _log(r)),
+    'sd.heropenen': ('id', lambda b, d, r: _log(r), True),
     'sd.soort': ('ids', lambda b, d, r: _log(r)),
-    'sd.wacht': ('id', lambda b, d, r: _log(r) + (f" Reden: {_kort(b.get('reason'), 200)}" if b.get('reason') else '')),
+    'sd.wacht': ('id', lambda b, d, r: _log(r) + (f" Reden: {_kort(b.get('reden') or b.get('reason'), 200)}" if b.get('reden') or b.get('reason') else '')),
     'sd.hervat': ('id', lambda b, d, r: _log(r)),
     'sd.collega': ('id', lambda b, d, r: f"Collega ingeschakeld: {_kort(b.get('message'), 200)}"),
     'sd.triage': ('ids', lambda b, d, r: _triage(b)),
@@ -340,6 +361,10 @@ ACTIES = {
     'vr.ticket.product': ('ticketId', lambda b, d, r: _log(r) or 'Product op het ticket gezet.'),
     'vr.ticket.product.weg': ('ticketId', lambda b, d, r: _log(r) or 'Product van het ticket gehaald.'),
     'vr.bestellen': ('ticketId', lambda b, d, r: _log(r) or 'Product laten bestellen.'),
+    'vr.geleverd': ('ticketId', lambda b, d, r: _log(r) or 'Product geleverd aan de klant.'),
+    'vr.akkoord': ('ticketId', lambda b, d, r: _log(r)),
+    'vr.bestelling.stop': ('ticketId', lambda b, d, r: _log(r)),
+    'vr.afwijking.klaar': ('ticketId', lambda b, d, r: _log(r)),
     'sc.nieuw': ('ticketId', lambda b, d, r: _log(r)),
     'sc.wijzig': ('ticketId', lambda b, d, r: _log(r)),
     'sc.verwijder': ('ticketId', lambda b, d, r: _log(r)),
@@ -352,6 +377,7 @@ ACTIES = {
                                f"{' en uit alle groepen gehaald' if b.get('removeGroups') else ''}."),
     'omg.installatie': ('ticketId', lambda b, d, r: f"Programma's en instellingen op de computer {b.get('deviceName', '')} geïnstalleerd (op afstand)."),
     **{f'tel.proc.{k}': ('ticketId', lambda b, d, r: _log(r)) for k in ('start', 'm365', 'niet', 'stap', 'terug', 'stoppen', 'mail', 'besteld', 'server', 'thuis', 'vpn.weg', 'vpn.geen', 'gegevens.mail')},
+    'lijst.aanvraag': ('ticketId', lambda b, d, r: _log(r) or 'Aanvraag in of uit dienst vastgelegd.'),
     'lijst.vink': ('ticketId', lambda b, d, r: _log(r) or 'Afvinklijst bijgewerkt.'),
     'adv.ticket': ('id', lambda b, d, r: 'Uitgezocht hoe het probleem op te lossen is.'),
     'adv.kennis': ('ticketId', lambda b, d, r: f"Bekende oplossing uit IT Glue bekeken: {_kort(b.get('docTitle'), 120)}" if b.get('docTitle') else 'Bekende oplossing uit IT Glue bekeken.'),
@@ -526,8 +552,8 @@ def tl_stand(c: Ctx, b: dict) -> dict:
 # documentatie, Microsoft 365 zonder ticketbalk-keuze, ...) met tekst en tijd in dat ticket. Alleen in het geheugen (per sessie).
 _ACTIEF: dict = {'ticket': None}
 # Voorvoegsels van acties die gekoppeld mogen worden (geen lees- en instelacties; die komen via LEES/NIET niet hier)
-KOPPEL = ('prt.', 'bd.', 'abo.', 'oa.', 'vr.', 'rmm.', 'omg.', 'doc.', 'pr.', 'sa.', 'bk.', 'dm.', 'lic.', 'sc.', 'sd.', 'mail.', 'ig.', 'kd.', 'edr.', 'un.', 'pf.', 'dt.', 'ob.', 'siem.', 'dw.', 'ak.', 'wm.', 'bl.')
-NIET_KOPPELEN = ('bl.oz.lijst', 'bl.oz.voorbeeld', 'bl.oz.bekijk', 'bl.catalogus', 'bl.overzicht', 'bl.klant', 'bl.meten', 'bl.voorbeeld', 'bl.rapportcheck', 'bl.toewijzen', 'bl.accepteer', 'bl.vastleggen.lijst', 'bl.beleid', 'bl.nacht.status', 'bl.nacht.klanten', 'bl.historie', 'bl.backups', 'bl.backup', 'bl.backup.object', 'bl.sp.overzicht', 'bl.eigen.', 'bl.handmatig', 'bl.vastleggen', 'bl.rapport.', 'bl.backup.export', 'bl.nacht.nu', 'oa.lijst', 'oa.afname', 'oa.pdf', 'oa.verzend.opties', 'oa.verzending', 'omg.adusers', 'rmm.agent', 'sd.merge', 'sd.problem', 'sd.tijd', 'sd.afsluiten', 'ts.', 'sd.ticket', 'sd.snel', 'rmm.sessie', 'edr.keys', 'edr.status', 'sd.melding', 'tl.', 'dash.', 'meld.', 'bk.keys', 'at.keys', 'mail.instellingen', 'mail.test',
+KOPPEL = ('prt.', 'bd.', 'abo.', 'oa.', 'vr.', 'rmm.', 'omg.', 'doc.', 'pr.', 'sa.', 'bk.', 'dm.', 'lic.', 'sc.', 'sd.', 'mail.', 'ig.', 'kd.', 'edr.', 'un.', 'pf.', 'dt.', 'ob.', 'siem.', 'dw.', 'ak.', 'wm.', 'bl.', 'ik.', 'bp.')
+NIET_KOPPELEN = ('ik.keys', 'ik.dmarc', 'ik.rapport', 'ik.ht.lijst', 'ik.ht.get', 'ik.ht.bedrijf', 'ik.ht.website', 'ik.ht.klant', 'ik.ht.vink', 'ik.ht.logo', 'ik.ht.klantlijst', 'ik.ht.klantlijst.lees', 'ik.ht.pdf', 'bp.keys', 'bp.pdf', 'bp.status', 'bl.oz.lijst', 'bl.oz.voorbeeld', 'bl.oz.bekijk', 'bl.catalogus', 'bl.overzicht', 'bl.klant', 'bl.meten', 'bl.voorbeeld', 'bl.rapportcheck', 'bl.toewijzen', 'bl.accepteer', 'bl.vastleggen.lijst', 'bl.beleid', 'bl.nacht.status', 'bl.nacht.klanten', 'bl.historie', 'bl.backups', 'bl.backup', 'bl.backup.object', 'bl.sp.overzicht', 'bl.eigen.', 'bl.handmatig', 'bl.vastleggen', 'bl.rapport.', 'bl.backup.export', 'bl.nacht.nu', 'oa.lijst', 'oa.afname', 'oa.pdf', 'oa.verzend.opties', 'oa.verzending', 'omg.adusers', 'rmm.agent', 'sd.merge', 'sd.problem', 'sd.tijd', 'sd.afsluiten', 'ts.', 'sd.ticket', 'sd.snel', 'rmm.sessie', 'edr.keys', 'edr.status', 'sd.melding', 'tl.', 'dash.', 'meld.', 'bk.keys', 'at.keys', 'mail.instellingen', 'mail.test',
                  'sd.inrichting', 'kd.opslaan', 'omg.opslaan', 'omg.componenten', 'rmm.keys', 'ig.keys', 'adv.keys', 'pf.lijst', 'pf.overzicht', 'pf.ververs', 'pf.status', 'pf.job', 'pf.update.kijk', 'pf.vpn.klant', 'pf.backups', 'pf.vpn.opslaan', 'pf.vpn.tonen', 'dt.lijst', 'dt.status', 'dt.backups', 'dt.firmware.vooraf', 'dt.web', 'ob.lijst', 'ob.status', 'ob.script', 'pf.script', 'ob.lezen', 'ob.meten')
 
 

@@ -237,7 +237,7 @@ function VastProject({ o, close }) {
   const maak = async () => {
     const x = await act('sa.contract.vast', { companyId: o.companyId, opportunityId: o.id, name: v.name.trim(), amount: Number(v.amount), hours: Number(v.hours || 0), months: Number(v.months || 3),
       description: o.description || '' }, { msg: 'Vaste prijs-contract aanmaken...' });
-    if (x) { toast(x.project ? `Contract aangemaakt en gekoppeld aan project ${x.project}.` : 'Contract aangemaakt; het project van deze kans krijgt dit contract.', 'g'); close(true); }
+    if (x) { toast((x.project ? `Contract aangemaakt en gekoppeld aan project ${x.project}.` : 'Contract aangemaakt; het project van deze kans krijgt dit contract.') + (x.errors?.length ? ` Let op: ${x.errors.join('; ')}` : ''), x.errors?.length ? 'e' : 'g'); close(true); }
   };
   return (
     <div className="card" style={{ padding: 12, marginTop: 8 }}>

@@ -233,7 +233,7 @@ export function KlokBalk({ strip = false }) {
   const alleKlokken = Object.values(STAND).map((x) => x.klok);
   const eerder = alleKlokken.filter((k) => k.oud);   // van een eerdere dag en nog niet geboekt
   const lijst = alleKlokken.filter((k) => !k.oud).sort((a, b) => (b.key === ACTIEF) - (a.key === ACTIEF));
-  const ontkoppel = async () => { const r = await act('tl.actief.set', { ticket: null }, { quiet: true, nobusy: true }); if (r) window.dispatchEvent(new CustomEvent('jd-actief', { detail: null })); };
+  const ontkoppel = async () => { const r = await act('tl.actief.set', { ticket: null }, { nobusy: true }); if (r) window.dispatchEvent(new CustomEvent('jd-actief', { detail: null })); };
   useTik(lijst.some((k) => k.running));
   if (!lijst.length && !eerder.length) return null;
   const toon = alle ? lijst : lijst.slice(0, 3);

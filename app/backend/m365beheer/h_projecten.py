@@ -406,26 +406,30 @@ def pr_taak(c: Ctx, b: dict) -> dict:
         body['title'] = str(b['title'])[:255]
     if not body:
         raise ApiFout('Niets te wijzigen.')
-    fouten = []
+    fouten, gelukt = [], []
     for tid in b.get('ids') or [b.get('id')]:
+        taak: dict = {}
         try:
             if rid:
                 taak = at.req('GET', f'Tasks/{int(tid)}').get('item') or {}
                 _wijs_taak(at, lambda x, t_=int(tid): _patch_taak(at, pid, {'id': t_, **body, **x}), rid, taak, pid, rol)
             else:
                 _patch_taak(at, pid, {'id': int(tid), **body})
+            gelukt.append(int(tid))
         except ApiFout as e:
-            fouten.append(str(e)[:200])
+            fouten.append(f"{taak.get('title') or f'taak {tid}'}: {str(e)[:200]}" if b.get('ids') else str(e)[:200])
     _CACHE.pop('ov', None)
-    if fouten:
+    if not gelukt:
         raise ApiFout('; '.join(fouten))
-    c.L('Projecttaak bijgewerkt.')
+    c.L('Projecttaak bijgewerkt.' if not b.get('ids') else f'{len(gelukt)} projecttaak/projecttaken bijgewerkt.')
+    if fouten:   # een deel staat er al: geen fout, anders lijkt alles mislukt
+        c.L('FOUT: niet bijgewerkt: ' + '; '.join(fouten)[:400])
     try:
         from .h_documentatie import plan
         plan(pid, 'taak bijgewerkt')
     except Exception:  # noqa: BLE001 - documentatie mag een wijziging nooit hinderen
         pass
-    return {}
+    return {'ok': len(gelukt), 'done': gelukt, 'errors': fouten}
 
 
 @api('pr.taak.nieuw')
@@ -538,6 +542,10 @@ def pr_vankans(c: Ctx, b: dict) -> dict:
     if not kans:
         raise ApiFout('Saleskans niet gevonden.')
     from .h_sales import getal
+    if not b.get('leadId'):   # v2.123.9: een project zonder projectleider is voor niemand vindbaar (eerst controleren: anders staat de kans al op gewonnen)
+        raise ApiFout('Kies een projectleider: wie voert dit project uit?')
+    if b.get('end') and str(b['end'])[:10] < str(b.get('start') or datetime.now().strftime('%Y-%m-%d'))[:10]:
+        raise ApiFout('De einddatum ligt voor de startdatum.')
     if getal(kans.get('status')) not in statussen(at)['wonAll']:
         # Project maken van een open kans = eerst definitief maken (gewonnen)
         from .h_sales import maak_definitief
@@ -556,8 +564,6 @@ def pr_vankans(c: Ctx, b: dict) -> dict:
     naam = str(b.get('name') or kans.get('title') or 'Project').strip()[:100]
     body = {'projectName': naam, 'companyID': kans['companyID'], 'projectType': klant, 'status': status, 'startDateTime': _iso(start), 'endDateTime': _iso(eind),
             'opportunityID': kans['id'], 'description': (str(b.get('description') or '') or str(kans.get('description') or ''))[:7900] or None}
-    if not b.get('leadId'):   # v2.123.9: een project zonder projectleider is voor niemand vindbaar
-        raise ApiFout('Kies een projectleider: wie voert dit project uit?')
     body['projectLeadResourceID'] = int(b['leadId'])
     from .h_contracten import vast_contract, vast_van_kans
     vast = vast_van_kans(at, kans['id'])

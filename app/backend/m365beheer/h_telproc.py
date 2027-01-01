@@ -73,6 +73,8 @@ def _lees(vers: bool = False) -> dict:
     try:
         d = json.loads(w) if w else {}
     except ValueError:
+        if vers:   # voor een wijziging: nooit met een lege stand de procedures van iedereen overschrijven
+            raise ApiFout('De lopende procedures zijn niet te lezen. Er is niets gewijzigd; meld dit bij de beheerder van de app.') from None
         d = {}
     d.setdefault('runs', [])
     d.setdefault('vrij', [])
@@ -737,8 +739,15 @@ def _vergeten(ticket_id, vers: bool = False) -> str:
     return v.get('soort', '') if not v.get('niet') and not any(str(r['ticketId']) == str(ticket_id) for r in d['runs']) else ''
 
 
-def eis_klaar(ticket_id) -> None:
-    """Een ticket met een lopende procedure, of een waarop die nog moet beginnen, kan nog niet worden afgerond."""
+def eis_klaar(ticket_id, behalve=()) -> None:
+    """Een ticket met een lopende procedure, een waarop die nog moet beginnen, of een met open stappen op de afvinklijst, kan nog niet
+    worden afgerond. behalve = stappen van de afvinklijst die tijdens het afronden zelf gebeuren ('contract', 'klant')."""
+    procedure_klaar(ticket_id)
+    from .h_afsluiten import lijst_eis
+    lijst_eis(ticket_id, behalve)
+
+
+def procedure_klaar(ticket_id) -> None:
     namen = open_op_ticket(ticket_id) and open_op_ticket(ticket_id, True)   # vers nakijken: een collega kan hem net hebben afgerond
     if namen:
         raise ApiFout(f"De procedure voor {' en '.join(namen)} is nog niet klaar. Open het ticket en doorloop bovenaan de laatste stappen, "
@@ -750,7 +759,7 @@ def eis_klaar(ticket_id) -> None:
 
 def eis_klaar_status(at, ticket_id, status) -> None:
     """Zelfde controle als de status met de hand op afgerond wordt gezet."""
-    if status in (None, '') or not (open_op_ticket(ticket_id) or _vergeten(ticket_id)):
+    if status in (None, ''):
         return
     from . import h_autotask as A
     if str(status) in {str(x) for x in A.eindstatussen(at).values() if x is not None}:
@@ -811,7 +820,10 @@ def vrij_weg(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     with _lock:
         d = _lees(True)
-        d['vrij'] = [v for v in d['vrij'] if not (v['id'] == b['id'] and v['status'] == 'vrij')]
+        over = [v for v in d['vrij'] if not (v['id'] == b.get('id') and v['status'] == 'vrij')]
+        if len(over) == len(d['vrij']):
+            raise ApiFout('Deze extensie staat niet meer op de lijst met vrije extensies. Vernieuw het overzicht.')
+        d['vrij'] = over
         _schrijf(d)
     c.L('Extensie van de lijst met vrije extensies gehaald.')
     return {'ok': True}

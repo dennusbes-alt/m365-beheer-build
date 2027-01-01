@@ -69,6 +69,7 @@ class Updater:
         self.klaar = threading.Event()
         self.resultaat: dict = {'current': __version__, 'available': False}
         self.stoppen = None  # wordt door main gezet: sluit de app af
+        self._slot = threading.Lock()   # blijft dicht zodra het hulpscript loopt: nooit twee tegelijk
 
     def start(self) -> None:
         threading.Thread(target=self._controleer, daemon=True, name='update').start()
@@ -104,6 +105,15 @@ class Updater:
         return {k: v for k, v in self.resultaat.items() if not k.startswith('_')}
 
     def installeren(self) -> None:
+        if not self._slot.acquire(blocking=False):
+            raise RuntimeError('De update wordt al gedownload. De app start zo vanzelf opnieuw.')
+        try:
+            self._installeren()
+        except BaseException:
+            self._slot.release()
+            raise
+
+    def _installeren(self) -> None:
         b = self.resultaat.get('_bestand')
         doel = geinstalleerde_map()
         if not self.resultaat.get('available') or not b:
@@ -115,12 +125,18 @@ class Updater:
         tmp = Path(tempfile.mkdtemp(prefix='m365beheer-update-'))
         zip_ = tmp / 'update.zip'
         h = hashlib.sha256()
-        with requests.get(b['url'], stream=True, timeout=(5, 60)) as r:
-            r.raise_for_status()
-            with open(zip_, 'wb') as f:
-                for blok in r.iter_content(1024 * 256):
-                    f.write(blok)
-                    h.update(blok)
+        try:
+            with requests.get(b['url'], stream=True, timeout=(5, 60)) as r:
+                r.raise_for_status()
+                with open(zip_, 'wb') as f:
+                    for blok in r.iter_content(1024 * 256):
+                        f.write(blok)
+                        h.update(blok)
+        except requests.RequestException as e:
+            log.info('Update downloaden: %s', str(e)[:200])
+            raise RuntimeError('Downloaden van de update lukte niet: geen verbinding, of de server gaf een fout. Er is niets gewijzigd; probeer het later opnieuw.') from None
+        except OSError as e:
+            raise RuntimeError(f'De update kon niet worden opgeslagen ({e.strerror or type(e).__name__}). Is er genoeg schijfruimte?') from None
         if b.get('sha256') and h.hexdigest().lower() != str(b['sha256']).lower():
             raise RuntimeError('De download is beschadigd (controlegetal klopt niet). Probeer het later opnieuw.')
         log.info('Update %s gedownload, installeren na afsluiten.', self.resultaat.get('latest'))
@@ -282,5 +298,6 @@ DOWNLOADPAGINA = UPDATE_BASIS.rsplit('/', 1)[0] + '/download/'
 def download(c: Ctx, b: dict) -> dict:
     """Downloadpagina openen in de standaardbrowser (niet in het app-venster)."""
     import webbrowser
-    webbrowser.open(DOWNLOADPAGINA)
+    if not webbrowser.open(DOWNLOADPAGINA):
+        raise RuntimeError(f'De browser kon niet worden geopend. Ga zelf naar {DOWNLOADPAGINA}')
     return {}

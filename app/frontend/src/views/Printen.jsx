@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ExternalLink, Info, MapPin, Pencil, Plus, Printer, RefreshCw, Server, Share2, ShieldCheck, Trash2, Users, UsersRound, X, XCircle } from 'lucide-react';
 import { Toestemming } from '../Toestemming.jsx';
 import { act, api } from '../api.js';
+import Mislukt from '../Mislukt.jsx';
 import { Msg, ask, askType, openModal } from '../overlays.jsx';
 import { Btn, Chip, Loading, Picker, SearchBox, Tabs, dt, useFilter, MeerMenu } from '../ui.jsx';
 
@@ -162,12 +163,12 @@ function ShareEditor({ d, start, close }) {
   const [toegang, setToegang] = useState(null);
   const [kies, setKies] = useState(null);   // {users, groups}
   const bestaand = !!start.id;
+  const herlaad = () => api('print.share.access', { id: start.id }, { quiet: true }).then(setToegang).catch((e) => setToegang({ fout: e.message }));
   useEffect(() => {
-    if (bestaand) api('print.share.access', { id: start.id }, { quiet: true }).then(setToegang).catch(() => setToegang({ users: [], groups: [] }));
+    if (bestaand) herlaad();
     Promise.all([api('users', {}, { quiet: true }).catch(() => ({ users: [] })), api('groups.list', { fresh: false }, { quiet: true }).catch(() => ({ groups: [] }))])
       .then(([u, g]) => setKies({ users: u.users.map((y) => ({ v: `u:${y.id}`, l: y.name, s: y.upn })), groups: g.groups.filter((y) => ['M365', 'Beveiliging', 'Dynamisch'].includes(y.type)).map((y) => ({ v: `g:${y.id}`, l: y.name, s: `groep · ${y.type}` })) }));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const herlaad = () => api('print.share.access', { id: start.id }, { quiet: true }).then(setToegang);
   const toevoegen = async (i) => {
     const [soort, id] = i.v.split(':');
     if (await act('print.share.access.add', { id: start.id, name: x.name, users: soort === 'u' ? [id] : [], groups: soort === 'g' ? [id] : [] }, { msg: 'Toegang geven...' })) herlaad();
@@ -186,7 +187,7 @@ function ShareEditor({ d, start, close }) {
     {!x.allowAll && (bestaand ? (
       <div className="up-toegang">
         <b>Mag printen</b>
-        {!toegang ? <Loading text="Ophalen..." /> : !toegang.users.length && !toegang.groups.length ? <div className="hint">Nog niemand. Voeg hieronder gebruikers of groepen toe.</div> : (
+        {!toegang ? <Loading text="Ophalen..." /> : toegang.fout ? <Mislukt wat="Wie mag printen" tekst={toegang.fout} opnieuw={() => { setToegang(null); herlaad(); }} /> : !toegang.users.length && !toegang.groups.length ? <div className="hint">Nog niemand. Voeg hieronder gebruikers of groepen toe.</div> : (
           <div className="up-chips">{toegang.groups.map((g) => <span key={g.id} className="up-chip"><UsersRound size={12} />{g.name}<button type="button" title="Intrekken" onClick={() => intrekken('g', g)}><X size={12} /></button></span>)}
             {toegang.users.map((u) => <span key={u.id} className="up-chip"><Users size={12} />{u.name}<button type="button" title="Intrekken" onClick={() => intrekken('u', u)}><X size={12} /></button></span>)}</div>)}
         {kies ? <Picker items={[...kies.groups, ...kies.users]} onPick={toevoegen} placeholder="Zoek gebruiker of groep om toe te voegen..." height={170} /> : <Loading text="Gebruikers en groepen ophalen..." />}

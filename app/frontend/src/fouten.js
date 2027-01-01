@@ -15,6 +15,8 @@ const REGELS = [
     'De dienst reageerde niet op tijd. Probeer het zo opnieuw; bij grote lijsten helpt het om eerst te filteren.', true],
   [/max retries|connectionerror|connection (reset|aborted|refused)|getaddrinfo|name or service not known|nodename nor servname|ssl(error|eoferror)|eof occurred|remote end closed/i,
     'De dienst is niet bereikbaar. Controleer je internet- of VPN-verbinding en probeer het opnieuw.', true],
+  [/on-premises mastered|on-premises (organization|environment)|dirsync|directory sync|synchroni[sz]ed from|write scope/i,
+    'Dit komt uit de Active Directory van de klant (eigen server). Wijzig het daar; na de synchronisatie staat het ook in Microsoft 365.', true],
   [/\b401\b|unauthori[sz]ed|invalid[_ ]token|token (is )?expired|invalid_grant/i,
     'De aanmelding of koppeling is verlopen. Meld opnieuw aan, of laat de app-beheerder de koppeling vernieuwen bij Instellingen.', true],
   [/\b403\b|forbidden|authorization_requestdenied|insufficient privileges|access (is )?denied/i,
@@ -23,7 +25,7 @@ const REGELS = [
     'Dit bestaat niet (meer). Mogelijk is het net verwijderd of gewijzigd: vernieuw het scherm en probeer het opnieuw.', true],
   [/\b50[0234]\b|internal server error|bad gateway|service unavailable|gateway timeout/i,
     'De dienst heeft een storing. Probeer het over een paar minuten opnieuw.', true],
-  [/^(\w+Error|\w+Exception|KeyError|TypeError|ValueError|AttributeError|IndexError)\b|'nonetype' object|object has no attribute|list index out of range|unsupported operand|invalid literal for|not subscriptable|is not iterable|positional argument|^onbekende fout$/i,
+  [/^(StopIteration|\w+Error|\w+Exception|KeyError|TypeError|ValueError|AttributeError|IndexError)\b|'nonetype' object|object has no attribute|list index out of range|unsupported operand|invalid literal for|not subscriptable|is not iterable|positional argument|^onbekende fout$/i,
     'Er ging iets mis in het programma. Probeer het opnieuw; blijft het, stuur dan het logboek (m365-beheer-app-log.txt in je gebruikersmap) naar de app-beheerder.', true],
 ];
 
@@ -69,7 +71,7 @@ export function vertaalFouten(x, diepte = 0) {
 const LOGIN = [
   [/geannuleerd|access_denied|AADSTS65004|cancel/i, 'Inloggen is geannuleerd', 'Het browservenster is gesloten of je koos Annuleren. Klik op Nu aanmelden om het opnieuw te proberen.'],
   [/failed to fetch|networkerror|load failed|err_connection|verbinding met het programma/i, 'Geen verbinding met het programma', 'Justdata beheer reageert niet. Wacht even en probeer het opnieuw; blijft het, sluit het programma en start het opnieuw.'],
-  [/timed? ?out|timeout|duurde te lang|verlopen voordat/i, 'Het inloggen duurde te lang', 'Het browservenster bleef te lang open zonder dat het inloggen werd afgerond. Klik op Nu aanmelden en rond het inloggen in de browser af.'],
+  [/timed? ?out|timeout|duurde te lang|verlopen voordat|flow in time|not complete .* in time/i, 'Het inloggen duurde te lang', 'Het browservenster bleef te lang open zonder dat het inloggen werd afgerond. Klik op Nu aanmelden en rond het inloggen in de browser af.'],
   [/AADSTS50020|AADSTS50177|AADSTS90072|geen toegang tot deze klant|niet bij Justdata/i, 'Dit account hoort niet bij Justdata', 'Log in met je Justdata-beheerdersaccount (je eigen account bij Justdata), niet met een account van een klant of een privéaccount.'],
   [/AADSTS50126|AADSTS50034|invalid username or password|onjuist wachtwoord/i, 'Gebruikersnaam of wachtwoord klopt niet', 'Controleer je gebruikersnaam en wachtwoord en probeer het opnieuw.'],
   [/AADSTS50053|AADSTS50057|locked|disabled|geblokkeerd|uitgeschakeld/i, 'Je account is geblokkeerd of uitgeschakeld', 'Neem contact op met de beheerder van Justdata om je account vrij te geven.'],

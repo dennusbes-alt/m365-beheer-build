@@ -28,7 +28,7 @@ def gedeeld(c: Ctx, b: dict) -> dict:
 @api('user.get')
 def user_get(c: Ctx, b: dict) -> dict:
     u = c.g.get(f"/users/{b['id']}?$select=id,displayName,givenName,surname,userPrincipalName,mail,jobTitle,department,officeLocation,"
-                "mobilePhone,accountEnabled,usageLocation,assignedLicenses,licenseAssignmentStates,proxyAddresses")
+                "mobilePhone,businessPhones,accountEnabled,usageLocation,assignedLicenses,licenseAssignmentStates,proxyAddresses,onPremisesSyncEnabled,userType")
     al = [{'addr': re.sub(r'(?i)^smtp:', '', p), 'primary': p.startswith('SMTP:')}
           for p in u.get('proxyAddresses') or [] if p.lower().startswith('smtp:')]
     states = u.get('licenseAssignmentStates') or []
@@ -43,7 +43,8 @@ def user_get(c: Ctx, b: dict) -> dict:
     return {'id': u['id'], 'name': u.get('displayName') or '', 'given': u.get('givenName') or '', 'sur': u.get('surname') or '',
             'upn': u.get('userPrincipalName') or '', 'mail': u.get('mail') or '', 'title': u.get('jobTitle') or '',
             'dept': u.get('department') or '', 'office': u.get('officeLocation') or '', 'mobile': u.get('mobilePhone') or '',
-            'on': u.get('accountEnabled') is not False, 'loc': u.get('usageLocation') or '', 'aliases': al, 'licenses': lic}
+            'phone': next(iter(u.get('businessPhones') or []), '') or '', 'on': u.get('accountEnabled') is not False, 'loc': u.get('usageLocation') or '', 'aliases': al, 'licenses': lic,
+            'sync': bool(u.get('onPremisesSyncEnabled')), 'guest': u.get('userType') == 'Guest'}
 
 
 @api('user.update')
@@ -53,9 +54,17 @@ def user_update(c: Ctx, b: dict) -> dict:
     p = {v: (str(b[k]).strip() or None) for k, v in kaart.items() if k in b}
     if p.get('displayName') is None:
         p.pop('displayName', None)  # weergavenaam mag niet leeg
+    if 'phone' in b:   # vast nummer: Microsoft bewaart er precies een, als lijst
+        vast = str(b['phone'] or '').strip()
+        p['businessPhones'] = [vast] if vast else []
     if b.get('upn'):
         p['userPrincipalName'] = str(b['upn']).strip()
-    c.g.patch(f"/users/{b['id']}", p)
+    if not p:
+        return {}
+    try:
+        c.g.patch(f"/users/{b['id']}", p)
+    except ApiFout as e:
+        raise C.uitleg_ad(e) from e
     c.L('Gegevens opgeslagen.')
     return {}
 
@@ -63,7 +72,10 @@ def user_update(c: Ctx, b: dict) -> dict:
 @api('user.block')
 def user_block(c: Ctx, b: dict) -> dict:
     blok = bool(b.get('blocked'))
-    c.g.patch(f"/users/{b['id']}", {'accountEnabled': not blok})
+    try:
+        c.g.patch(f"/users/{b['id']}", {'accountEnabled': not blok})
+    except ApiFout as e:
+        raise C.uitleg_ad(e) from e
     if blok:
         C.intrekken(c, b['id'])
     c.L('Aanmelden geblokkeerd en sessies ingetrokken.' if blok else 'Aanmelden weer toegestaan.')
@@ -75,6 +87,26 @@ def user_revoke(c: Ctx, b: dict) -> dict:
     C.intrekken(c, b['id'])
     c.L('Alle sessies afgemeld: de gebruiker moet opnieuw inloggen.')
     return {}
+
+
+def wachtwoord_zetten(g, uid: str, body: dict) -> None:
+    """Wachtwoord wijzigen via Graph; een weigering van Microsoft in gewone taal (ook voor de bulkactie)."""
+    try:
+        g.patch(f'/users/{uid}', body)
+    except ApiFout as e:
+        t = str(e)
+        if re.search(r'on-premises|dirsync|directory sync|synchroni[sz]ed|writeback', t, re.I):
+            raise ApiFout('Het wachtwoord van dit account wordt beheerd in de Active Directory van de klant (eigen server). Wijzig het daar. '
+                          f'Via Microsoft 365 kan het alleen als de klant wachtwoord terugschrijven (password writeback) heeft. (Microsoft meldt: {t})', e.status) from e
+        if re.search(r'federat', t, re.I):
+            raise ApiFout(f'Deze gebruiker logt in via een ander aanmeldsysteem (federatie). Wijzig het wachtwoord daar. (Microsoft meldt: {t})', e.status) from e
+        if re.search(r'complexity|banned|too weak|does not comply|previously used|password history', t, re.I):
+            raise ApiFout('Microsoft vindt dit wachtwoord te zwak of te voorspelbaar, of het is al eens gebruikt. Kies een ander wachtwoord of laat de app er een maken. '
+                          f'(Microsoft meldt: {t})', e.status) from e
+        if e.status == 403 or '403' in t or 'Insufficient privileges' in t:
+            raise ApiFout('Microsoft weigert het wachtwoord te wijzigen. Bij een beheerder (bijv. Global Administrator) mag dat alleen met de rol '
+                          'Privileged Authentication Administrator; anders ontbreekt de GDAP-rol User Administrator / Password Administrator.', e.status) from e
+        raise
 
 
 @api('user.password')
@@ -91,13 +123,7 @@ def user_password(c: Ctx, b: dict) -> dict:
     body: dict = {'passwordProfile': {'password': ww, 'forceChangePasswordNextSignIn': bool(b.get('force', True))}}
     if b.get('noExpire'):   # alleen aanzetten; bestaand beleid nooit wissen
         body['passwordPolicies'] = 'DisablePasswordExpiration'
-    try:
-        c.g.patch(f"/users/{b['id']}", body)
-    except ApiFout as e:
-        if getattr(e, 'status', None) == 403 or '403' in str(e) or 'Insufficient privileges' in str(e):
-            raise ApiFout('Microsoft weigert het wachtwoord te wijzigen. Bij een beheerder (bijv. Global Administrator) mag dat alleen met de rol '
-                          'Privileged Authentication Administrator; anders ontbreekt de GDAP-rol User Administrator / Password Administrator.') from e
-        raise
+    wachtwoord_zetten(c.g, b['id'], body)
     if b.get('revoke'):
         C.intrekken(c, b['id'])
     c.L(f"Wachtwoord opnieuw ingesteld{'' if b.get('force', True) else ' (hoeft niet gewijzigd te worden)'}{'; sessies afgemeld' if b.get('revoke') else ''}.")
@@ -212,6 +238,7 @@ MFA_PAD = {
     'softwareOathAuthenticationMethod': 'softwareOathMethods', 'fido2AuthenticationMethod': 'fido2Methods',
     'windowsHelloForBusinessAuthenticationMethod': 'windowsHelloForBusinessMethods',
     'temporaryAccessPassAuthenticationMethod': 'temporaryAccessPassMethods', 'emailAuthenticationMethod': 'emailMethods',
+    'platformCredentialAuthenticationMethod': 'platformCredentialMethods', 'hardwareOathAuthenticationMethod': 'hardwareOathMethods',
 }
 
 
@@ -230,6 +257,11 @@ def _mfa(c: Ctx, uid: str) -> list[dict]:
             'windowsHelloForBusinessAuthenticationMethod': 'Windows Hello for Business' + dn,
             'temporaryAccessPassAuthenticationMethod': 'Tijdelijke toegangspas',
             'emailAuthenticationMethod': 'E-mail: ' + str(m.get('emailAddress') or ''),
+            'platformCredentialAuthenticationMethod': 'Aanmelden met de Mac (Platform SSO)' + dn,
+            'hardwareOathAuthenticationMethod': 'Codesleutel (hardware-token)' + dn,
+            'externalAuthenticationMethod': 'Externe MFA-dienst' + dn,
+            'qrCodePinAuthenticationMethod': 'QR-code met pincode',
+            'x509CertificateAuthenticationMethod': 'Certificaat' + dn,
         }.get(t, t)
         uit.append({'id': m['id'], 'type': t, 'name': naam, 'supported': t in MFA_PAD})
     return uit
@@ -246,9 +278,11 @@ def user_mfareset(c: Ctx, b: dict) -> dict:
     ids = b.get('ids')
     doel = [m for m in alle if m['id'] in ids] if ids else alle
     fout = 0
+    over: list[str] = []
     for m in doel:
         if not m['supported']:
             c.L(f"Overgeslagen (niet te verwijderen via dit scherm): {m['name']}")
+            over.append(m['name'])
             continue
         try:
             c.g.delete(f"/users/{b['id']}/authentication/{MFA_PAD[m['type']]}/{m['id']}")
@@ -264,7 +298,7 @@ def user_mfareset(c: Ctx, b: dict) -> dict:
             c.L(f'FOUT bij sessies intrekken: {e}')
     if not doel:
         c.L('Er waren geen MFA-methoden geregistreerd.')
-    return {'failed': fout}
+    return {'failed': fout, 'skipped': over}
 
 
 def _datum(s: str | None) -> datetime | None:
@@ -381,7 +415,10 @@ def user_license(c: Ctx, b: dict) -> dict:
     C.gebruikslocatie(c, b['id'])
     add = [{'skuId': s, 'disabledPlans': []} for s in b.get('add') or [] if s]
     rem = [s for s in b.get('remove') or [] if s]
-    c.g.post(f"/users/{b['id']}/assignLicense", {'addLicenses': add, 'removeLicenses': rem})
+    try:
+        c.g.post(f"/users/{b['id']}/assignLicense", {'addLicenses': add, 'removeLicenses': rem})
+    except ApiFout as e:
+        raise C.uitleg_licentie(e) from e
     c.L(f'Licenties bijgewerkt (+{len(add)} / -{len(rem)}).')
     return {}
 
@@ -424,7 +461,8 @@ def user_sharedscan(c: Ctx, b: dict) -> dict:
     res = []
     for mail in mails:
         r = kaart.get(str(mail).lower()) or {}
-        res.append({'mail': mail, 'full': upn in r.get('full', ()), 'send': upn in r.get('send', ())})
+        res.append({'mail': mail, 'full': upn in r.get('full', ()), 'send': upn in r.get('send', ()),
+                    **({'fout': True} if r.get('fout') else {})})   # fout = de rechten van dit postvak waren niet te lezen
     return {'results': res}
 
 
@@ -439,9 +477,9 @@ def user_sharedset(c: Ctx, b: dict) -> dict:
         x = c.x
         taken = {}
         if full:
-            taken['f'] = lambda: x.run('Remove-MailboxPermission', Identity=b['mailbox'], User=b['upn'], AccessRights=['FullAccess'], InheritanceType='All')
+            taken['f'] = lambda: x.run('Remove-MailboxPermission', Identity=b['mailbox'], User=b['upn'], AccessRights=['FullAccess'], InheritanceType='All', Confirm=False)
         if send:
-            taken['s'] = lambda: x.run('Remove-RecipientPermission', Identity=b['mailbox'], Trustee=b['upn'], AccessRights=['SendAs'])
+            taken['s'] = lambda: x.run('Remove-RecipientPermission', Identity=b['mailbox'], Trustee=b['upn'], AccessRights=['SendAs'], Confirm=False)
         fouten = [r for r in parallel(taken).values() if isinstance(r, Exception)]
         if fouten:
             raise fouten[0]
@@ -462,6 +500,8 @@ def user_create(c: Ctx, b: dict) -> dict:
     for k, v in (('title', 'jobTitle'), ('dept', 'department'), ('office', 'officeLocation'), ('mobile', 'mobilePhone')):
         if b.get(k):
             p[v] = b[k]
+    if str(b.get('phone') or '').strip():   # vast nummer: Microsoft bewaart er precies een, als lijst
+        p['businessPhones'] = [str(b['phone']).strip()[:60]]
     # M11: groepen ophalen vóór het aanmaken; mislukt dat, dan is er nog geen half account (opnieuw proberen gaf 'bestaat al')
     gr = {g['id']: g for g in C.groepen(c, vers=not b.get('bulk'))} if b.get('groups') else {}   # bij bulk: groepenlijst uit de cache
     skus = [s for s in (b.get('skus') or ([b['sku']] if b.get('sku') else [])) if s]
@@ -493,7 +533,8 @@ def _na_aanmaken(c: Ctx, b: dict, upn: str, nieuw: dict, gr: dict, skus: list[st
             try:
                 c.g.post(f"/users/{nieuw['id']}/assignLicense", {'addLicenses': [{'skuId': s, 'disabledPlans': []}], 'removeLicenses': []})
                 gelukt.append(s)
-            except ApiFout as e:
+            except ApiFout as e0:
+                e = C.uitleg_licentie(e0)
                 c.L(f'FOUT licentie {namen.get(s, s)}: {e}')
                 problemen.append(f'Licentie {namen.get(s, s)}: {e}')
         if gelukt:
@@ -574,26 +615,49 @@ def _bytes(tekst: str) -> float:
 
 @api('offboard')
 def offboard(c: Ctx, b: dict) -> dict:
+    """Uit dienst. De toegang gaat er als eerste af (blokkeren, sessies); daarna pas postvak, naam, groepen en licenties. Elke stap staat op zich:
+    mislukt er een, dan gaan de andere door en staat in 'problems' wat er nog open is. Alleen als er niets lukte is het een fout."""
     u = c.g.get(f"/users/{b['id']}?$select=id,displayName,userPrincipalName,assignedLicenses,licenseAssignmentStates")
     upn = u['userPrincipalName']
     naam = u.get('displayName') or upn
     problemen: list[str] = []   # M11: wat niet (helemaal) lukte, voor het scherm
     gedaan: list[str] = []      # M11: wat al gedaan is, ook als een latere stap misgaat
     sleutels: set = set()       # M6: afvinklijst-sleutels van wat helemaal gelukt is
+
+    def mislukt(stap: str, e: Exception | str) -> None:
+        c.L(f'FOUT bij {stap}: {e}')
+        problemen.append(f'{stap[0].upper()}{stap[1:]}: {e}')
+
+    if b.get('shared') and not b.get('force'):   # de vraag komt voordat er iets gewijzigd is
+        try:
+            st = c.x.een('Get-MailboxStatistics', Identity=upn) or {}
+            if _bytes(str(st.get('TotalItemSize', ''))) > 50 * 1024 ** 3:
+                return {'confirm': 'Het postvak is groter dan 50 GB. Een gedeeld postvak boven 50 GB heeft een licentie nodig. Toch doorgaan?'}
+        except Exception as e:  # noqa: BLE001 - geen postvak of Exchange even niet bereikbaar: dat mag het blokkeren niet tegenhouden
+            c.L(f'De grootte van het postvak is niet te lezen: {e}')
+
+    if b.get('block'):
+        try:
+            c.g.patch(f"/users/{u['id']}", {'accountEnabled': False})
+            c.L('Aanmelden geblokkeerd.')
+            gedaan.append('aanmelden geblokkeerd')
+            sleutels.add('blokkeren')
+        except ApiFout as e:
+            mislukt('aanmelden blokkeren', C.uitleg_ad(e))
     afgemeld = False
-    stap = ''
-    try:
-        if b.get('shared'):
-            x = c.x
-            if not b.get('force'):
-                try:
-                    st = x.een('Get-MailboxStatistics', Identity=upn) or {}
-                    if _bytes(str(st.get('TotalItemSize', ''))) > 50 * 1024 ** 3:
-                        return {'confirm': 'Het postvak is groter dan 50 GB. Een gedeeld postvak boven 50 GB heeft een licentie nodig. Toch doorgaan?'}
-                except ApiFout:
-                    pass
-            stap = 'postvak omzetten naar gedeeld postvak'
-            x.run('Set-Mailbox', Identity=upn, Type='Shared')
+    if b.get('block') or b.get('revoke'):
+        try:
+            C.intrekken(c, u['id'])
+            c.L('Alle sessies afgemeld: de gebruiker moet opnieuw inloggen.')
+            gedaan.append('alle sessies afgemeld')
+            afgemeld = True   # M6: de stap 'sessies afgemeld en wachtwoord gewijzigd' is pas klaar na een nieuw wachtwoord (M16)
+        except ApiFout as e:
+            mislukt('sessies afmelden', e)
+
+    postvak_open = False   # omzetten mislukt: dan blijft de licentie staan, anders is het postvak na 30 dagen weg
+    if b.get('shared'):
+        try:
+            c.x.run('Set-Mailbox', Identity=upn, Type='Shared')
             c.L('Postvak is nu een gedeeld postvak.')
             gedaan.append('postvak omgezet naar gedeeld postvak')
             toegang_ok = True
@@ -607,35 +671,45 @@ def offboard(c: Ctx, b: dict) -> dict:
                     toegang_ok = False
             if toegang_ok:
                 sleutels.add('postvak')
-        if b.get('rename'):
-            stap = 'naam wijzigen'
-            voor = str(b['rename'])
-            if not naam.startswith(voor.strip()):
-                nieuw = (voor + naam).strip()
+        except ApiFout as e:
+            if C.GEEN_POSTVAK.search(str(e)):
+                c.L('Deze medewerker heeft geen postvak in Exchange Online; er is niets om te zetten.')
+                problemen.append('Postvak omzetten: deze medewerker heeft geen postvak in Exchange Online, er is dus geen gedeeld postvak gemaakt.')
+            else:
+                postvak_open = True
+                mislukt('postvak omzetten naar gedeeld postvak', e)
+
+    if b.get('rename'):
+        voor = str(b['rename'])
+        if naam.startswith(voor.strip()):
+            c.L('De naam heeft deze tekst al, niet opnieuw hernoemd.')
+        else:
+            nieuw = (voor + naam).strip()
+            try:
                 c.g.patch(f"/users/{u['id']}", {'displayName': nieuw})
                 c.L(f'Naam gewijzigd naar: {nieuw}')
                 gedaan.append('naam gewijzigd')
-            else:
-                c.L('De naam heeft deze tekst al, niet opnieuw hernoemd.')
-        if b.get('block'):
-            stap = 'aanmelden blokkeren'
-            c.g.patch(f"/users/{u['id']}", {'accountEnabled': False})
-            c.L('Aanmelden geblokkeerd.')
-            gedaan.append('aanmelden geblokkeerd')
-            sleutels.add('blokkeren')
-        if b.get('block') or b.get('revoke'):
-            stap = 'sessies afmelden'
-            C.intrekken(c, u['id'])
-            c.L('Alle sessies afgemeld: de gebruiker moet opnieuw inloggen.')
-            gedaan.append('alle sessies afgemeld')
-            afgemeld = True   # M6: de stap 'sessies afgemeld en wachtwoord gewijzigd' is pas klaar na een nieuw wachtwoord (M16)
-        if b.get('groups'):
-            stap = 'uit groepen halen'
+            except ApiFout as e:
+                mislukt('naam wijzigen', C.uitleg_ad(e))
+
+    staat = u.get('licenseAssignmentStates') or []
+    via_groep = {s['assignedByGroup']: set() for s in staat if s.get('assignedByGroup')}
+    for s in staat:
+        if s.get('assignedByGroup'):
+            via_groep[s['assignedByGroup']].add(s['skuId'])
+    uit_groep: set = set()   # groepen waar de gebruiker uit gehaald is
+    if b.get('groups'):
+        try:
             gr = {g['id']: g for g in C.groepen(c, vers=True)}
             groep_ok = True
             for gid in _lid_van(c, u['id']):
                 g = gr.get(gid)
                 if not g:
+                    continue
+                if postvak_open and gid in via_groep:
+                    c.L(f"Overgeslagen: {g['name']} geeft een licentie en het postvak is nog niet omgezet.")
+                    problemen.append(f"Groep {g['name']}: nog lid. Deze groep geeft een licentie en het postvak is nog niet omgezet.")
+                    groep_ok = False
                     continue
                 if not g['edit']:
                     c.L(f"Overgeslagen (niet wijzigbaar): {g['name']}")
@@ -644,34 +718,44 @@ def offboard(c: Ctx, b: dict) -> dict:
                     continue
                 try:
                     C.lid_verwijderen(c, g['type'], g['id'], g['mail'], u)
+                    uit_groep.add(gid)
                     c.L(f"Verwijderd uit {g['name']}.")
                 except ApiFout as e:
                     c.L(f"FOUT {g['name']}: {e}")
                     problemen.append(f"Groep {g['name']}: {e}")
                     groep_ok = False
-            gedaan.append('uit groepen gehaald' + ('' if groep_ok else ' (niet allemaal)'))
+            if groep_ok or uit_groep:
+                gedaan.append('uit groepen gehaald' + ('' if groep_ok else ' (niet allemaal)'))
             if groep_ok:
                 sleutels.add('groepen')
-        if b.get('licenses'):
-            stap = 'licenties verwijderen'
-            alle = u.get('assignedLicenses') or []
-            direct = sorted({s['skuId'] for s in u.get('licenseAssignmentStates') or [] if not s.get('assignedByGroup')})
+        except ApiFout as e:
+            mislukt('uit groepen halen', e)
+
+    if b.get('licenses'):
+        alle = u.get('assignedLicenses') or []
+        direct = sorted({s['skuId'] for s in staat if not s.get('assignedByGroup')})
+        if postvak_open and alle:
+            c.L('Licenties niet verwijderd: het postvak is nog niet omgezet.')
+            problemen.append('Licenties: niet verwijderd, want het postvak is nog geen gedeeld postvak. Zonder licentie zou het postvak na 30 dagen verdwijnen. '
+                             'Los het omzetten eerst op en voer Uit dienst daarna opnieuw uit.')
+        else:
             if direct:
-                c.g.post(f"/users/{u['id']}/assignLicense", {'addLicenses': [], 'removeLicenses': direct})
-                c.L(f'{len(direct)} licentie(s) verwijderd.')
-                gedaan.append(f'{len(direct)} licentie(s) verwijderd')
-            rest = len(alle) - len(direct)
-            if rest > 0:
-                c.L(f'Let op: {rest} licentie(s) komen via een groep en vervallen zodra de gebruiker uit die groep is.')
-                problemen.append(f'{rest} licentie(s) komen via een groep en vervallen pas als de gebruiker uit die groep is.')
+                try:
+                    c.g.post(f"/users/{u['id']}/assignLicense", {'addLicenses': [], 'removeLicenses': direct})
+                    c.L(f'{len(direct)} licentie(s) verwijderd.')
+                    gedaan.append(f'{len(direct)} licentie(s) verwijderd')
+                except ApiFout as e:
+                    mislukt('licenties verwijderen', C.uitleg_licentie(e))
+            rest = set().union(*(v for k, v in via_groep.items() if k not in uit_groep)) if via_groep else set()
+            if rest:
+                c.L(f'Let op: {len(rest)} licentie(s) komen via een groep en vervallen zodra de gebruiker uit die groep is.')
+                problemen.append(f'{len(rest)} licentie(s) komen via een groep en vervallen pas als de gebruiker uit die groep is.')
+            elif via_groep:
+                c.L('De licenties die via een groep kwamen vervallen nu vanzelf.')
             if not alle:
                 c.L('De gebruiker had geen licenties.')
-    except ApiFout as e:
-        if not gedaan:
-            raise
-        # M11: halverwege mislukt: zeg wat al gedaan is en wat niet meer is uitgevoerd
-        c.L(f'FOUT bij {stap}: {e}')
-        raise ApiFout(f"{naam} is maar deels uit dienst gemeld. Al gedaan: {'; '.join(gedaan)}. Mislukt bij {stap}: {e}. De stappen daarna zijn niet "
-                      'uitgevoerd. Los de oorzaak op en voer Uit dienst opnieuw uit; wat al gedaan is gaat dan gewoon goed.') from e
+
+    if problemen and not gedaan:
+        raise ApiFout(f"{naam} is niet uit dienst gemeld, er is niets gewijzigd. {' '.join(p if p.endswith('.') else p + '.' for p in problemen)}")
     c.L(f'KLAAR: {naam} is uit dienst gemeld.' + (f' Let op: {len(problemen)} punt(en) niet gelukt.' if problemen else ''))
     return {'problems': problemen, 'done': gedaan, 'gedaan': sorted(sleutels), 'afgemeld': afgemeld}

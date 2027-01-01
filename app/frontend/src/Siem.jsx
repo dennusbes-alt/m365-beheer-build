@@ -2,7 +2,7 @@
 // ruis onderdrukken en Fortify (Secure Score). Beide platforms hebben meldingen en Fortify; alleen Kaseya SIEM heeft een SOC, en
 // ook daar onderzoekt de SOC lang niet alles: een melding is 'Zelf afhandelen', tenzij de SOC er een onderzoek (SOC-melding) van maakte.
 // Alleen de officiële API's (lezen). Afhandelen gebeurt in de app en op het Autotask-ticket; onderdrukken en Fortify in het portaal
-// met een ingevulde stap-voor-stap-instructie en een directe link (daar is geen API voor).
+// met een ingevulde stap-voor-stap-instructie en een directe link (daar is geen API voor). De onderdrukkingsregels van de SOC zelf zijn wel te lezen: SiemSoc.jsx.
 import { useEffect, useRef, useState } from 'react';
 import { BarChart3, BellOff, BookOpen, Building2, CheckCircle2, ChevronDown, ChevronRight, ClipboardCopy, ExternalLink, Eye, Headset, Link2, RefreshCw, RotateCcw,
   Search, ShieldAlert, ShieldCheck, ShieldHalf, Ticket, Trash2, User, Wrench } from 'lucide-react';
@@ -14,6 +14,7 @@ import { naast, openBedrijf, openTicket } from './store.jsx';
 import { naarM365 } from './koppelingen.js';
 import Analyse from './Analyse.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
+import { SocAgents, SocRegels } from './SiemSoc.jsx';
 
 const KLEUR = { critical: 'r', medium: 'o', low: 'mu' };
 const ERNST = { critical: 'Kritiek', medium: 'Middel', low: 'Laag' };
@@ -30,12 +31,13 @@ export default function Siem() {
   const [st, setSt] = useState(null);
   const [soc, setSoc] = useState(null);
   const [start, setStart] = useState(null);
+  const status = () => api('siem.status', {}, { quiet: true }).then(setSt).catch((e) => setSt({ configured: false, platforms: {}, problem: e.message }));
   useEffect(() => {
-    api('siem.status', {}, { quiet: true }).then(setSt).catch(() => setSt({ configured: false, platforms: {} }));
+    status();
     api('siem.soc', { status: 'open' }, { quiet: true, achter: true }).then(setSoc).catch(() => setSoc(null));
   }, []);
   if (!st) return <div className="klanten breed"><Loading text="Kaseya SIEM en SaaS Alerts..." /></div>;
-  if (!st.configured) return <div className="klanten breed"><h2>Kaseya SIEM en SaaS Alerts</h2><NietGekoppeld admin={st.admin} /></div>;
+  if (!st.configured) return <div className="klanten breed"><h2>Kaseya SIEM en SaaS Alerts</h2><NietGekoppeld admin={st.admin} probleem={st.problem} opnieuw={() => { setSt(null); status(); }} /></div>;
   const kop = (
     <SubNav value={w} onChange={setW} items={[['meldingen', 'Meldingen', ShieldAlert], ['analyse', 'Analyse', BarChart3],
       ['soc', 'SOC-meldingen', Headset, soc?.open || 0], ['onderdrukt', 'Onderdrukt (ruis)', BellOff], ['fortify', 'Fortify en Secure Score', ShieldHalf],
@@ -52,7 +54,8 @@ function Kop({ titel, sub, rechts, children }) {
   return <Hero icon={ShieldHalf} titel={`Kaseya SIEM en SaaS Alerts${titel ? ` · ${titel}` : ''}`} sub={sub} acties={rechts}>{children}</Hero>;
 }
 
-function NietGekoppeld({ admin }) {
+function NietGekoppeld({ admin, probleem, opnieuw }) {
+  if (probleem) return <><Msg kind="warn">{probleem}</Msg><Btn icon={RefreshCw} onClick={opnieuw}>Opnieuw proberen</Btn></>;
   return <Msg kind="info">Kaseya SIEM en SaaS Alerts zijn nog niet gekoppeld. {admin ? 'Koppel ze onder Instellingen > Kaseya SIEM en SaaS Alerts; daar staat ook precies waar je de sleutels aanmaakt.' : 'De app-beheerder doet dit onder Instellingen > Kaseya SIEM en SaaS Alerts.'}</Msg>;
 }
 
@@ -191,7 +194,8 @@ function Meldingen({ kop, soc, naarSoc, start }) {
                   {e.explain?.title && e.desc !== e.explain.title && <div className="sdq-tekst" style={{ marginTop: 2 }}>{e.desc}</div>}
                 </div>
               </div>))}
-            {!lijst.length && <div className="hint" style={{ padding: 14 }}>{stand === 'open' ? (alle.length ? 'Geen open meldingen in deze selectie.' : 'Geen meldingen in deze periode. Mooi zo.') : 'Geen meldingen in deze selectie.'}</div>}
+            {!lijst.length && <div className="hint" style={{ padding: 14 }}>{!alle.length && (d.error || d.errors?.length) ? 'De meldingen konden niet (allemaal) worden opgehaald; zie de melding hierboven. Klik op Vernieuwen om het opnieuw te proberen.'
+              : stand === 'open' ? (alle.length ? 'Geen open meldingen in deze selectie.' : 'Geen meldingen in deze periode. Mooi zo.') : 'Geen meldingen in deze selectie.'}</div>}
           </div>
         </div>
         <div>{open ? <Detail key={open} sleutel={open} onKlaar={() => { setOpen(null); laad(true); }} naarSoc={naarSoc}
@@ -287,7 +291,7 @@ function Onderdrukken({ e, keys, close }) {
     const r = await act('siem.onderdruk', { platform: e.platform, customerId: e.customerId, customer: e.customer, user: v.scope === 'user' ? e.user : '', type: v.type, desc: e.desc,
       country: v.useCountry ? e.country : '', city: v.useCity ? e.city : '', ip: v.useIp ? e.ip : '', from: v.from, until: v.until, reason: v.reason,
       ticketId: t?.id || null, ticketNumber: t?.number || '', keys }, { msg: 'Onderdrukking vastleggen...' });
-    if (r) setKlaar(r);
+    if (r) { setKlaar(r); if (r.noteError) toast(`Vastgelegd, maar de notitie op het ticket is niet gelukt: ${r.noteError}`, 'o'); }
   };
   if (klaar) return <><h3><BellOff size={18} style={{ verticalAlign: -3 }} /> Nu nog in het portaal</h3><Stappen r={klaar.rule} steps={klaar.steps} portal={klaar.portal} />
     <div className="foot"><button className="btn" onClick={() => close(true)}>Later</button>
@@ -341,9 +345,10 @@ function BulkOnderdrukken({ items, close }) {
     for (const g of groepen) {
       const e = g.e;
       // eslint-disable-next-line no-await-in-loop
-      const r = await act('siem.onderdruk', { platform: e.platform, customerId: e.customerId, customer: e.customer, user: v.perUser ? e.user : '', type: v.perType ? e.type : '',
-        desc: v.perType ? e.desc : '', from: v.from, until: v.until, reason: v.reason, keys: g.keys }, { msg: `Onderdrukken (${uit.length + 1}/${groepen.length})...`, quiet: true }).catch(() => null);
-      uit.push({ g, r });
+      const x = await api('siem.onderdruk', { platform: e.platform, customerId: e.customerId, customer: e.customer, user: v.perUser ? e.user : '', type: v.perType ? e.type : '',
+        desc: v.perType ? e.desc : '', from: v.from, until: v.until, reason: v.reason, keys: g.keys }, { msg: `Onderdrukken (${uit.length + 1}/${groepen.length})...`, quiet: true })
+        .then((r) => ({ r })).catch((f) => ({ fout: f.message || String(f) }));
+      uit.push({ g, ...x });
     }
     setBezig(false);
     setKlaar(uit);
@@ -354,11 +359,13 @@ function BulkOnderdrukken({ items, close }) {
       <>
         <h3><BellOff size={18} style={{ verticalAlign: -3 }} /> {ok.length} onderdrukking{ok.length === 1 ? '' : 'en'} vastgelegd</h3>
         <div className="hint" style={{ marginTop: 0 }}>De app toont deze meldingen nu als onderdrukt{v.until ? ` tot en met ${v.until}` : ''}. Het platform heeft geen API voor onderdrukkingsregels: zet ze ook in het portaal. De stappen per onderdrukking staan in het register onder <b>Onderdrukt (ruis)</b>.</div>
-        <div className="imp-lijst">{klaar.map(({ g, r }) => (
+        {ok.length < klaar.length && <Msg kind="warn">{klaar.length - ok.length} onderdrukking{klaar.length - ok.length === 1 ? ' is' : 'en zijn'} niet vastgelegd; die meldingen staan nog open. De reden staat erbij.</Msg>}
+        <div className="imp-lijst">{klaar.map(({ g, r, fout }) => (
           <div key={g.keys[0]} className="imp-rij"><div className="imp-kop">
             <Chip k={r ? 'g' : 'r'}>{r ? 'vastgelegd' : 'mislukt'}</Chip><b>{g.e.customer || 'onbekende klant'}</b>
             <span className="hint" style={{ margin: 0 }}>{[v.perUser && g.e.user, v.perType && (g.e.explain?.title || g.e.desc)].filter(Boolean).join(' · ') || 'hele organisatie'} · {g.n} melding{g.n === 1 ? '' : 'en'}</span>
-            {r?.portal && <Btn s icon={ExternalLink} style={{ marginLeft: 'auto' }} onClick={() => openUrl(r.portal)}>Portaal</Btn>}</div></div>))}</div>
+            {r?.portal && <Btn s icon={ExternalLink} style={{ marginLeft: 'auto' }} onClick={() => openUrl(r.portal)}>Portaal</Btn>}</div>
+            {fout && <div className="hint" style={{ margin: '4px 0 0', color: 'var(--rd)' }}>{fout}</div>}</div>))}</div>
         <div className="foot"><button className="btn p" onClick={() => close(true)}>Klaar</button></div>
       </>);
   }
@@ -486,6 +493,7 @@ function Onderdrukt({ kop }) {
             </div>);
         })}
       </div>
+      <div style={{ marginTop: 16 }}><SocRegels /></div>
     </div>);
 }
 
@@ -522,6 +530,7 @@ function Soc({ kop, st }) {
             </div>
             <div>{open ? <SocDetail key={open} sleutel={open} onKlaar={() => { setOpen(null); laad(true); }} /> : <div className="hint" style={{ padding: 20 }}><Headset size={16} /> Kies een SOC-melding.</div>}</div>
           </div></>}
+      {heeftSoc && <div style={{ marginTop: 16 }}><SocAgents /></div>}
     </div>);
 }
 
@@ -534,7 +543,13 @@ function SocDetail({ sleutel, onKlaar }) {
   const afhandelen = async () => {
     const r = await openModal((close) => <Afhandelen items={[{ ...i, tickets: d.tickets }]} soc close={close} />, { wide: true });
     if (!r) return;
-    if (await act('siem.afhandelen', { keys: [i.key], labels: [`${i.timeText} ${i.customer} - SOC: ${i.title}`], ...r, kind: 'soc' }, { msg: 'Afhandelen...' })) { toast('SOC-melding afgehandeld.', 'g'); onKlaar(); }
+    const x = await act('siem.afhandelen', { keys: [i.key], labels: [`${i.timeText} ${i.customer} - SOC: ${i.title}`], ...r, kind: 'soc' }, { msg: 'Afhandelen...' });
+    if (x) {   // oranje als de notitie of het afronden van het ticket niet lukte (de SOC-melding zelf is wel afgehandeld)
+      const t = x.tickets || {};
+      const mis = [t.noteError && `notitie op het ticket: ${t.noteError}`, ...(t.errors || [])].filter(Boolean);
+      toast(`SOC-melding afgehandeld${t.ok ? `, ${t.ok} ticket(s) afgerond` : ''}.${mis.length ? ` Niet gelukt: ${mis.join('; ')}` : ''}`, mis.length ? 'o' : 'g');
+      onKlaar();
+    }
   };
   return (
     <div className="card" style={{ padding: 14 }}>
@@ -581,6 +596,7 @@ function Fortify({ kop, st }) {
           <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></div>} />
       {kop}
       {d.error && <Msg kind="warn">{d.error}</Msg>}
+      {(d.errors || []).map((f) => <Msg key={f} kind="warn">{f}</Msg>)}
       <KpiRij>
         <Kpi icon={Building2} n={d.customers.length} l="Klanten" s="in Kaseya SIEM en SaaS Alerts" k="b" on={ff === 'alle'} onClick={() => setFf('alle')} />
         <Kpi icon={Link2} n={ftel('gekoppeld')} l="Gekoppeld aan Microsoft 365" s="Secure Score met Fortify-acties" k="g" on={ff === 'gekoppeld'} onClick={() => setFf(ff === 'gekoppeld' ? 'alle' : 'gekoppeld')} />
@@ -593,7 +609,7 @@ function Fortify({ kop, st }) {
         <span className="hint" style={{ margin: '0 0 0 auto' }}>{flijst.length} klant(en)</span>
       </div>
       <div className="cd-lijst">
-        {!flijst.length && <div className="rk-leeg"><ShieldCheck size={34} /><b>Geen klanten in deze selectie</b><span>{d.customers.length ? 'Kies een andere tegel of wis het zoeken.' : 'Geen klanten gevonden in de gekoppelde platforms.'}</span></div>}
+        {!flijst.length && <div className="rk-leeg"><ShieldCheck size={34} /><b>Geen klanten in deze selectie</b><span>{d.customers.length ? 'Kies een andere tegel of wis het zoeken.' : d.error || d.errors?.length ? 'De klanten konden niet worden opgehaald; zie de melding hierboven. Klik op Vernieuwen om het opnieuw te proberen.' : 'Geen klanten gevonden in de gekoppelde platforms.'}</span></div>}
         {flijst.map((x) => (
           <div key={`${x.platform}:${x.id}`} className={`cd-kaart bk-kaart b-${x.tid ? 'ok' : 'warn'}`}>
             <div className="cd-rij">
@@ -661,7 +677,7 @@ function Uitleg() {
 export function SiemKoppeling() {
   const [s, setS] = useState(null);
   const [v, setV] = useState({});
-  const laad = () => api('siem.status', {}, { quiet: true }).then(setS).catch(() => setS({ platforms: {} }));
+  const laad = () => api('siem.status', {}, { quiet: true }).then(setS).catch((e) => setS({ platforms: {}, problem: e.message }));
   useEffect(() => { laad(); }, []);
   if (!s) return <Loading />;
   const veld = (p, k) => (v[p] || {})[k] ?? '';
@@ -698,6 +714,7 @@ export function SiemKoppeling() {
   return (
     <>
       <div className="hint" style={{ marginTop: 0 }}>Meldingen, SOC-meldingen, onderdrukkingen en Fortify onder Bewaking &gt; Kaseya SIEM, voor iedereen bij Justdata. De sleutels worden getest en daarna gedeeld bewaard (verborgen lijst); ze worden nooit getoond. Plak ze nooit in een chat of e-mail.</div>
+      {s.problem && <Msg kind="warn">{s.problem}</Msg>}
       {kaart('ksiem', 'Kaseya SIEM', [
         'Log in op manage.kaseyasiem.com met een beheerdersaccount.',
         'Ga naar Settings (tandwiel of Dashboard > Settings) > tabblad API.',

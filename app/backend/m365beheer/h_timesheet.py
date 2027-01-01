@@ -136,23 +136,29 @@ def ts_uren(c: Ctx, b: dict) -> dict:
 @api('ts.uren.set')
 def ts_uren_set(c: Ctx, b: dict) -> dict:
     """{mail, hours}: contracturen per week van een collega; hours leeg = terug naar de standaard."""
-    from .h_backup import GEDEELD
     from .rechten import eis_beheerder
     _zet_auth(c)
     eis_beheerder(c)
     mail = str(b.get('mail') or '').strip().lower()
     if not re.fullmatch(r'[^@\s]+@[^@\s]+\.[a-z]{2,}', mail):
         raise ApiFout('Vul een geldig e-mailadres in.')
-    w = GEDEELD.lees_raw('timesheet-uren', 0)
-    d = json.loads(w) if w else {}
-    if b.get('hours') in (None, ''):
-        d.pop(mail, None)
-    else:
-        u = float(b['hours'])
+    u = None
+    if b.get('hours') not in (None, ''):
+        try:
+            u = float(str(b['hours']).replace(',', '.'))
+        except ValueError:
+            u = -1
         if not 0 <= u <= 60:
             raise ApiFout('Vul 0 tot 60 uur per week in.')
-        d[mail] = u
-    GEDEELD.schrijf_raw('timesheet-uren', json.dumps(d))
+    from .h_afwijkingen import muteer
+
+    def doe(d):
+        if u is None:
+            d.pop(mail, None)
+        else:
+            d[mail] = u
+        return d
+    d = muteer('timesheet-uren', doe)
     c.L('Contracturen opgeslagen.')
     return {'hours': d}
 
@@ -227,7 +233,10 @@ def ts_projecten(c: Ctx, b: dict) -> dict:
 
 
 def _tijden(b: dict) -> tuple[datetime, datetime, float]:
-    start, eind = _utc(b['start']), _utc(b['end'])
+    try:
+        start, eind = _utc(b.get('start')), _utc(b.get('end'))
+    except ValueError:
+        raise ApiFout('Vul een geldige begin- en eindtijd in.') from None
     if eind <= start:
         raise ApiFout('De eindtijd moet na de begintijd liggen.')
     uren = round((eind - start).total_seconds() / 3600, 2)
@@ -249,8 +258,8 @@ def ts_nieuw(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     wijz = []
     if b.get('kind') in (None, 'ticket') and b.get('close'):
-        from .h_telproc import eis_klaar
-        eis_klaar(b.get('refId'))
+        from .h_afsluiten import eis
+        eis(A._at(), b.get('refId'), b['close'], b.get('toch'))
     if b.get('kind') in (None, 'ticket') and b.get('close') == 'invoice':   # welke licentie/telefonie? (vóór het boeken)
         from .h_licenties import afronden_controleren
         wijz = afronden_controleren(b.get('refId'), b.get('changes'))
@@ -261,6 +270,7 @@ def ts_nieuw(c: Ctx, b: dict) -> dict:
     soort = b.get('kind')
     from .h_tijdgoedkeuring import eis_open_voor
     eis_open_voor(ik, _iso(start))
+    s_ = None
     if soort == 'ticket' and b.get('klok') and str(b.get('refId') or '').isdigit():
         # de timer van dit ticket zit in dit blok (audit B3): de lopende registratie opnemen, zoals bij boeken in het ticketvenster
         from .h_ticketlog import opnemen
@@ -286,24 +296,33 @@ def ts_nieuw(c: Ctx, b: dict) -> dict:
         body.update(internalBillingCodeID=int(b['refId']), isNonBillable=True)   # rol = altijd de standaardrol van de medewerker
     else:
         raise ApiFout('Onbekende soort tijd.')
-    niet = A.niveau_body(at, ik, body, b.get('niveau') if b.get('niveau') in ('l1', 'l2') else None) if soort == 'ticket' else set()
-    if soort == 'ticket':
-        try:
-            from .h_tarieven import contract_voor_ticket
-            cid_ = contract_voor_ticket(at, int(b['refId']))
-            if buiten and not (na_uren and na_uren_code(at)):
-                body['contractID'] = None
-            elif cid_:
-                body['contractID'] = cid_
-        except ApiFout as e:
-            log.info('Contract voor tijdregel (timesheet): %s', e)
-    r = na_uren_post(at, body, ik, lambda b_: A.tijd_post(at, b_, None, niet)) if na_uren else A.tijd_post(at, body, None, niet)
-    if na_uren and (r or {}).get('itemId'):
-        na_uren_klaar(at, int(r['itemId']))
-    elif soort == 'ticket' and b.get('outside') and (r or {}).get('itemId'):
-        from .h_tarieven import buiten_contract_klaar
-        buiten_contract_klaar(at, int(r['itemId']))
+    try:
+        niet = A.niveau_body(at, ik, body, b.get('niveau') if b.get('niveau') in ('l1', 'l2') else None) if soort == 'ticket' else set()
+        if soort == 'ticket':
+            try:
+                from .h_tarieven import contract_voor_ticket
+                cid_ = contract_voor_ticket(at, int(b['refId']))
+                if buiten and not (na_uren and na_uren_code(at)):
+                    body['contractID'] = None
+                elif cid_:
+                    body['contractID'] = cid_
+            except ApiFout as e:
+                log.info('Contract voor tijdregel (timesheet): %s', e)
+        r = na_uren_post(at, body, ik, lambda b_: A.tijd_post(at, b_, None, niet)) if na_uren else A.tijd_post(at, body, None, niet)
+    except Exception:
+        if s_:   # niets kwijt: de opgenomen handelingen gaan terug naar de registratie van het ticket
+            from .h_ticketlog import terugzetten
+            terugzetten(s_)
+        raise
     afgerond, waarschuwing = '', ''
+    try:   # de tijd staat er al: hierna alleen nog waarschuwingen
+        if na_uren and (r or {}).get('itemId'):
+            na_uren_klaar(at, int(r['itemId']))
+        elif soort == 'ticket' and b.get('outside') and (r or {}).get('itemId'):
+            from .h_tarieven import buiten_contract_klaar
+            buiten_contract_klaar(at, int(r['itemId']))
+    except ApiFout as e:
+        waarschuwing = f'De tijd is geboekt, maar buiten het contract zetten lukte niet: {str(e)[:200]}'
     if soort == 'ticket' and b.get('close') in ('complete', 'invoice'):
         # Ticket meteen afronden: Complete, of Ready to Invoice = afgerond met een licentie-/telefoniewijziging (de 'wijzigingen van de
         # maand'; er wordt niets extra gefactureerd). Oplossing = wat er gedaan is, tenzij apart ingevuld.
@@ -319,6 +338,8 @@ def ts_nieuw(c: Ctx, b: dict) -> dict:
         except ApiFout as e:
             waarschuwing = f'De tijd is geboekt, maar afronden lukte niet: {str(e)[:200]}'
         if afgerond:
+            from .h_afsluiten import na_afronden
+            na_afronden(c, b['refId'], afgerond)
             from .h_ticketlog import klok_reset, los
             los(str(int(b['refId'])), True)   # afgerond: nergens meer 'je werkt aan' en de timer weg, zoals in het ticketvenster (audit B3)
             klok_reset('ticket', b['refId'])
@@ -339,6 +360,9 @@ def ts_nieuw(c: Ctx, b: dict) -> dict:
     return {'id': (r or {}).get('itemId'), 'closed': afgerond, 'warning': waarschuwing}
 
 
+WEG = 'Deze tijdregel bestaat niet meer in Autotask (misschien al verwijderd). Vernieuw de timesheet.'
+
+
 @api('ts.wijzig')
 def ts_wijzig(c: Ctx, b: dict) -> dict:
     """Blok verschoven, langer/korter gemaakt of omschrijving aangepast."""
@@ -353,6 +377,8 @@ def ts_wijzig(c: Ctx, b: dict) -> dict:
     if 'notes' in b:
         body['summaryNotes'] = str(b.get('notes') or '').strip()[:31000]
     bestaand = at.req('GET', f"TimeEntries/{int(b['id'])}").get('item') or {}
+    if not bestaand:
+        raise ApiFout(WEG)
     if bestaand.get('resourceID') != ik['id']:
         raise ApiFout('Je kunt alleen je eigen tijdregels wijzigen.')
     from .h_tijdgoedkeuring import eis_niet_geboekt, eis_open, rij_rol
@@ -363,6 +389,8 @@ def ts_wijzig(c: Ctx, b: dict) -> dict:
         eis_open(ik['id'], body['startDateTime'], rol)
     try:
         at.req('PATCH', 'TimeEntries', body)
+    except A.MogelijkVerwerkt:   # geen antwoord is geen weigering
+        raise
     except ApiFout as e:
         raise ApiFout(f'Autotask staat deze wijziging niet toe (is je timesheet al ingediend of goedgekeurd?): {str(e)[:200]}') from None
     _wis(ik['id'])
@@ -376,6 +404,8 @@ def ts_verwijder(c: Ctx, b: dict) -> dict:
     at = A._at()
     ik = A._ik(at)
     bestaand = at.req('GET', f"TimeEntries/{int(b['id'])}").get('item') or {}
+    if not bestaand:
+        raise ApiFout(WEG)
     if bestaand.get('resourceID') != ik['id']:
         raise ApiFout('Je kunt alleen je eigen tijdregels verwijderen.')
     from .h_tijdgoedkeuring import eis_niet_geboekt, eis_open, rij_rol
@@ -383,12 +413,22 @@ def ts_verwijder(c: Ctx, b: dict) -> dict:
     eis_open(ik['id'], bestaand.get('startDateTime') or bestaand.get('dateWorked'), rij_rol(at, bestaand.get('resourceID'), bestaand.get('roleID')))
     try:
         at.req('DELETE', f"TimeEntries/{int(b['id'])}")
+    except A.MogelijkVerwerkt:
+        raise
     except ApiFout as e:
         raise ApiFout('Autotask staat verwijderen niet toe (alleen regels die via de app zijn gemaakt en nog niet zijn ingediend). '
                       f'Verwijder deze regel in Autotask zelf. ({str(e)[:160]})') from None
     _wis(ik['id'])
     c.L('Tijdregel verwijderd.')
     return {}
+
+
+def _staat_er(at, ticket_id: int, rid: int) -> bool:
+    """Staat er al tijd van deze medewerker op dit (zojuist gemaakte) ticket?"""
+    try:
+        return bool(at.query('TimeEntries', [{'op': 'eq', 'field': 'ticketID', 'value': ticket_id}, {'op': 'eq', 'field': 'resourceID', 'value': rid}], ['id'], 5))
+    except ApiFout:
+        return False
 
 
 @api('ts.ticket')
@@ -428,14 +468,15 @@ def ts_ticket(c: Ctx, b: dict) -> dict:
         try:
             at.req('POST', 'TimeEntries', body)
         except ApiFout as e:
-            if 'role' not in str(e).lower() or not t.get('assignedResourceroleID'):
+            if not A.ROLFOUT.search(str(e)) or not t.get('assignedResourceroleID'):
                 raise
             body['roleID'] = t['assignedResourceroleID']
             at.req('POST', 'TimeEntries', body)
     except ApiFout as e:
-        _wis(ik['id'])
-        c.L(f"Ticket {t.get('number')} achteraf aangemaakt; de tijd boeken lukte niet: {str(e)[:200]}")
-        return {'ticket': kaart, 'closed': '', 'timeError': str(e)[:300]}
+        if not (isinstance(e, A.MogelijkVerwerkt) and _staat_er(at, t['id'], ik['id'])):   # geen antwoord, maar de tijd staat er: niet nog eens laten boeken
+            _wis(ik['id'])
+            c.L(f"Ticket {t.get('number')} achteraf aangemaakt; de tijd boeken lukte niet: {str(e)[:200]}")
+            return {'ticket': kaart, 'closed': '', 'timeError': str(e)[:300]}
     afgerond, waarschuwing = '', ''
     if b.get('done'):
         factuur = b.get('endStatus') == 'invoice'

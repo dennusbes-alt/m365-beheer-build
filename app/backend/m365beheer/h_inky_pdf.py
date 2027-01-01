@@ -17,7 +17,7 @@ RES = {'resolved': 'opgelost', 'duplicate': 'dubbel', 'no_action': 'geen actie',
 def _t(s, n: int = 0) -> str:
     """Tekst zonder tekens die het lettertype niet kent (emoji e.d.)."""
     s = ''.join(ch for ch in str(s or '') if ord(ch) < 0x2000 or ch in '€–—‘’“”…•')
-    s = ' '.join(s.split())
+    s = ' '.join(s.replace('\u00a0', '\x00').split()).replace('\x00', '\u00a0')   # een vaste spatie houdt een nummer of postcode bij elkaar
     return (s[:n - 1] + '…') if n and len(s) > n else s
 
 

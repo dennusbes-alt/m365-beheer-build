@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Download, ExternalLink, Globe, RefreshCw, Share2 } from 'lucide-react';
-import { act } from '../api.js';
-import { ask } from '../overlays.jsx';
+import { Download, ExternalLink, Globe, LogIn, RefreshCw, Share2 } from 'lucide-react';
+import { act, api } from '../api.js';
+import Mislukt from '../Mislukt.jsx';
+import { ask, toast } from '../overlays.jsx';
 import { Btn, Card, Chip, Loading, SearchBox, csv, datum, useFilter } from '../ui.jsx';
 
 const gb = (mb) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`);
@@ -10,15 +11,30 @@ const DEEL_KLEUR = { 0: 'g', 3: 'mu', 1: 'o', 2: 'r' };
 export default function SharePoint() {
   const [d, setD] = useState(null);
   const [q, setQ] = useState('');
-  const laad = async (fresh) => { setD(null); const x = await act('sp.sites', { fresh }); setD(x || { sites: [], options: [] }); };
+  const [fout, setFout] = useState(null);
+  const laad = async (fresh) => {
+    setD(null); setFout(null);
+    try { setD(await api('sp.sites', { fresh }, { quiet: true })); } catch (e) { setFout(e); }
+  };
   useEffect(() => { laad(false); }, []);
+  const klantLogin = async () => { if (await act('spm.klantlogin', {}, { msg: 'Inloggen met het beheeraccount van de klant (browser)...' })) laad(true); };
   const shown = useFilter(d ? d.sites : [], q, (s) => [s.title, s.url, s.owner]);
+  if (fout) return (
+    <><h2>SharePoint</h2>
+      <Mislukt wat="De sites" tekst={fout.message} opnieuw={() => laad(true)}>
+        {fout.klantLogin && <Btn s v="p" icon={LogIn} onClick={klantLogin}>Inloggen met beheeraccount van de klant</Btn>}</Mislukt></>);
   if (!d) return <><h2>SharePoint</h2><Loading text="Sites ophalen..." /></>;
   const totaal = d.sites.reduce((n, s) => n + s.usedMb, 0);
   const zet = async (s, waarde) => {
     const opt = d.options.find((o) => String(o.value) === String(waarde));
     if (!await ask(`Delen voor '${s.title}' wijzigen naar:\n${opt ? opt.label : waarde}?`, 'Wijzigen')) return;
-    if (await act('sp.sharing.set', { url: s.url, value: Number(waarde) }, { msg: 'Opslaan...' })) laad(true);
+    try {
+      await api('sp.sharing.set', { url: s.url, value: Number(waarde) }, { msg: 'Opslaan...', quiet: true });
+      laad(true);
+    } catch (e) {
+      if (!e.klantLogin) { toast(e.message, 'e'); return; }
+      if (await ask(e.message, 'Inloggen met beheeraccount van de klant')) klantLogin();
+    }
   };
   return (
     <>

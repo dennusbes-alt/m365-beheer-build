@@ -186,7 +186,7 @@ function KansVenster({ o, opt, close }) {
   useEffect(() => {
     clearTimeout(t.current);
     if (zoek.trim().length < 2) { setBedr([]); return undefined; }
-    t.current = setTimeout(() => api('sd.bedrijven', { q: zoek.trim() }, { quiet: true }).then((r) => setBedr(r.companies)).catch(() => {}), 300);
+    t.current = setTimeout(() => api('sd.bedrijven', { q: zoek.trim() }, { quiet: true }).then((r) => setBedr(r.companies)).catch((e) => toast(`Klanten zoeken lukte niet: ${e.message}`, 'e')), 300);
     return () => clearTimeout(t.current);
   }, [zoek]);
   // Contactpersonen van de klant; een net aangemaakte contactpersoon blijft erin, ook als Autotask hem nog niet teruggeeft
@@ -497,7 +497,6 @@ export async function naKlantVervolg(x) {
   if (!x?.vervolg) return false;
   const k = { companyId: x.company.id, company: x.company.name };
   if (x.vervolg === 'offerte' || x.vervolg === 'beide') {
-    const { offerteMaken } = await import('./Offerte.jsx');
     await offerteMaken(k);
   }
   if (x.vervolg === 'docs' || x.vervolg === 'beide') await contractDocs(k);

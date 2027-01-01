@@ -23,7 +23,7 @@ from datetime import datetime
 from . import h_migapp as M
 from .clients import ApiFout
 from .context import Ctx, api
-from .h_m365kopie import _bron_tid, _brontoken, _koppel
+from .h_m365kopie import _bron_tid, _brontoken, _brontoken_nodig, _koppel
 from .h_pst import _bestaand, _json, _kindmap, _zet_bericht, contact_url, overslaan
 
 log = logging.getLogger('m365beheer')
@@ -87,9 +87,7 @@ def pk_status(c: Ctx, b: dict) -> dict:
 def pk_sources(c: Ctx, b: dict) -> dict:
     """{source}: gebruikers met een postvak in bron en doel, met een voorstel voor de koppeling (zelfde naam vóór de @ of weergavenaam)."""
     tid, _ = _bron_tid(c, b)
-    tok = _brontoken(c, tid)
-    if not tok:
-        raise ApiFout('Maak eerst de lees-app voor de bron aan (stap 1).')
+    tok = _brontoken_nodig(c, tid)
     sel = 'id,displayName,userPrincipalName,mail,accountEnabled,userType'
     bu = [u for u in M.alle(tok, f'/users?$select={sel}&$top=999') if u.get('mail') and '#EXT#' not in str(u.get('userPrincipalName'))]
     du = [u for u in c.g.all(f'/users?$select={sel}&$top=999') if '#EXT#' not in str(u.get('userPrincipalName'))]
@@ -105,8 +103,10 @@ def pk_sources(c: Ctx, b: dict) -> dict:
 def pk_count(c: Ctx, b: dict) -> dict:
     """{source, user}: mappen met aantallen van één bronpostvak (vooraf zien wat er overgaat)."""
     tid, _ = _bron_tid(c, b)
-    tok = _brontoken(c, tid)
     u = str(b.get('user') or '')
+    if not u:
+        raise ApiFout('Kies eerst een postvak.')
+    tok = _brontoken_nodig(c, tid)
     mappen = _mappen(tok, f'/users/{u}')
     return {'folders': [{'path': m['path'], 'count': m['count']} for m in mappen], 'total': sum(m['count'] for m in mappen)}
 
@@ -287,6 +287,8 @@ def _mail(job: dict, it: dict) -> None:
                         _zet_bericht(job, it, db, fid, p, b)
                     werk.put(zet)
                 url = j.get('@odata.nextLink')
+        except ApiFout as e:   # deze map niet verder te lezen: de andere mappen gaan gewoon door
+            _fout(job, it, m['path'], '', str(e))
         finally:
             klaar()
 
@@ -461,8 +463,9 @@ def _draai(job: dict) -> None:
     try:
         with achtergrond():
             while not job['stop']:
-                job['round'] += 1
                 with job['lk']:
+                    job['round'] += 1
+                    job['errors'] = []   # fouten horen bij deze ronde
                     job['current'] = f"{len(job['items'])} postvak(ken)"
                 with ThreadPoolExecutor(max_workers=3) as ex:   # 3 postvakken tegelijk, elk max. 4 schrijvers
                     list(ex.map(lambda it: _een(job, it), job['items']))
@@ -516,7 +519,7 @@ def pk_start(c: Ctx, b: dict) -> dict:
         g2, k2 = M.geheim_maak(c, dapp)
         opruimen.append((dapp, k2))
         dtok = M.token_klaar(c.t.id, dapp['appId'], g2, nodig_d)
-    except ApiFout:
+    except Exception:
         for app, key in opruimen:
             M.geheim_weg(c.g, app, key)
         raise

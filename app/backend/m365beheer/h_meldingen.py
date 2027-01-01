@@ -140,13 +140,26 @@ def _licenties(c: Ctx, mail: str) -> list[dict]:
 
 
 def _voorraad(naam: str) -> list[dict]:
-    from .h_voorraad import _stand
+    from .h_voorraad import _stand, open_afwijkingen, te_laat, te_leveren
     uit = []
     grens = (datetime.now() - timedelta(days=3)).isoformat(timespec='minutes')
+    dag = (datetime.now() - timedelta(days=1)).isoformat(timespec='minutes')
     for o in _stand()['orders']:
+        wat = f"{o.get('qty') or 1}x {(str(o.get('brand') or '') + ' ' + str(o.get('name') or '')).strip()}"
+        waar = f" (ticket {o['ticketNumber']})" if o.get('ticketNumber') else ''
+        # te laat en afwijkingen: wie het liet bestellen, wie het bestelde en wie het opvolgt
+        if naam and naam in (o.get('by'), o.get('orderedBy'), o.get('responsible')):
+            laat = te_laat(o)
+            if laat:
+                uit.append({'id': f"vr-laat-{o['id']}", 'kind': 'voorraad', 'title': 'Bestelling is te laat', 'text': f'{wat}{waar}: {laat}', 'at': '', 'go': 'voorraad'})
+            for x in open_afwijkingen(o)[:1]:
+                uit.append({'id': f"vr-afw-{o['id']}-{x.get('id')}", 'kind': 'voorraad', 'title': 'Bestelling wijkt af', 'text': f"{wat}{waar}: {x.get('text') or ''}", 'at': '', 'go': 'voorraad'})
+        # een dag binnen en nog niet geleverd: wie het aanvroeg of opvolgt (zolang dat niet gemeld is, wacht de factuur)
+        if naam and naam in (o.get('by'), o.get('responsible')) and te_leveren(o) and (o.get('receivedAt') or '') < dag:
+            uit.append({'id': f"vr-leveren-{o['id']}", 'kind': 'voorraad', 'title': 'Nog niet geleverd aan de klant', 'text': f'{wat}{waar}: meld het als het bij de klant is, dan kan het op de factuur',
+                        'at': '', 'ticketId': o.get('ticketId'), 'go': 'mijn' if o.get('ticketId') else 'voorraad'})
         if o.get('by') != naam:
             continue
-        wat = f"{o.get('qty') or 1}x {(str(o.get('brand') or '') + ' ' + str(o.get('name') or '')).strip()}"
         if o.get('status') == 'besteld' and (o.get('orderedAt') or o.get('at') or '') >= grens:
             uit.append({'id': f"vr-besteld-{o['id']}", 'kind': 'voorraad', 'title': 'Je bestelling is besteld', 'text': wat + (f" (ticket {o['ticketNumber']})" if o.get('ticketNumber') else ''),
                         'at': '', 'go': 'voorraad'})
@@ -234,6 +247,13 @@ def _tijdgoedkeuring(ik: dict) -> list[dict]:
     if wacht:
         uit.append({'id': 'tg-wacht-' + '-'.join(sorted(wacht))[:80], 'kind': 'tijd', 'title': f"{len(wacht)} timesheet(s) wachten op jouw goedkeuring",
                     'text': ', '.join(wacht[:6]), 'at': '', 'go': 'tijdgoedkeuring', 'urgent': True})
+    if goedkeurder_van(ik['id']):   # vorige weken die nog niet zijn ingediend (tot v2.170 alleen deze week); elke week opnieuw
+        from .h_tijdgoedkeuring import instellingen
+        sinds = instellingen()['since']
+        eerder = [wk for wk in (week_van(nu - timedelta(weeks=n)) for n in range(6, 0, -1)) if wk >= sinds and status(ik['id'], wk, mijn_rol(ik)) == 'concept']
+        if eerder:
+            uit.append({'id': f"tg-oud-{deze}-{'-'.join(w[6:] for w in eerder)}", 'kind': 'tijd', 'title': f"Week {', '.join(str(int(w[6:])) for w in eerder)} nog niet ingediend",
+                        'text': 'Zonder ingediende week kunnen je uren niet worden goedgekeurd en niet op de factuur. Dien hem in via Timesheet.', 'at': '', 'go': 'timesheet', 'urgent': True})
     if nu.weekday() >= 4 and goedkeurder_van(ik['id']) and status(ik['id'], deze, mijn_rol(ik)) == 'concept':
         uit.append({'id': f"tg-in-{deze}", 'kind': 'tijd', 'title': f"Week {int(deze[6:])} indienen",
                     'text': 'Klaar met je week? Dien hem in via Servicedesk > Timesheet, dan kan hij worden goedgekeurd.', 'at': '', 'go': 'timesheet'})
@@ -298,7 +318,6 @@ def meld_lijst(c: Ctx, b: dict) -> dict:
 
 def _meld_lijst(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
-    from .h_mail import afzender
     _zet_auth(c)
     if A._sleutel() is None:
         return {'items': []}
@@ -334,6 +353,20 @@ def _ververs(c: Ctx) -> None:
         _BEZIG.clear()
 
 
+def _zonder_autotask(c: Ctx) -> dict:
+    """Zonder eigen Autotask-medewerker (de administratie) vervalt wat op een medewerker zoekt, maar niet wat bij je rol hoort: een product
+    zonder prijs, de maand afsluiten, een licentie- of offerteaanvraag. Niet onthouden: het kan ook een storing van Autotask zijn."""
+    from .h_controle import melding as _controles
+    from .h_mail import afzender
+    items = []
+    for fn, *a in ((_licenties, c, afzender(c.staat)), (_controles, c), (_offertes, c), (_prijzen, c), (_inkoopmails, c)):
+        try:
+            items += fn(*a)
+        except Exception as e:  # noqa: BLE001 - een bron die faalt mag de rest niet tegenhouden
+            log.info('Meldingen (%s): %s', getattr(fn, '__name__', fn), str(e)[:160])
+    return {'items': items}
+
+
 def _bereken(c: Ctx) -> dict:
     from . import h_autotask as A
     from .h_mail import afzender
@@ -342,7 +375,7 @@ def _bereken(c: Ctx) -> dict:
     try:
         ik = A._ik(at)
     except ApiFout:
-        return {'items': []}
+        return _zonder_autotask(c)
     mail = afzender(c.staat)
     from .h_servicedesk import afgerond_statussen
     klaar = afgerond_statussen(at)   # zelfde 'afgerond' als de ticketlijsten, ook Ready to Invoice (audit T2)
@@ -364,6 +397,12 @@ def _bereken(c: Ctx) -> dict:
         items = [x for f in delen for x in f.result()]
     items += veilig(_licenties, c, mail) + veilig(_voorraad, ik['name']) + veilig(_wachten, ik['name']) + veilig(_tijdgoedkeuring, ik) + veilig(_soc) + veilig(_darkweb)
     items += veilig(_signify, c.staat)
+    from .h_inuit import melding as _inuit
+    items += veilig(_inuit, ik)
+    from .h_afwijkingen import melding as _afwijkingen
+    items += veilig(_afwijkingen, ik)
+    from .h_controle import melding as _controles
+    items += veilig(_controles, c)
     items += veilig(_offertes, c)
     items += veilig(_prijzen, c)
     items += veilig(_inkoopmails, c)
@@ -377,7 +416,7 @@ def _bereken(c: Ctx) -> dict:
     items += veilig(_pfsense)
     from .h_baselinebewaking import melding as _baselines
     items += veilig(_baselines)
-    volgorde = {'soc': 0, 'darkweb': 1, 'draytek': 2, 'orbi': 1, 'signify': 2, 'servicecall': 0, 'todo': 1, 'licentie': 2, 'offerte': 2, 'tijd': 2, 'reactie': 3, 'ticket': 4, 'voorraad': 5, 'wachten': 6}
+    volgorde = {'soc': 0, 'inuit': 1, 'darkweb': 1, 'draytek': 2, 'orbi': 1, 'signify': 2, 'servicecall': 0, 'todo': 1, 'licentie': 2, 'offerte': 2, 'tijd': 2, 'reactie': 3, 'ticket': 4, 'voorraad': 5, 'wachten': 6}
     items.sort(key=lambda x: (volgorde.get(x['kind'], 9), x.get('at') or ''))
     uit = {'items': items}
     _CACHE['lijst'] = (time.time(), uit)

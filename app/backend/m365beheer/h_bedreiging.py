@@ -1,8 +1,11 @@
 """Bedreigingsbeheer: anti-spambeleid, anti-phishingbeleid en DKIM (Exchange Online Protection / Defender)."""
 from __future__ import annotations
 
-from .clients import ApiFout, _sessie, parallel
+import re
+
+from .clients import NULL, ApiFout, parallel
 from .context import Ctx, api
+from .h_exchange import prioriteit
 
 # Per soort: cmdlets, de koppeling regel -> beleid, en welke eigenschappen de interface mag lezen/bewerken
 SOORTEN = {
@@ -27,7 +30,7 @@ SOORTEN = {
         'beleid': 'AntiPhishPolicy', 'regel': 'AntiPhishRule', 'koppel': 'AntiPhishPolicy',
         'velden': [
             # beveiligingsinstellingen
-            'Enabled', 'PhishThresholdLevel', 'EnableSpoofIntelligence', 'HonorDmarcPolicy', 'EnableUnauthenticatedSender', 'EnableViaTag',
+            'PhishThresholdLevel', 'EnableSpoofIntelligence', 'HonorDmarcPolicy', 'EnableUnauthenticatedSender', 'EnableViaTag',
             'EnableFirstContactSafetyTips', 'EnableMailboxIntelligence', 'EnableMailboxIntelligenceProtection',
             'EnableTargetedUserProtection', 'TargetedUsersToProtect', 'EnableOrganizationDomainsProtection',
             'EnableTargetedDomainsProtection', 'TargetedDomainsToProtect', 'ExcludedDomains', 'ExcludedSenders',
@@ -38,6 +41,7 @@ SOORTEN = {
         ],
     },
 }
+GETALLEN = {'BulkThreshold': 'Bulkmail-drempel', 'QuarantineRetentionPeriod': 'Dagen in quarantaine bewaren'}
 LIJSTVELDEN = {'AllowedSenders', 'AllowedSenderDomains', 'BlockedSenders', 'BlockedSenderDomains', 'LanguageBlockList', 'RegionBlockList',
                'TargetedUsersToProtect', 'TargetedDomainsToProtect', 'ExcludedDomains', 'ExcludedSenders'}
 
@@ -100,6 +104,9 @@ def threat_set(c: Ctx, b: dict) -> dict:
     props = {k: (_lijst(v) if k in LIJSTVELDEN else v) for k, v in (b.get('props') or {}).items() if k in s['velden']}
     if not props:
         raise ApiFout('Geen wijzigingen.')
+    leeg = [GETALLEN[k] for k in props if k in GETALLEN and props[k] in (None, '')]
+    if leeg:
+        raise ApiFout(f"Vul een getal in bij: {', '.join(leeg)}.")
     try:
         c.x.run(f"Set-{s['beleid']}", Identity=b['name'], **props)
     except ApiFout as e:
@@ -119,6 +126,7 @@ def threat_create(c: Ctx, b: dict) -> dict:
     domeinen, users, groepen = _lijst(b.get('domains')), _lijst(b.get('users')), _lijst(b.get('groups'))
     if not (domeinen or users or groepen):
         raise ApiFout('Kies voor wie het beleid geldt (domeinen, gebruikers of groepen).')
+    prio = None if b.get('priority') in (None, '') else prioriteit(c, s['regel'], b['priority'], True)   # voor er iets wordt aangemaakt
     c.x.run(f"New-{s['beleid']}", Name=naam)
     regel = {'Name': naam, s['koppel']: naam}
     if domeinen:
@@ -127,12 +135,12 @@ def threat_create(c: Ctx, b: dict) -> dict:
         regel['SentTo'] = users
     if groepen:
         regel['SentToMemberOf'] = groepen
-    if b.get('priority') not in (None, ''):
-        regel['Priority'] = int(b['priority'])
+    if prio is not None:
+        regel['Priority'] = prio
     try:
         c.x.run(f"New-{s['regel']}", **regel)
     except ApiFout:
-        c.x.run(f"Remove-{s['beleid']}", Identity=naam)   # geen half beleid achterlaten
+        c.x.run(f"Remove-{s['beleid']}", Identity=naam, Confirm=False)   # geen half beleid achterlaten
         raise
     c.L(f"Beleid '{naam}' aangemaakt.")
     return {}
@@ -149,8 +157,8 @@ def threat_delete(c: Ctx, b: dict) -> dict:
                 continue
             for g in c.x.run(f"Get-{s['regel']}"):
                 if str(g.get(s['koppel'])) == naam:
-                    c.x.run(f"Remove-{s['regel']}", Identity=g.get('Name'))
-            c.x.run(f"Remove-{s['beleid']}", Identity=naam)
+                    c.x.run(f"Remove-{s['regel']}", Identity=g.get('Name'), Confirm=False)
+            c.x.run(f"Remove-{s['beleid']}", Identity=naam, Confirm=False)
             c.L(f"Beleid '{naam}' verwijderd.")
         except ApiFout as e:
             c.L(f'FOUT {naam}: {e}')
@@ -166,10 +174,10 @@ def threat_rule(c: Ctx, b: dict) -> dict:
         c.L(f"Regel {'ingeschakeld' if b['enabled'] else 'uitgeschakeld'}.")
     upd = {}
     if b.get('priority') not in (None, ''):
-        upd['Priority'] = int(b['priority'])
+        upd['Priority'] = prioriteit(c, s['regel'], b['priority'], False)
     for k, param in (('domains', 'RecipientDomainIs'), ('users', 'SentTo'), ('groups', 'SentToMemberOf')):
         if k in b:
-            upd[param] = _lijst(b[k]) or None
+            upd[param] = _lijst(b[k]) or NULL   # leeg = de voorwaarde echt weghalen
     if upd:
         c.x.run(f"Set-{s['regel']}", Identity=regel, **upd)
         c.L('Regel bijgewerkt.')
@@ -178,16 +186,9 @@ def threat_rule(c: Ctx, b: dict) -> dict:
 
 # ---------------- DKIM ----------------
 def _cname(naam: str) -> str:
-    """DNS-controle via DNS-over-HTTPS (Cloudflare), zodat dit ook werkt zonder lokale DNS-tools."""
-    try:
-        r = _sessie().get('https://cloudflare-dns.com/dns-query', params={'name': naam, 'type': 'CNAME'},
-                          headers={'Accept': 'application/dns-json'}, timeout=8)
-        for a in r.json().get('Answer') or []:
-            if a.get('type') == 5:
-                return str(a.get('data', '')).rstrip('.')
-    except Exception:
-        pass
-    return ''
+    """Live CNAME uit DNS; '' = er is geen record, '?' = DNS niet op te vragen."""
+    from .h_domeinen import _dns
+    return next(iter(_dns(naam, 'CNAME')), '')
 
 
 @api('dkim.list')
@@ -196,6 +197,8 @@ def dkim_list(c: Ctx, b: dict) -> dict:
     r = parallel({'d': lambda: x.run('Get-AcceptedDomain'), 'k': lambda: x.run('Get-DkimSigningConfig')})
     if isinstance(r['d'], Exception):
         raise r['d']
+    if isinstance(r['k'], Exception):   # anders stond elk domein ten onrechte op 'Niet ingesteld'
+        raise r['k']
     conf = {str(k.get('Domain') or k.get('Name')).lower(): k for k in (r['k'] if isinstance(r['k'], list) else [])}
     uit = []
     for d in r['d']:
@@ -214,8 +217,9 @@ def dkim_get(c: Ctx, b: dict) -> dict:
     k = None
     try:
         k = c.x.een('Get-DkimSigningConfig', Identity=dom)
-    except ApiFout:
-        pass
+    except ApiFout as e:   # alleen 'bestaat niet' betekent: nog niet ingesteld
+        if not re.search(r"couldn.?t be found|could not be found|ManagementObjectNotFound|not found|doesn.?t exist|does not exist", str(e), re.I):
+            raise
     if not k:
         return {'domain': dom, 'configured': False}
     records = []

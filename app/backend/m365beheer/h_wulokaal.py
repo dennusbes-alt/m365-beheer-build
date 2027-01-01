@@ -272,6 +272,11 @@ def planner(staat) -> None:
             time.sleep(LOOP_SEC)
             st = _PLANNER['staat']
             try:
+                from . import h_patchstand as PS
+                PS.planner_stap(st)
+            except Exception as e:  # noqa: BLE001
+                log.info('Patchbeheer bijhouden, planner: %s', str(e)[:160])
+            try:
                 if is_directie(st) and any(r['s'] in ('wacht', 'bezig') or r.get('hjob') or _home_aan_de_beurt(r)
                                            for r in home_omzetten(W._doc(True).get('lokaal') or {}).values()):
                     sturen(st, W._datto())

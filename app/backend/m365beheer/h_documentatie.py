@@ -32,7 +32,7 @@ from .h_backup import GEDEELD, _zet_auth
 log = logging.getLogger('m365beheer')
 PROJECT_TYPE = 'Projectdocumentatie (Justdata beheer)'
 DOC_TYPE = 'Documentatie (Justdata beheer)'
-DOC_SOORTEN = ['Netwerkdocumentatie', 'Opleverdocument', 'Configuratie', 'Handleiding', 'Overig']
+DOC_SOORTEN = ['Netwerkdocumentatie', 'Opleverdocument', 'Configuratie', 'Handleiding', 'Procedure', 'Overig']
 SOORTEN = ['Functioneel ontwerp', 'Technisch ontwerp', 'Beheerdocumentatie', 'Projectverslag']
 _lock = threading.Lock()
 _TIMERS: dict = {}
@@ -97,8 +97,10 @@ def _docs_stand(vers: bool = False) -> dict:
         return {}
 
 
-def _docs_bewaar(d: dict) -> None:
-    GEDEELD.schrijf_raw('project-docs', json.dumps(d, separators=(',', ':')))
+def _docs_zet(pid: int, fn) -> None:
+    """fn(oud) -> nieuw voor een project; met versiecontrole, zodat een collega of een onleesbaar moment niets van andere projecten wist."""
+    from .h_afwijkingen import muteer
+    muteer('project-docs', lambda d: d.update({str(pid): fn(d.get(str(pid)) or {})}))
 
 
 def _asset_opslaan(org_id, titel: str, project: str, soort: str, inhoud_html: str, asset_id=None) -> dict:
@@ -192,15 +194,13 @@ def _schema_voor(docset: list[tuple]) -> dict:
             'properties': {k: {'type': 'string', 'description': f'{titel}: {wat} Koppen met #, opsommingen met -.'} for k, titel, wat in docset}}
 
 
-def bouw(at, pid: int, door: str = 'automatisch') -> dict:
+def bouw(at, pid: int, door: str = 'automatisch', org_id=None) -> dict:
     """Projectdocumentatie van één project opbouwen/bijwerken in IT Glue."""
     from . import h_advies as AD
     from . import h_itglue as IG
     from .h_projectwerk import DOCSETS, voor_doc
     g = _project_gegevens(at, pid)
-    org = IG._organisatie(g['klant']) if g['klant'] else None
-    if not org:
-        raise ApiFout(f"Geen IT Glue-organisatie gevonden voor '{g['klant']}' (naam moet gelijk zijn aan die in Autotask).")
+    org = IG.eis_organisatie(g['klant'] or '', org_id)
     try:
         werk = voor_doc(pid, g['naam'], g['klant'], g['taken'])
     except Exception as e:  # noqa: BLE001 - zonder verzamelde informatie gewoon de standaarddocumentatie
@@ -217,26 +217,33 @@ def bouw(at, pid: int, door: str = 'automatisch') -> dict:
         g['nogAanTeVullen'] = werk['open']
     docset = DOCSETS.get(werk['kind'] or '')
     teksten = {}
-    if AD.beschikbaar():
+    stand = _docs_stand()
+    eigen = stand.get(str(pid)) or {}
+    ai = AD.beschikbaar()
+    if ai:
         prompt = (f"Projectgegevens uit Autotask en de app (JSON):\n{AD.schoon(json.dumps(g, ensure_ascii=False), 48000 if docset else 24000)}\n\n"
                   'Schrijf de projectdocumentatie voor IT Glue in het Nederlands, zakelijk en concreet. Gebruik ALLEEN deze gegevens; '
                   'wat ontbreekt markeer je als "nog aan te vullen" in plaats van te verzinnen. Geen wachtwoorden of persoonlijke gegevens. '
                   + ('De verzamelde informatie en de metingen zijn de belangrijkste bron; noem bij een maatregel de normverwijzing als die er is. '
                      'De punten onder "nogAanTeVullen" komen als open punt terug. Verwijs voor de letterlijke antwoorden en meetresultaten naar het document '
                      '"Verzamelde informatie en metingen".' if docset else ''))
-        if docset:
-            a = AD._vraag(prompt, _schema_voor(docset), 'medium', 32000)
-            teksten = {titel: a[k] for k, titel, _ in docset}
-        else:
-            a = AD._vraag(prompt, DOC_SCHEMA, 'medium', 16000)
-            teksten = {'Functioneel ontwerp': a['functioneelOntwerp'], 'Technisch ontwerp': a['technischOntwerp'],
-                       'Beheerdocumentatie': a['beheerdocumentatie'], 'Projectverslag': a['projectverslag']}
-    else:
+        try:
+            if docset:
+                a = AD._vraag(prompt, _schema_voor(docset), 'medium', 32000)
+                teksten = {titel: a[k] for k, titel, _ in docset}
+            else:
+                a = AD._vraag(prompt, DOC_SCHEMA, 'medium', 16000)
+                teksten = {'Functioneel ontwerp': a['functioneelOntwerp'], 'Technisch ontwerp': a['technischOntwerp'],
+                           'Beheerdocumentatie': a['beheerdocumentatie'], 'Projectverslag': a['projectverslag']}
+        except ApiFout as e:
+            if any(not k.startswith('_') for k in eigen):   # er staan al goede documenten: niet overschrijven met een kort verslag
+                raise
+            log.info('Projectdocumentatie %s zonder AI: %s', pid, str(e)[:160])
+            ai = False
+    if not ai:
         teksten = {'Projectverslag': _verslag_zonder_ai(g)}
     if werk.get('feiten'):   # altijd, ook met AI: de letterlijke antwoorden en metingen (betrouwbare bron voor de auditor)
         teksten['Verzamelde informatie en metingen'] = werk['feiten']
-    stand = _docs_stand()
-    eigen = stand.get(str(pid)) or {}
     uit = []
     from . import h_itgluemap as MAP
     projmap = (f'p:{pid}', f"{g['nummer']} {g['naam']}".strip()[:200])
@@ -252,15 +259,13 @@ def bouw(at, pid: int, door: str = 'automatisch') -> dict:
             r = _asset_opslaan(org['id'], titel, f"{g['nummer']} {g['naam']}".strip(), soort, _html(tekst), None if str(oud or '').startswith('d') else oud)
         eigen[soort] = r['id']
         uit.append({'soort': soort, 'url': r['url'], 'folder': r.get('folder', '')})
-    stand = _docs_stand(True)
     eigen.pop('_fout', None)   # gelukt: een eerdere fout geldt niet meer
-    stand[str(pid)] = {**eigen, '_at': datetime.now().isoformat(timespec='minutes'), '_door': door, '_naam': g['naam'], '_klant': g['klant']}
-    _docs_bewaar(stand)
+    _docs_zet(pid, lambda _oud: {**eigen, '_at': datetime.now().isoformat(timespec='minutes'), '_door': door, '_naam': g['naam'], '_klant': g['klant']})
     with IG._lock:
         if IG._INDEX['t']:
             IG._INDEX['t'] = time.time() - IG.INDEX_VERS - 1   # index op de achtergrond verversen
     log.info('Projectdocumentatie %s (%s): %s bijgewerkt in IT Glue (%s)', g['naam'], g['klant'], ', '.join(teksten), door)
-    return {'project': g['naam'], 'company': g['klant'], 'docs': uit, 'ai': AD.beschikbaar() and len(teksten) > 1}
+    return {'project': g['naam'], 'company': g['klant'], 'docs': uit, 'ai': ai}
 
 
 GEPLAND = 'project-docs-gepland'   # gedeeld {projectId: {due, reason}}: geplande bijwerkingen, ook na een herstart (audit B11)
@@ -277,14 +282,10 @@ def _gepland(vers: bool = False) -> dict:
 def _gepland_zet(pid: int, due: float | None = None, reden: str = '') -> None:
     """Geplande bijwerking vastleggen (due) of weghalen (None), zodat hij na een herstart van de app alsnog loopt."""
     try:
-        g = _gepland(True)
-        if due is None:
-            if str(pid) not in g:
-                return
-            g.pop(str(pid), None)
-        else:
-            g[str(pid)] = {'due': int(due), 'reason': str(reden)[:80]}
-        GEDEELD.schrijf_raw(GEPLAND, json.dumps(g, separators=(',', ':')))
+        if due is None and str(pid) not in _gepland(True):
+            return
+        from .h_afwijkingen import muteer
+        muteer(GEPLAND, lambda g: g.pop(str(pid), None) if due is None else g.update({str(pid): {'due': int(due), 'reason': str(reden)[:80]}}))
     except Exception as e:  # noqa: BLE001
         log.info('Projectdocumentatie %s: planning vastleggen niet gelukt: %s', pid, e)
 
@@ -292,11 +293,7 @@ def _gepland_zet(pid: int, due: float | None = None, reden: str = '') -> None:
 def _fout_vastleggen(pid: int, tekst: str) -> None:
     """Laatste fout van het automatisch bijwerken bewaren: de projectbalk toont hem (audit B11)."""
     try:
-        stand = _docs_stand(True)
-        e = stand.get(str(pid)) or {}
-        e['_fout'] = {'at': datetime.now().isoformat(timespec='minutes'), 'text': str(tekst)[:300]}
-        stand[str(pid)] = e
-        _docs_bewaar(stand)
+        _docs_zet(pid, lambda e: {**e, '_fout': {'at': datetime.now().isoformat(timespec='minutes'), 'text': str(tekst)[:300]}})
     except Exception as x:  # noqa: BLE001
         log.info('Projectdocumentatie %s: fout vastleggen niet gelukt: %s', pid, x)
 
@@ -346,9 +343,16 @@ def inhalen() -> None:
 
 @api('doc.project')
 def doc_project(c: Ctx, b: dict) -> dict:
+    """{projectId, orgId?, kiezen?}: kiezen = geef bij geen of meer organisaties {chooseOrg, orgs} terug."""
     from . import h_autotask as A
+    from . import h_itglue as IG
     _zet_auth(c)
-    r = bouw(A._at(), int(b['projectId']), 'handmatig')
+    try:
+        r = bouw(A._at(), int(b['projectId']), 'handmatig', b.get('orgId'))
+    except IG.GeenOrg as e:
+        if b.get('kiezen'):
+            return IG.org_keuze(e)
+        raise
     c.L(f"Projectdocumentatie {r['project']} bijgewerkt in IT Glue ({', '.join(d['soort'] for d in r['docs'])}).")
     return r
 
@@ -455,6 +459,16 @@ def _document_inhoud(d: dict) -> str:
     return DW.veilig(d.get('text') or '')
 
 
+def _een_tekstsectie(did: str) -> bool:
+    """Bestaat het document uit precies een tekstblok? Alleen dan kan de app de inhoud wijzigen zonder iets kwijt te raken."""
+    from . import h_itglue as IG
+    try:
+        s = IG._alle(f'/documents/{did}/relationships/sections', None, 500)
+    except ApiFout:
+        return False
+    return len(s) == 1 and str((s[0].get('attributes') or {}).get('resource-type') or '').endswith('Text')
+
+
 @api('doc.lees')
 def doc_lees(c: Ctx, b: dict) -> dict:
     """Document netjes leesbaar: korte velden als gegevens bovenaan, tekstvelden (HTML) als opgemaakte secties."""
@@ -469,8 +483,11 @@ def doc_lees(c: Ctx, b: dict) -> dict:
     if str(d['id']).startswith('d'):
         h = _document_inhoud(d)
         uit['sections'] = [{'label': '', 'html': h}]
-        # IT Glue Document: titel altijd te wijzigen; de inhoud alleen als die geen afbeeldingen of bijlagen bevat (anders gaat er iets verloren)
-        rijk = bool(re.search(r'<(img|table|iframe)\b|\[afbeelding', h, re.I))
+        # IT Glue Document: titel altijd te wijzigen; de inhoud alleen als die geen afbeeldingen of bijlagen bevat (anders gaat er iets
+        # verloren) en uit een tekstblok bestaat (IT Glue laat de inhoud zelf niet wijzigen, alleen de blokken)
+        from . import h_itgluemap as MAP
+        did = str(d['id'])[1:]
+        rijk = bool(re.search(r'<(img|table|iframe)\b|\[afbeelding', h, re.I)) or not (MAP.is_eigen(d.get('orgId'), did) or _een_tekstsectie(did))
         uit['docEdit'] = {'title': True, 'content': not rijk}
         uit['fields'] = {'titel': d['title'], **({} if rijk else {'inhoud': DW.naar_opmaak(h)})}
         uit['long'] = ['inhoud']
@@ -574,9 +591,12 @@ def doc_nieuw(c: Ctx, b: dict) -> dict:
     if not titel or not inhoud:
         raise ApiFout('Vul een titel en de inhoud in.')
     inhoud = _zonder_lege_punten(inhoud)
-    org = IG._organisatie(str(b.get('org') or ''))
-    if not org:
-        raise ApiFout(f"Geen IT Glue-organisatie gevonden voor '{b.get('org')}'.")
+    try:
+        org = IG.eis_organisatie(str(b.get('org') or ''), b.get('orgId'))
+    except IG.GeenOrg as e:
+        if b.get('kiezen'):
+            return IG.org_keuze(e)
+        raise
     k = b.get('link') or None
     koppeling = ''
     if k:
@@ -710,17 +730,16 @@ def _document_opslaan(c: Ctx, d: dict, v: dict) -> dict:
         raise ApiFout('Vul een titel in.')
     did, org = str(d['id'])[1:], d.get('orgId')
     from . import h_itgluemap as MAP
-    if v.get('inhoud') is not None and MAP.is_eigen(org, did):   # v2.116: document van de app (secties) in de mappenstructuur
+    if v.get('inhoud') is not None and not MAP.is_eigen(org, did) and not _een_tekstsectie(did):
+        raise ApiFout('De inhoud van dit document is alleen in IT Glue zelf te wijzigen (het bestaat uit meer blokken). Er is niets opgeslagen.')
+    if v.get('inhoud') is not None:   # document van de app, of een document met precies een tekstblok
         from . import h_itglue as IG
         IG._req('PATCH', f'/organizations/{org}/relationships/documents/{did}', body={'data': {'type': 'documents', 'attributes': {'name': titel[:250]}}})
         MAP.inhoud_bijwerken(did, _html(str(v['inhoud'])))
         _index_ververs(titels={str(d['id']): titel[:200]})
         c.L(f"Document '{titel}' bijgewerkt in IT Glue ({d['org']}).")
         return {'id': d['id']}
-    attr = {'name': titel[:250]}
-    if v.get('inhoud') is not None:
-        attr['content'] = _html(str(v['inhoud']))
-    body = {'data': {'type': 'documents', 'attributes': attr}}
+    body = {'data': {'type': 'documents', 'attributes': {'name': titel[:250]}}}
     _probeer([('PATCH', f'/organizations/{org}/relationships/documents/{did}', body), ('PATCH', f'/documents/{did}', body)], 'document bijwerken')
     _index_ververs(titels={str(d['id']): titel[:200]})
     c.L(f"Document '{titel}' bijgewerkt in IT Glue ({d['org']}).")
@@ -770,7 +789,6 @@ def _archiveer_een(d: dict) -> None:
 @api('doc.bulk')
 def doc_bulk(c: Ctx, b: dict) -> dict:
     """{ids, actie: 'verwijder' | 'archiveer'}: meerdere documenten tegelijk. Archiveren haalt ze uit de lijsten maar bewaart ze in IT Glue."""
-    from . import h_itglue as IG
     _zet_auth(c)
     actie = b.get('actie')
     if actie not in ('verwijder', 'archiveer'):

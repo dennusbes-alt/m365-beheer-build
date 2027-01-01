@@ -6,6 +6,7 @@ alleen de SHA-256 van het adres in kleine letters. Een beheerder toevoegen: hash
 from __future__ import annotations
 
 import hashlib
+from types import SimpleNamespace
 
 from .clients import ApiFout
 from .context import Ctx, api
@@ -17,7 +18,7 @@ except ImportError:   # pragma: no cover
 
 # Koppelingen die alleen voor Justdata zijn (Datto, Unitrends/UniView, Autotask, EasyDMARC en de afvinklijst):
 # alleen bruikbaar als de ingelogde Microsoft-account thuishoort in de Justdata-tenant.
-JUSTDATA_ACTIES = ('tv.', 'dc.', 'bk.', 'at.', 'dm.', 'mg.', 'sd.', 'ig.', 'adv.', 'fa.', 'ts.', 'sa.', 'pr.', 'rmm.', 'vr.', 'sc.', 'kennis.', 'doc.', 'lijst.', 'mail.', 'lic.', 'meld.', 'omg.', 'tl.', 'app.mail.', 'bd.', 'dash.', 'kd.', 'edr.', 'un.', 'siem.', 'dw.', 'bp.', 'px.', 'ks.', 'sla.', 'ik.', 'con.', 'tel.', 'tg.', 'mark.', 'toegang.', 'abo.', 'cap.', 'oa.', 'koppel.', 'zk.', 'pf.', 'wu.', 'dt.', 'ob.', 'ak.', 'wm.', 'bl.')
+JUSTDATA_ACTIES = ('lt.', 'tv.', 'afw.', 'ctl.', 'kwc.', 'dc.', 'bk.', 'at.', 'dm.', 'mg.', 'sd.', 'ig.', 'adv.', 'fa.', 'ts.', 'sa.', 'pr.', 'rmm.', 'vr.', 'sc.', 'kennis.', 'doc.', 'lijst.', 'mail.', 'lic.', 'meld.', 'omg.', 'tl.', 'app.mail.', 'bd.', 'dash.', 'kd.', 'edr.', 'un.', 'siem.', 'dw.', 'bp.', 'px.', 'ks.', 'sla.', 'ik.', 'con.', 'tel.', 'tg.', 'mark.', 'toegang.', 'abo.', 'cap.', 'oa.', 'koppel.', 'zk.', 'pf.', 'wu.', 'dt.', 'ob.', 'ak.', 'wm.', 'bl.')
 JUSTDATA_MELDING = ('Back-up, e-mailbeveiliging en Autotask zijn alleen beschikbaar als je inlogt met een Justdata-account.')
 
 
@@ -170,6 +171,24 @@ def is_pax8_inkoop(staat) -> bool:
     return is_justdata(staat) and _mail_hash(staat) in PAX8_INKOOP
 
 
+# v2.170: de Microsoft 365-omgeving van Justdata zelf is alleen voor de vier globale beheerders. Alle andere klanten blijven voor iedereen.
+# De afdwinging zit in context.Tenant (elke opening van een klant) en Ctx.t (elk gebruik ervan), dus geldt ook voor bulk, automatisering en baselines.
+EIGEN_M365 = PAX8_INKOOP
+EIGEN_M365_MELDING = 'De Microsoft 365-omgeving van Justdata zelf is alleen voor de vier beheerders. Bij alle andere klanten kun je gewoon werken.'
+
+
+def mag_klant(auth, tid) -> bool:
+    """Mag deze login Microsoft 365 van deze klant beheren? Alleen de eigen Justdata-tenant is beperkt."""
+    if not PARTNER_TENANT or str(tid or '').strip().lower() != PARTNER_TENANT.lower():
+        return True
+    s = SimpleNamespace(auth=auth)
+    return is_justdata(s) and _mail_hash(s) in EIGEN_M365
+
+
+def mag_eigen_m365(staat) -> bool:
+    return bool(PARTNER_TENANT) and mag_klant(staat.auth, PARTNER_TENANT)
+
+
 def eis_autotask(c: Ctx) -> None:
     """Tabblad Autotask (instellingen, medewerkers, sleutels): de vier van DIRECTIE. Andere koppelingen blijven van de app-beheerder."""
     if not is_directie(c.staat):
@@ -186,4 +205,4 @@ def app_rol(c: Ctx, b: dict) -> dict:
     adm = is_administratie(c.staat)
     return {'onzeker': rol_onzeker(c.staat), 'scherm': is_scherm(c.staat), 'admin': is_beheerder(c.staat), 'justdata': is_justdata(c.staat), 'directie': is_directie(c.staat), 'billing': is_facturatie(c.staat),
             'administratie': adm, 'alleenAdministratie': bool(adm and not is_directie(c.staat)),
-            'sales': is_sales(c.staat), 'salesEdit': mag_sales_invoeren(c.staat), 'pax8Inkoop': is_pax8_inkoop(c.staat)}
+            'sales': is_sales(c.staat), 'salesEdit': mag_sales_invoeren(c.staat), 'pax8Inkoop': is_pax8_inkoop(c.staat), 'eigenM365': mag_eigen_m365(c.staat)}

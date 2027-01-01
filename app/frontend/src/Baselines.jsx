@@ -32,7 +32,7 @@ export default function Baselines({ klanten }) {
   useEffect(() => { const f = () => laad(); window.addEventListener('jd-klus-klaar', f); return () => window.removeEventListener('jd-klus-klaar', f); }, []);
   const naarUitrollen = (v) => { setUitrol({ ...v, t: Date.now() }); setTab('uitrollen'); };
   const naarHerstel = (tids) => { setHerstel({ tids, t: Date.now() }); setTab('herstel'); };
-  if (cat?.fout) return <div className="bl"><Msg kind="err">{cat.fout}</Msg></div>;
+  if (cat?.fout) return <div className="bl"><Msg kind="err">{cat.fout}</Msg><Btn icon={RefreshCw} onClick={() => { setCat(null); herlaad(); }}>Opnieuw</Btn></div>;
   return (
     <div className="bl">
       <Hero icon={ShieldCheck} titel="Baselines" sub="Vaste inrichting per klant: meten, vergelijken, herstellen en uitrollen. Wat de licentie van een klant niet kan, telt niet mee." />
@@ -53,7 +53,7 @@ function Overzicht({ cat, ov, laad, naarUitrollen, naarHerstel }) {
   const [bl, setBl] = useState('');
   const [gekozen, setGekozen] = useState(new Set());
   if (!ov) return <Loading text="Overzicht laden..." />;
-  if (ov.fout) return <Msg kind="err">{ov.fout}</Msg>;
+  if (ov.fout) return <Msg kind="err">{ov.fout}<div className="btns" style={{ marginTop: 8 }}><Btn s icon={RefreshCw} onClick={() => laad()}>Opnieuw</Btn></div></Msg>;
   const klanten = ov.customers || [];
   const met = klanten.filter((k) => k.baselines.length);
   const scores = met.flatMap((k) => k.baselines.map((b) => b.score)).filter((s) => s != null);

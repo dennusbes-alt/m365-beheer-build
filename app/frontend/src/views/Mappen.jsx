@@ -185,7 +185,9 @@ export default function Mappen() {
   // Stap 3: mappen en machtigingen
   const geven = async (vooraf) => {
     const r = await openModal((close) => <ToegangGeven doel={doel} levels={rechten?.levels || []} vooraf={vooraf} close={close} />, { wide: true });
-    if (r && await act('spm.grant', { ...doel, ...r }, { msg: 'Toegang geven...' })) laadRechten();
+    if (!r) return;
+    const x = await act('spm.grant', { ...doel, ...r }, { msg: 'Toegang geven...' });
+    if (x) { if (x.errors?.length) toast(`Niet alles is gelukt: ${x.errors.join('; ')}`, 'e'); laadRechten(); }
   };
   const weg = async (p) => {
     if (!(await ask(`Toegang van ${p.name} tot "${doel.label}" weghalen?${rechten && !rechten.unique ? ' Deze map krijgt daarvoor eigen machtigingen (de rest blijft zoals het is).' : ''}`, 'Weghalen', true))) return;
@@ -199,7 +201,10 @@ export default function Mappen() {
     const r = await openModal((close) => <ZoalsCollega vooraf={nieuweMedewerker} lib={lib} close={close} />);
     if (!r) return;
     const x = await act('spm.zoals', { site: site.url, listId: lib.id, fromUpn: r.from, toUpn: r.to }, { msg: `Mappen van ${r.from} nalopen en dezelfde toegang geven...` });
-    if (x) { toast(`${r.to} heeft toegang gekregen tot ${x.folders.length} map(pen).`, 'g'); laadRechten(); }
+    if (!x) return;
+    if (x.errors?.length) toast(`${r.to} heeft toegang gekregen tot ${x.folders.length} map(pen); ${x.errors.length} niet gelukt: ${x.errors.slice(0, 3).join('; ')}`, 'e');
+    else toast(x.folders.length ? `${r.to} heeft toegang gekregen tot ${x.folders.length} map(pen).` : `${r.from} heeft in deze bibliotheek nergens rechtstreeks toegang. Er is niets gewijzigd; kijk bij Toegang per map voor toegang via een groep.`, x.folders.length ? 'g' : '');
+    laadRechten();
   };
   return (
     <>

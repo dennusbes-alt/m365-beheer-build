@@ -131,8 +131,14 @@ class _G:
             return []
         if p.startswith('/auditLogs/directoryAudits'):
             return [{'initiatedBy': {'user': {'userPrincipalName': 'beheerder@voorbeeld.nl'}}, 'targetResources': [{'id': x['id']} for x in s.ca or []]}]
-        if '/definitionValues' in p:
-            return s.defs.get(p.split('groupPolicyConfigurations/')[1].split('/')[0], [])
+        if '/definitionValues' in p:   # net als Microsoft: maar een niveau $expand, waarden per instelling apart
+            if p.count('$expand') > 1:
+                raise ApiFout('The query specified in the URI is not valid. Nested $expand is not supported.', 400)
+            defs = s.defs.get(p.split('groupPolicyConfigurations/')[1].split('/')[0], [])
+            if '/presentationValues' in p:
+                did = p.split('/definitionValues/')[1].split('/')[0]
+                return [dict(w) for d in defs if str(d.get('id')) == did for w in d.get('presentationValues') or []]
+            return [{k: v for k, v in d.items() if k != 'presentationValues'} for d in defs]
         if 'groupPolicyConfigurations' in p:
             return s.gp
         if 'deviceConfigurations' in p:

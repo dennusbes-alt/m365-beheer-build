@@ -67,7 +67,7 @@ export default function BullPhish() {
   const [sorteer, setSorteer] = useState('naam');
   const [open, setOpen] = useState(null);
   const laad = (fresh) => api('bp.overzicht', { fresh: !!fresh }, { quiet: true, achter: !fresh }).then(setD).catch((e) => setD({ error: e.message, customers: [], totals: {} }));
-  useEffect(() => { api('bp.status', {}, { quiet: true }).then((s) => { setSt(s); laad(false); }).catch(() => setSt({})); }, []);
+  useEffect(() => { api('bp.status', {}, { quiet: true }).then((s) => { setSt(s); laad(false); }).catch((e) => { setSt({ problem: e.message }); laad(false); }); }, []);
   if (!st) return <div className="klanten breed"><Loading /></div>;
   const inlezen = async () => { if (await exportsInlezen()) { const s = await api('bp.status', {}, { quiet: true }).catch(() => st); setSt(s); setD(null); laad(true); } };
   if (open) return <Klant sleutel={open.key} basis={open} terug={() => { setOpen(null); laad(false); }} st={st} herlaad={() => laad(true)} />;
@@ -84,7 +84,7 @@ export default function BullPhish() {
         {st.mailbox ? ` Uitkomsten uit de rapporten die BullPhish naar ${st.mailbox} mailt${st.imports ? ' en ingelezen exports' : ''}.` : st.imports ? ' Uitkomsten uit ingelezen exports.' : ''} {d.at ? `Bijgewerkt ${d.at}.` : ''}</>}
         acties={<>
           <Btn v="p" icon={CalendarPlus} onClick={nieuw}>Campagne plannen</Btn>
-          <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
+          <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); if (!st.configured) api('bp.status', {}, { quiet: true }).then(setSt).catch(() => {}); }}>Vernieuwen</Btn>
           <MeerMenu s={false} items={[
             { icon: FileUp, label: 'Exports inlezen', hidden: !st.canImport, title: 'Training- en Phishing-gebruikersrapporten (CSV) van BullPhish ID inlezen', onClick: inlezen },
             { icon: FileDown, label: 'Overzicht als CSV', onClick: () => csv('bullphish-klanten.csv', [['Klant', 'Domein', 'Medewerkers', 'Doet mee %', 'Afgerond %', 'Alles afgerond', 'Nooit begonnen', 'Phishing verstuurd', 'Klik %', 'Ingevuld %', 'Extra aandacht', 'Laatste rapport', 'Geplande campagnes', 'Eerstvolgende'],
@@ -98,7 +98,8 @@ export default function BullPhish() {
         <Kpi icon={CalendarClock} n={t.setupDue ?? 0} l={`In BullPhish inrichten (${t.plans || 0} gepland)`} k={t.setupDue ? 'r' : 'g'} onClick={() => setF('inrichten')} />
       </Hero>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
-      {!st.configured && <Msg kind="info">De rapporten van BullPhish worden nog niet ingelezen. {st.admin ? 'Stel de mailbox in onder Instellingen > Dark Web ID en BullPhish ID.' : 'De app-beheerder stelt dit in onder Instellingen > Dark Web ID en BullPhish ID.'} Campagnes plannen kan al wel.</Msg>}
+      {!st.configured && st.problem && st.problem !== d.error && <Msg kind="warn">{st.problem}</Msg>}
+      {!st.configured && !st.problem && <Msg kind="info">De rapporten van BullPhish worden nog niet ingelezen. {st.admin ? 'Stel de mailbox in onder Instellingen > Dark Web ID en BullPhish ID.' : 'De app-beheerder stelt dit in onder Instellingen > Dark Web ID en BullPhish ID.'} Campagnes plannen kan al wel.</Msg>}
       {t.scanner > 0 && <Msg kind="warn">Bij {t.scanner} klant{t.scanner === 1 ? '' : 'en'} klikt (bijna) iedereen op elke phishingtest. Dat is vrijwel zeker een linkscanner (bijv. Microsoft Defender Safe Links) en geen mensen. Zet de BullPhish-afzenders op de uitzonderingslijst (Safe Links en Advanced Delivery / phishing-simulatie).</Msg>}
       {t.setupDue > 0 && <Msg kind="warn">{t.setupDue} geplande ronde{t.setupDue === 1 ? '' : 's'} start{t.setupDue === 1 ? '' : 'en'} binnen 7 dagen en {t.setupDue === 1 ? 'is' : 'zijn'} nog niet in BullPhish ingericht. BullPhish heeft geen koppeling: richt de campagne in het BullPhish-portaal in en vink hem daarna af in de klant.</Msg>}
       <div className="cd-balk px-klbalk">
@@ -138,7 +139,7 @@ function Klant({ sleutel, basis, terug, st, herlaad }) {
   const laad = () => {
     if (!basis.planOnly) api('bp.klant', { key: sleutel }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
     else setD({ ...basis, report: { users: [], training: [], phishing: [] }, history: [] });
-    api('bp.plan.lijst', { key: sleutel }, { quiet: true }).then(setPlan).catch(() => setPlan({ items: [], recipients: [] }));
+    api('bp.plan.lijst', { key: sleutel }, { quiet: true }).then(setPlan).catch((e) => { setPlan({ items: [], recipients: [] }); toast(e.message, 'e'); });
   };
   useEffect(() => { laad(); }, [sleutel]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <div className="klanten breed"><Loading /></div>;
@@ -408,13 +409,14 @@ export function BullPhishKoppeling() {
   const [s, setS] = useState(null);
   const [mbx, setMbx] = useState('');
   const [test, setTest] = useState(null);
-  const laad = () => api('bp.status', {}, { quiet: true }).then((r) => { setS(r); setMbx(r.mailbox); }).catch(() => setS({}));
+  const laad = () => api('bp.status', {}, { quiet: true }).then((r) => { setS(r); setMbx(r.mailbox); }).catch((e) => setS({ problem: e.message }));
   useEffect(() => { laad(); }, []);
   if (!s) return <Loading />;
   return (
     <div className="card" style={{ padding: 18, marginBottom: 12 }}>
       <h3 style={{ marginTop: 0 }}><GraduationCap size={18} /> BullPhish ID {s.configured ? <Chip k="g">ingesteld</Chip> : <Chip k="mu">niet ingesteld</Chip>}</h3>
       <div className="hint" style={{ marginTop: 0 }}>BullPhish ID heeft geen API. De app leest daarom de automatische gebruikersrapporten (CSV) die BullPhish per klant mailt naar een vaste Justdata-mailbox. Alleen lezen; er verandert niets in BullPhish.</div>
+      {s.problem && <Msg kind="warn">{s.problem}</Msg>}
       <ol className="siem-stappen">
         <li>Maak (of kies) een mailbox voor de rapporten, bijvoorbeeld een gedeelde mailbox "bullphish@...". Vul die hieronder in.</li>
         <li>BullPhish ID: Reporting &gt; Automate Report &gt; Schedule &gt; nieuwe automatisering, per klant (SMB organization): <b>User report</b>, vink <b>Phishing</b> en <b>Training</b> aan, frequentie <b>Weekly</b>, ontvanger = die mailbox.</li>

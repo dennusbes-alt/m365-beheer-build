@@ -171,7 +171,8 @@ def sd_langlopend(c: Ctx, b: dict) -> dict:
     inst = A._instellingen()
     sr = _ticketsoort(at, r'service\s*request|serviceverzoek|verzoek')
     st = langlopend(True)
-    fouten = []
+    fouten, let = [], []
+    nrs = {t['id']: t.get('ticketNumber') or str(t['id']) for t in at.query('Tickets', [{'op': 'in', 'field': 'id', 'value': ids}], ['id', 'ticketNumber'], 500)}
     for tid in ids:
         try:
             if aan:
@@ -183,22 +184,28 @@ def sd_langlopend(c: Ctx, b: dict) -> dict:
                     at.req('PATCH', 'Tickets', {'id': tid, 'serviceLevelAgreementID': None})
                 except ApiFout as e:
                     log.info('SLA van ticket %s niet verwijderd: %s', tid, e)
-                A._notitie(at, tid, f"Langlopend ticket (buiten SLA) - {ik['name']}",
-                           'Gemarkeerd als langlopend: geen incident, valt buiten de SLA.' + (f'\nReden: {reden}' if reden else ''), inst)
                 st[str(tid)] = {'by': ik['name'], 'at': datetime.now().isoformat(timespec='minutes'), 'reason': reden[:300]}
+                titel, tekst = f"Langlopend ticket (buiten SLA) - {ik['name']}", 'Gemarkeerd als langlopend: geen incident, valt buiten de SLA.' + (f'\nReden: {reden}' if reden else '')
             else:
                 st.pop(str(tid), None)
-                A._notitie(at, tid, f"Niet meer langlopend - {ik['name']}", 'Ticket telt weer mee in de servicedeskcijfers. Controleer zo nodig de SLA in Autotask.', inst)
+                titel, tekst = f"Niet meer langlopend - {ik['name']}", 'Ticket telt weer mee in de servicedeskcijfers. Controleer zo nodig de SLA in Autotask.'
         except ApiFout as e:
-            fouten.append(f'{tid}: {str(e)[:150]}')
+            fouten.append(f'{nrs.get(tid, tid)}: {str(e)[:150]}')
+            continue
+        try:   # de wijziging zelf staat er al
+            A._notitie(at, tid, titel, tekst, inst)
+        except ApiFout as e:
+            let.append(f'{nrs.get(tid, tid)}: {str(e)[:150]}')
     GEDEELD.schrijf_raw('servicedesk-langlopend', json.dumps(st))
     _wis_beide()
     from .h_servicedesk import _CACHE as SDC
     SDC.clear()
     c.L(f"{len(ids) - len(fouten)} ticket(s) {'als langlopend gemarkeerd (buiten SLA)' if aan else 'weer normaal'}.")
-    if fouten:
+    if let:
+        c.L('FOUT: wel bijgewerkt, maar zonder notitie in Autotask: ' + '; '.join(let[:3]))
+    if fouten and len(fouten) == len(ids):
         raise ApiFout('Niet gelukt bij: ' + '; '.join(fouten[:3]))
-    return {'ok': len(ids)}
+    return {'ok': len(ids) - len(fouten), 'errors': fouten}
 
 
 # ---------------------------------------------------------------- inrichting
@@ -218,10 +225,13 @@ def sd_inrichting_set(c: Ctx, b: dict) -> dict:
     eis_beheerder(c)
     s = b.get('settings') or {}
     nieuw = {k: s.get(k, STANDAARD[k]) for k in STANDAARD}
-    for k in ('tariefL1', 'tariefL2', 'tariefAfter'):
-        nieuw[k] = float(nieuw[k]) if nieuw[k] not in (None, '') else None
-    for k in ('doelL1', 'triageMin', 'escalatieMax', 'doelDeadline', 'doelReactieMin'):
-        nieuw[k] = int(nieuw[k] or STANDAARD[k])
+    try:
+        for k in ('tariefL1', 'tariefL2', 'tariefAfter'):
+            nieuw[k] = float(str(nieuw[k]).replace(',', '.')) if nieuw[k] not in (None, '') else None
+        for k in ('doelL1', 'triageMin', 'escalatieMax', 'doelDeadline', 'doelReactieMin'):
+            nieuw[k] = round(float(str(nieuw[k]).replace(',', '.'))) if nieuw[k] not in (None, '') else STANDAARD[k]
+    except ValueError:
+        raise ApiFout('Vul bij de tarieven en doelen alleen getallen in.') from None
     if nieuw['l1Queue'] and nieuw['l1Queue'] == nieuw['l2Queue']:
         raise ApiFout('Kies voor L1 en L2 een verschillende queue.')
     if nieuw['monQueue'] and nieuw['monQueue'] in (nieuw['l1Queue'], nieuw['l2Queue']):
@@ -350,7 +360,6 @@ def sd_verberg(c: Ctx, b: dict) -> dict:
 def _leden(welke: str) -> list[dict]:
     """Medewerkers van een niveau (voor 'toewijzen aan'), met namen uit Autotask (10 min onthouden)."""
     from . import h_autotask as A
-    from .h_management import _in
     i = inrichting()
     ids = (i['l1Leads'] + i['l1']) if welke == 'l1' else i['l2']
     if not ids:
@@ -394,6 +403,10 @@ def sd_triage(c: Ctx, b: dict) -> dict:
             patch[veld] = int(b[k])
     if not patch and not rid:
         raise ApiFout('Kies wat je wilt wijzigen.')
+    over, gegeven = [], b.get('overdracht') if isinstance(b.get('overdracht'), dict) else None
+    if rid:   # staat het ticket op jouw naam en gaat het naar een ander: eerst een overdracht (adviesrapport 5.2.4)
+        from .h_controle import overdracht_eis
+        over = overdracht_eis(at, ids, rid, rol, gegeven)
 
     def een(tid):
         try:
@@ -409,6 +422,11 @@ def sd_triage(c: Ctx, b: dict) -> dict:
     from .h_servicedesk import _CACHE as SDC
     SDC.clear()
     ok = sum(1 for r in res if r['ok'])
+    if over:
+        from .h_controle import overdracht_notitie
+        goed = {r['id'] for r in res if r['ok']}
+        naar = next((m['name'] for m in A.medewerkers(at) if m['key'] == str(b['resourceId'])), None) or next((m['name'] for m in A.medewerkers(at) if m['id'] == rid), 'een collega')
+        overdracht_notitie(c, at, [t for t in over if t['id'] in goed], naar, gegeven)
     c.L(f'Tickets verdelen: {ok} ticket(s) bijgewerkt' + (f', {len(res) - ok} niet gelukt' if ok < len(res) else '') + '.')
     return {'results': res, 'ok': ok, 'failed': len(res) - ok}
 
@@ -477,14 +495,20 @@ def sd_escaleren(c: Ctx, b: dict) -> dict:
                     at.req('PATCH', 'Tickets', {'id': tid, **patch, 'assignedResourceID': None, 'assignedResourceRoleID': None})
                 except ApiFout:
                     at.req('PATCH', 'Tickets', {'id': tid, **patch})
-            A._notitie(at, tid, f"Escalatie naar L2 door {ik['name']}", reden, inst)
-            return {'id': tid, 'ok': True}
         except ApiFout as e:
             return {'id': tid, 'ok': False, 'error': str(e)[:200]}
+        try:   # het ticket staat al bij L2: geen notitie is een waarschuwing, geen mislukte escalatie
+            A._notitie(at, tid, f"Escalatie naar L2 door {ik['name']}", reden, inst)
+        except ApiFout as e:
+            return {'id': tid, 'ok': True, 'warning': str(e)[:200]}
+        return {'id': tid, 'ok': True}
     res = _parallel(een, ids)
     _wis_beide()
     ok = sum(1 for r in res if r['ok'])
     c.L(f'{ok} ticket(s) geëscaleerd naar L2.')
+    zonder = [r['warning'] for r in res if r.get('warning')]
+    if zonder:
+        c.L(f'FOUT: {len(zonder)} ticket(s) staan wel bij L2, maar de notitie met de reden is niet geplaatst: {zonder[0]} Zet de reden zelf in het ticket.')
     return {'results': res, 'ok': ok, 'failed': len(res) - ok}
 
 

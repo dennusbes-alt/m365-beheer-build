@@ -41,7 +41,7 @@ export default function Labels() {
   const leesPlan = () => {
     setPlan(null);
     api('lab.plan', params(), { quiet: true }).then((r) => {
-      setPlan(r); if (r.current && !huidig) setHuidig(r.current);
+      setPlan(r); if (r.current?.labels?.length && !huidig) setHuidig(r.current);
       setOverig((o) => Object.fromEntries((r.others || []).map((x) => [x.id, o[x.id] || x.default])));
     }).catch((e) => setPlan({ error: e.message }));
   };
@@ -61,7 +61,7 @@ export default function Labels() {
     setBezig(false);
     if (!r) return;
     setUit(r); lees(true); leesPlan();
-    toast(r.failed ? `${r.ok} gelukt, ${r.failed} niet gelukt: zie het overzicht.` : `Labels en labelbeleid staan in Microsoft 365${bron === 'project' ? '; de projecttaak is afgerond' : ''}.`, r.failed ? 'e' : 'g');
+    toast(r.failed || r.partial ? `${r.ok} gelukt${r.partial ? `, ${r.partial} deels gelukt` : ''}${r.failed ? `, ${r.failed} niet gelukt` : ''}: in het overzicht staat wat je nog moet doen.` : `Labels en labelbeleid staan in Microsoft 365${bron === 'project' ? '; de projecttaak is afgerond' : ''}.`, r.failed ? 'e' : r.partial ? 'w' : 'g');
   };
   return (
     <div className="lab">
@@ -116,11 +116,12 @@ export default function Labels() {
           {!bewerk && <div className="btns" style={{ marginTop: 10 }}><Btn v="p" icon={Wand2} disabled={bezig} onClick={toepassen}>In Microsoft 365 zetten</Btn>
             {bron !== 'project' ? <Btn icon={Pencil} disabled={bezig} onClick={aanpassen}>Aanpassen</Btn> : <span className="hint" style={{ margin: 0 }}>Aanpassen doe je in het labelplan van het project (de klant moet het goedkeuren).</span>}</div>}
         </>}
+        {uit?.partial > 0 && <Msg kind="warn"><b>Deels gelukt.</b> De labels staan er, maar Microsoft nam niet alles over. Hieronder staat per label wat ontbreekt en wat je moet doen; pas het plan daarna opnieuw toe.</Msg>}
         {uit && <div className="lab-uit">{uit.results.map((u, i) => (
           <div key={i} className={u.ok && !u.partial ? 'ok' : u.manual || u.partial ? 'hand' : 'fout'}>{u.ok && !u.partial ? <CheckCircle2 size={15} /> : <CircleAlert size={15} />}<span><b>{u.title}</b> {u.text}</span></div>))}</div>}
       </section>
 
-      {((d && !d.error && d.labels.length > 0) || uit?.ok > 0) && <section className="lab-kaart">
+      {((d && !d.error && d.labels.length > 0) || uit?.ok > 0 || uit?.partial > 0) && <section className="lab-kaart">
         <h3 style={{ display: 'flex', gap: 6, alignItems: 'center' }}><Megaphone size={17} />Uitleg aan de medewerkers</h3>
         <div className="hint" style={{ marginTop: 0 }}>Labels veranderen het werk van iedereen. Stuur de medewerkers een aankondiging met een complete handleiding (PDF): per label wanneer je het gebruikt, met voorbeelden, wat je ziet in Word en Outlook, het standaardlabel, verplicht kiezen en wat versleuteling betekent. Met de labels die hier zijn ingesteld; je kunt hem ook inplannen op de dag dat de labels live gaan.</div>
         <div className="btns" style={{ marginTop: 6 }}><Btn icon={Megaphone} onClick={async () => { const m = await import('../Aankondigen.jsx'); m.aankondigen({ product: 'u:labels', velden: {} }); }}>Aankondiging met handleiding</Btn></div>

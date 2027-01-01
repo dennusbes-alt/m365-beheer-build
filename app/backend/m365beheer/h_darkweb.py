@@ -29,6 +29,7 @@ from .rechten import eis_beheerder, is_beheerder
 
 log = logging.getLogger('m365beheer')
 _CACHE: dict = {}
+_LAATST = {'dagen': 365}   # periode die het scherm het laatst toonde: daarmee wordt een lek na een wijziging teruggezocht
 _lock = threading.Lock()
 VOORVOEGSEL = 'Dark Web ID'
 VELDEN = [('type', 'Type', '[record_type]'), ('waarde', 'Gevonden', '[search_value]'), ('wachtwoord', 'Wachtwoord', '[obscured_password]'),
@@ -161,7 +162,7 @@ def _lekken(dagen: int, vers: bool = False) -> list[dict]:
     from .h_importexport import alle
     ingelezen = alle('darkweb')
     if A._sleutel() is None and not ingelezen:
-        raise ApiFout('Autotask is niet gekoppeld: Dark Web ID-lekken komen als Autotask-tickets binnen (of lees exports in).')
+        raise ApiFout(GEDEELD.fout or 'Autotask is niet gekoppeld: Dark Web ID-lekken komen als Autotask-tickets binnen (of lees exports in).')
     afh = _gedeeld('darkweb-afhandeling').get('t') or {}
     uit = []
     if A._sleutel() is not None:
@@ -221,9 +222,11 @@ def _ticketlekken(A, dagen: int, afh: dict) -> list[dict]:
     for t in ruw:
         x = lees_ticket(t)
         tid, tnaam = _tid_van(t.get('companyID'))
+        h = afh.get(str(t['id'])) or {}
+        ticket_open = t.get('status') not in klaar
         x.update({'ticketId': t['id'], 'number': t.get('ticketNumber') or '', 'title': t.get('title') or '', 'companyId': t.get('companyID'),
                   'company': namen.get(t.get('companyID'), ''), 'tid': tid, 'tenant': tnaam, 'status': st.get(str(t.get('status')), ''),
-                  'open': t.get('status') not in klaar, 'created': str(t.get('createDate') or '')[:10],
+                  'open': ticket_open and (not h.get('outcome') or bool(h.get('notClosed'))), 'ticketOpen': ticket_open, 'created': str(t.get('createDate') or '')[:10],
                   'createdText': _datum(str(t.get('createDate') or '')[:10])[1], 'assigned': mw.get(t.get('assignedResourceID'), ''),
                   'contactId': t.get('contactID'), 'handled': afh.get(str(t['id']))})
         uit.append(x)
@@ -236,7 +239,7 @@ def dw_status(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     inst = _instellingen()
     return {'autotask': A._sleutel() is not None, 'prefix': inst['prefix'], 'titleTemplate': titel_sjabloon(inst['prefix']),
-            'descriptionTemplate': oms_sjabloon(), 'admin': is_beheerder(c.staat)}
+            'descriptionTemplate': oms_sjabloon(), 'problem': '' if A._sleutel() is not None else GEDEELD.fout, 'admin': is_beheerder(c.staat)}
 
 
 @api('dw.instellingen.set')
@@ -265,6 +268,7 @@ def dw_lijst(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     dagen = max(7, min(int(b.get('days') or 365), 3650))
     lekken = _lekken(dagen, bool(b.get('fresh')))
+    _LAATST['dagen'] = dagen
     per: dict = {}
     for e in lekken:
         k = per.setdefault(str(e['companyId']), {'companyId': e['companyId'], 'company': e['company'] or 'Onbekend bedrijf', 'tid': e['tid'],
@@ -284,12 +288,22 @@ def dw_lijst(c: Ctx, b: dict) -> dict:
                        'done': sum(1 for e in lekken if not e['open'])}}
 
 
-def _zoek(ticket_id) -> dict:
+def _bekend(ticket_id) -> dict | None:
     for k_, v in list(_CACHE.items()):
         if isinstance(k_, tuple) and k_[0] == 'lekken':
             x = next((e for e in v[1] if str(e['ticketId']) == str(ticket_id)), None)
             if x:
                 return x
+    return None
+
+
+def _zoek(ticket_id) -> dict:
+    x = _bekend(ticket_id)
+    if not x:   # na een wijziging is de lijst uit het geheugen gewist: eerst opnieuw ophalen
+        _lekken(_LAATST['dagen'])
+        x = _bekend(ticket_id)
+    if x:
+        return x
     raise ApiFout('Dit lek is niet (meer) gevonden; vernieuw de lijst.')
 
 
@@ -359,7 +373,7 @@ def dw_informeren(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
     from . import h_mail as M
     _zet_auth(c)
-    ids = [str(i) for i in (b.get('ids') or []) if str(i)][:50]
+    ids = list(dict.fromkeys(str(i) for i in (b.get('ids') or []) if str(i)))
     if not ids:
         raise ApiFout('Kies de lekken.')
     lekken = [_zoek(i) for i in ids]
@@ -380,6 +394,7 @@ def dw_informeren(c: Ctx, b: dict) -> dict:
     wie, nu = _wie(c), datetime.now().strftime('%Y-%m-%d %H:%M')
     at = A._at() if A._sleutel() is not None else None
     inst = A._instellingen() if at else {}
+    notitiefouten: list[str] = []
     for e in (lekken if at else []):
         if not str(e['ticketId']).isdigit():   # uit een export: geen ticket
             continue
@@ -387,9 +402,14 @@ def dw_informeren(c: Ctx, b: dict) -> dict:
             A._notitie(at, e['ticketId'], f"E-mail aan {', '.join(aan)}", f"{b.get('greeting') or ''}\n\n{html.unescape(tekst)}", inst)
         except ApiFout as x:
             log.info('Dark Web ID: notitie bij mail: %s', x)
-    _vastleggen(ids, lambda w: w.setdefault('mails', []).append({'to': aan, 'by': wie, 'at': nu}))
+            notitiefouten.append(f"Notitie op ticket {e.get('number') or e['ticketId']}: {str(x)[:160]}")
+    try:
+        _vastleggen(ids, lambda w: w.setdefault('mails', []).append({'to': aan, 'by': wie, 'at': nu}))
+    except ApiFout as x:   # de e-mail is al weg: geen fout geven, anders wordt hij nog eens verstuurd
+        log.info('Dark Web ID: mail niet vastgelegd: %s', x)
+        notitiefouten.append(f'Vastleggen dat de gebruiker is gemaild: {str(x)[:160]}')
     c.L(f"Dark Web ID: {', '.join(aan)} geinformeerd over {len(ids)} lek(ken).")
-    return {'ok': True}
+    return {'ok': True, 'noteErrors': notitiefouten}
 
 
 def _vastleggen(ids: list, wijzig) -> None:
@@ -414,22 +434,31 @@ def dw_afhandelen(c: Ctx, b: dict) -> dict:
     """{ids, outcome, note, close: bool, minutes, end}: afhandeling vastleggen, notitie op de tickets en eventueel afronden met tijd."""
     from . import h_autotask as A
     _zet_auth(c)
-    ids = [str(i) for i in (b.get('ids') or []) if str(i)][:100]
+    ids = list(dict.fromkeys(str(i) for i in (b.get('ids') or []) if str(i)))
     if not ids:
         raise ApiFout('Kies de lekken.')
     tickets = [int(i) for i in ids if i.isdigit()]   # lekken uit een export hebben geen ticket
+    gesloten = {i for i in tickets if (_bekend(i) or {}).get('ticketOpen') is False}
+    tickets = [i for i in tickets if i not in gesloten]   # al afgerond in Autotask: niet nog eens afronden en geen tijd boeken
     uitkomst = b.get('outcome') if b.get('outcome') in UITKOMST else 'geinformeerd'
     notitie = str(b.get('note') or '').strip()
     tekst = f"Dark Web ID: {UITKOMST[uitkomst]}." + (f'\n{notitie}' if notitie else '')
     wie, nu = _wie(c), datetime.now().strftime('%Y-%m-%d %H:%M')
-    _vastleggen(ids, lambda w: w.update({'by': wie, 'at': nu, 'outcome': uitkomst, 'note': notitie[:2000]}))
-    uit = {'ok': len(ids)}
+    minuten = 10 if b.get('minutes') in (None, '') else int(b['minutes'])   # 0 = geen tijd boeken
+    _vastleggen(ids, lambda w: (w.pop('notClosed', None), w.update({'by': wie, 'at': nu, 'outcome': uitkomst, 'note': notitie[:2000]})))
+    uit = {'ok': len(ids), 'already': len(gesloten), 'noteErrors': []}
     if b.get('close'):
         try:
-            r = API['sd.afsluiten'](c, {'items': [{'id': i, 'text': tekst, 'minutes': int(b.get('minutes') or 10), 'end': b.get('end') or 'complete'} for i in tickets]}) if tickets else {}
+            r = API['sd.afsluiten'](c, {'items': [{'id': i, 'text': tekst, 'minutes': minuten, 'reden': 'auto', 'end': b.get('end') or 'complete'} for i in tickets]}) if tickets else {}
         except ApiFout as e:   # D10: vastgelegd is het wel; het afronden is dan een deelresultaat (oranje in het scherm)
             r = {'results': [{'id': i, 'ok': False, 'error': str(e)[:200]} for i in tickets]}
         uit.update({'closed': sum(1 for x in r.get('results', []) if x.get('ok')), 'failed': [x for x in r.get('results', []) if not x.get('ok')]})
+        mis = [str(x['id']) for x in uit['failed'] if x.get('id')]
+        if mis:   # ticket staat nog open: het lek blijft onder Open staan tot het ticket is afgerond
+            try:
+                _vastleggen(mis, lambda w: w.update(notClosed=True))
+            except ApiFout as x:
+                log.info('Dark Web ID: niet afgerond vastleggen: %s', x)
     else:
         at, inst = (A._at(), A._instellingen()) if tickets else (None, None)
         for i in tickets:
@@ -437,6 +466,7 @@ def dw_afhandelen(c: Ctx, b: dict) -> dict:
                 A._notitie(at, i, 'Dark Web ID afgehandeld', tekst, inst)
             except ApiFout as x:
                 log.info('Dark Web ID: notitie: %s', x)
+                uit['noteErrors'].append(f"Notitie op ticket {(_bekend(i) or {}).get('number') or i}: {str(x)[:160]}")
     _CACHE.clear()
     c.L(f'Dark Web ID: {len(ids)} lek(ken) afgehandeld ({UITKOMST[uitkomst]})' + (', tickets afgerond' if b.get('close') else '') + '.')
     return uit

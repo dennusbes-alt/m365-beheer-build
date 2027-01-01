@@ -25,6 +25,7 @@ import logging
 import re
 import threading
 import time
+import uuid
 from datetime import datetime
 
 from .clients import ApiFout, achtergrond_fn
@@ -46,7 +47,7 @@ MAPPEN = [
 ]
 LABEL = {k: n for k, n, _ in MAPPEN}
 # Soort van 'Nieuw document' -> map
-SOORT_MAP = {'Netwerkdocumentatie': 'netwerk', 'Opleverdocument': 'project', 'Configuratie': 'm365', 'Handleiding': 'procedures', 'Overig': 'procedures'}
+SOORT_MAP = {'Netwerkdocumentatie': 'netwerk', 'Opleverdocument': 'project', 'Configuratie': 'm365', 'Handleiding': 'procedures', 'Procedure': 'procedures', 'Overig': 'procedures'}
 
 
 def naam(k: str) -> str:
@@ -79,14 +80,16 @@ def _stand(titel: str, vers: bool = False) -> dict:
 
 
 def _stand_zet(titel: str, org_id, sleutel: str, waarde) -> None:
-    with _lock:
-        d = GEDEELD.lees_json(titel, 0)
+    from .h_afwijkingen import muteer
+
+    def doe(d):   # met versiecontrole: raakt een document-id zoek, dan komt er een tweede document in IT Glue
         e = d.setdefault(str(org_id), {})
         if waarde is None:
             e.pop(sleutel, None)
         else:
             e[sleutel] = waarde
-        GEDEELD.schrijf_raw(titel, d)
+    with _lock:
+        muteer(titel, doe)
 
 
 def _mappen_van(org_id) -> list[dict]:
@@ -388,7 +391,13 @@ def auto_alle(c: Ctx) -> None:
     try:
         if _JOB['bezig'] or GEDEELD.lees_raw('itglue-mappen-auto', 300) == vandaag:
             return
-        GEDEELD.schrijf_raw('itglue-mappen-auto', vandaag)
+        # bezig-merk: een collega is er al mee begonnen. Het dagmerk komt pas als het gelukt is; na 2 uur zonder dagmerk mag het opnieuw.
+        if time.time() - float(GEDEELD.lees_json('itglue-mappen-auto-bezig', 60).get('ts') or 0) < 7200:
+            return
+        ik = uuid.uuid4().hex
+        GEDEELD.schrijf_raw('itglue-mappen-auto-bezig', {'ts': time.time(), 'wie': ik})
+        if GEDEELD.lees_json('itglue-mappen-auto-bezig', 0).get('wie') != ik:   # twee tegelijk: de laatste schrijver gaat door
+            return
     except Exception as e:  # noqa: BLE001
         log.info('IT Glue-mappen automatisch: %s', e)
         return
@@ -396,12 +405,18 @@ def auto_alle(c: Ctx) -> None:
         API['doc.structuur.alle'](c, {})
     except Exception as e:  # noqa: BLE001
         log.info('IT Glue-mappen automatisch starten: %s', e)
+        return
 
     def daarna():   # na de mappen: bij elke klant de automatische documenten uit de app (Microsoft 365, werkplekken, back-up, contacten)
         while _JOB['bezig']:
             time.sleep(5)
         try:
-            API['doc.auto.alle'](c, {'alle': True})
+            from . import h_docitglue as DI
+            n = API['doc.auto.alle'](c, {'alle': True}).get('totaal')
+            while DI._JOB['bezig']:
+                time.sleep(5)
+            if _JOB['totaal'] and n:
+                GEDEELD.schrijf_raw('itglue-mappen-auto', vandaag)
         except Exception as e:  # noqa: BLE001
             log.info('Automatische documenten dagelijks starten: %s', e)
     threading.Thread(target=achtergrond_fn(daarna), daemon=True, name='doc-auto-dag').start()

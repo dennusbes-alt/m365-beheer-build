@@ -83,7 +83,11 @@ def weghalen(at, tid: int, item: int) -> None:
     except ApiFout as e:
         if e.status not in (404, 405):
             raise
-        at.req('DELETE', f'TicketSecondaryResources/{int(item)}')
+        try:
+            at.req('DELETE', f'TicketSecondaryResources/{int(item)}')
+        except ApiFout as x:
+            if x.status != 404:   # 404 = al weg
+                raise
 
 
 @api('sd.tweede')

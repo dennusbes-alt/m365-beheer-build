@@ -114,8 +114,8 @@ def vol(c, soort: str, x: dict) -> dict:
             x['scheduledActionsForRule'] = []
         return x
     if soort == 'gp':
-        x['definitionValues'] = c.g.all(f"{DM}/groupPolicyConfigurations/{x['id']}/definitionValues"
-                                        '?$expand=definition($select=id,displayName),presentationValues($expand=presentation($select=id))')
+        from .h_klantvervang import gp_waarden   # Microsoft staat maar een niveau $expand toe
+        x['definitionValues'] = gp_waarden(c.g, f"{DM}/groupPolicyConfigurations/{x['id']}")
         return x
     return x
 

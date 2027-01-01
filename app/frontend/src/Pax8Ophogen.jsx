@@ -32,7 +32,7 @@ export async function ophogen(o) {
     if (o.requestId && o.subId) subs = subs.filter((s) => String(s.id) === String(o.subId));   // een aanvraag gaat over precies dit abonnement
     if (!subs.length) { toast(`${company || 'Deze klant'} heeft in Pax8 geen lopend abonnement om op te hogen. Bestel de licentie dan nieuw.`, 'o'); return null; }
     return await openModal((close) => <Venster o={o} company={company} subs={subs} close={close} />, { wide: true });
-  } catch (e) { toast(e.message || String(e), 'r'); return null; }
+  } catch (e) { toast(e.message || String(e), 'e'); return null; }
 }
 
 function Venster({ o, company, subs, close }) {
@@ -47,7 +47,7 @@ function Venster({ o, company, subs, close }) {
     setBezig(true);
     const l = [];
     for (const s of gekozen) {
-      const r = await act('px.inkoop.wijzig', { id: s.id, delta: bij[s.id], ticketId: o.ticketId || null, ticketNumber: o.ticketNumber || '', requestId: o.requestId || '' }, { msg: `${kort(s.product)} ophogen in Pax8...` });
+      const r = await act('px.inkoop.wijzig', { id: s.id, delta: bij[s.id], ticketId: o.ticketId || null, ticketNumber: o.ticketNumber || '', requestId: o.requestId || '', requestMore: s !== gekozen[gekozen.length - 1] }, { msg: `${kort(s.product)} ophogen in Pax8...` });
       l.push({ id: s.id, ok: !!r, text: r ? r.what : `${kort(s.product)}: niet opgehoogd. De melding van Pax8 staat rechtsonder.` });
     }
     setBezig(false); setUit(l);

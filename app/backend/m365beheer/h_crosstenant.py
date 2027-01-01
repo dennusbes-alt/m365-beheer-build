@@ -7,7 +7,7 @@ Stappen (allemaal herhaalbaar; de status laat zien wat er al staat):
      Zonder GDAP bij de bron: toestemmingslink en een kant-en-klaar PowerShell-script voor de beheerder van de bron.
   3. Doel: organisatierelatie (Inbound) en migratie-eindpunt (outlook.office.com, met app-ID en geheim).
   4. Doel: e-mailgebruikers (MailUser) met dezelfde ExchangeGuid/ArchiveGuid als de bron en het LegacyExchangeDN als x500-adres.
-  5. Migratiebatch (ExchangeRemoteMove) met TargetDeliveryDomain <doel>.mail.onmicrosoft.com; volgen in Migratie.
+  5. Migratiebatch (ExchangeRemoteMove) met TargetDeliveryDomain <doel>.onmicrosoft.com; volgen in Migratie.
 Licentie: Microsoft vraagt per gebruiker 'Cross-Tenant User Data Migration' (in bron of doel); de app waarschuwt als die niet gevonden wordt.
 Het geheim van de migratie-app wordt alleen direct aan Exchange gegeven (eindpunt) en nergens bewaard of gelogd.
 NIET getest met echte tenants.
@@ -155,7 +155,7 @@ def ct_status(c: Ctx, b: dict) -> dict:
     """{source}: wat staat er al klaar, per stap. Ook de gegevens voor het script en de toestemmingslink."""
     br = _bron(c, b)
     s = br['ctx']
-    doel_init, doel_mail = _moera(c)
+    doel_init, _ = _moera(c)
     app = _app(c)
     app_id = (app or {}).get('appId') or ''
     r = parallel({
@@ -183,7 +183,7 @@ def ct_status(c: Ctx, b: dict) -> dict:
         'eindpunt': bool(ep),
     }
     return {'source': {'id': br['id'], 'name': br['name'], 'access': bool(s), 'domain': bron_init},
-            'target': {'id': c.t.id, 'name': c.t.naam, 'domain': doel_init, 'delivery': doel_mail},
+            'target': {'id': c.t.id, 'name': c.t.naam, 'domain': doel_init, 'delivery': doel_init},
             'appId': app_id, 'steps': stappen, 'endpoint': _s(ep[0].get('Identity')) if ep else '', 'scopeGroup': _s(srel.get('MailboxMovePublishedScopes')) or groep,
             'license': {'target': val['tlic'], 'source': val['slic']}, 'errors': fout,
             'consentUrl': f'https://login.microsoftonline.com/{br["id"]}/adminconsent?client_id={app_id}&redirect_uri=https://office.com' if app_id else '',
@@ -296,9 +296,6 @@ def _ontvanger(ctx: Ctx, ident: str) -> dict | None:
 
 
 # ---------------------------------------------------------------- postvakken
-VELDEN = ['DisplayName', 'Alias', 'PrimarySmtpAddress', 'UserPrincipalName', 'ExchangeGuid', 'ArchiveGuid', 'ArchiveStatus', 'LegacyExchangeDN', 'EmailAddresses', 'RecipientTypeDetails']
-
-
 def _pv(m: dict) -> dict:
     adressen = m.get('EmailAddresses') or []
     if isinstance(adressen, str):
@@ -324,7 +321,7 @@ def ct_mailboxes(c: Ctx, b: dict) -> dict:
         if not br['ctx']:
             raise ApiFout('Geen toegang tot de bron: laat de beheerder het script draaien en laad mailboxen.csv.')
         s = br['ctx']
-        bron = [_pv(m) for m in s.x.run('Get-Mailbox', ResultSize='Unlimited', RecipientTypeDetails=['UserMailbox', 'SharedMailbox'], Properties=VELDEN)]
+        bron = [_pv(m) for m in s.x.run('Get-Mailbox', ResultSize='Unlimited', RecipientTypeDetails=['UserMailbox', 'SharedMailbox'])]   # Get-Mailbox kent geen -Properties (dat is Get-EXOMailbox)
         alias = re.sub(r'[^A-Za-z0-9]', '', _scopegroep_naam(c.t.naam))[:60]
         try:
             scope = {_s(x.get('PrimarySmtpAddress')).lower() for x in s.x.run('Get-DistributionGroupMember', Identity=alias, ResultSize='Unlimited')}
@@ -399,7 +396,7 @@ def ct_users(c: Ctx, b: dict) -> dict:
             res['text'] = (res['text'] + ', ' if res['text'] else '') + 'GUID en x500-adressen gezet'
             if s:
                 try:
-                    s.x.run('Add-DistributionGroupMember', Identity=alias_groep, Member=r.get('mail'))
+                    s.x.run('Add-DistributionGroupMember', Identity=alias_groep, Member=r.get('mail'), BypassSecurityGroupManagerCheck=True)
                     res['text'] += ', in de scopegroep van de bron'
                 except ApiFout as e:
                     if 'already a member' not in str(e).lower():
@@ -425,7 +422,7 @@ def ct_batch(c: Ctx, b: dict) -> dict:
     ep = [e for e in c.x.run('Get-MigrationEndpoint') if _s(e.get('EndpointType')) == 'ExchangeRemoteMove' and 'outlook.office.com' in _s(e.get('RemoteServer')).lower()]
     if not ep:
         raise ApiFout('Er is nog geen migratie-eindpunt (stap 3).')
-    _, levering = _moera(c)
+    levering, _ = _moera(c)   # hetzelfde domein als het extra adres uit ct.users; anders vindt Exchange geen passend adres en stopt elke verhuizing
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator='\r\n')
     w.writerow(['EmailAddress'])

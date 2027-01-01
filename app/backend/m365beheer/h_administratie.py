@@ -165,7 +165,8 @@ def adm_start(c: Ctx, b: dict) -> dict:
     """Licentieoverzicht ophalen voor alle klanten met toegang (of de opgegeven klanten), op de achtergrond."""
     s = c.staat
     # Klantenlijst: die van de app, of (net na het starten, als de actuele lijst nog wordt opgehaald) die van het scherm
-    bron = s.klanten or [k for k in (b.get('customers') or []) if isinstance(k, dict) and k.get('id')]
+    from .rechten import mag_klant
+    bron = s.klanten or [k for k in (b.get('customers') or []) if isinstance(k, dict) and k.get('id') and mag_klant(s.auth, k['id'])]
     if not bron and s.klanten_taak is not None:
         try:
             s.klanten_taak.result(timeout=90)

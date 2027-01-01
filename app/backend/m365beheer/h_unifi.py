@@ -32,7 +32,7 @@ import requests
 
 from .clients import ApiFout, Draden as ThreadPoolExecutor
 from .context import Ctx, api
-from .h_backup import GEDEELD, _zet_auth
+from .h_backup import GEDEELD, _zet_auth, wijzig_vers
 from .rechten import eis_beheerder, is_beheerder
 
 log = logging.getLogger('m365beheer')
@@ -68,20 +68,27 @@ def _req(methode: str, pad: str, key: str | None = None, params: dict | None = N
             if poging < pogingen - 1:
                 time.sleep(1 + poging)
                 continue
-            raise ApiFout(f'UniFi is niet bereikbaar ({str(e)[:120]}).') from e
+            log.info('UniFi %s: %s', methode, str(e)[:200])
+            na = '' if methode == 'GET' else ' Het is niet zeker of de wijziging is doorgevoerd: kijk dat eerst na.'
+            if isinstance(e, requests.Timeout):
+                raise ApiFout(f'UniFi antwoordt niet op tijd (time-out).{na}', 408) from e
+            raise ApiFout(f'UniFi is niet bereikbaar.{na}') from e
         if r.status_code in (429, 502, 503) and poging < pogingen - 1:
-            time.sleep(float(r.headers.get('Retry-After') or 2 + poging * 3))
+            wacht = str(r.headers.get('Retry-After') or '')   # kan ook een datum zijn
+            time.sleep(min(float(wacht), 30) if wacht.replace('.', '', 1).isdigit() else 2 + poging * 3)
             continue
         break
     if r.status_code == 401:
         raise ApiFout('UniFi weigert de API-sleutel (ingetrokken of onjuist). Maak een nieuwe in unifi.ui.com > API.', 401)
     if r.status_code == 403:
         raise ApiFout('UniFi: deze API-sleutel mag dit niet (alleen consoles van de eigenaar van de sleutel, of te weinig rechten).', 403)
+    if r.status_code == 429:
+        raise ApiFout('UniFi krijgt te veel aanvragen tegelijk. Wacht een minuut en probeer het opnieuw.', 429)
     if r.status_code >= 400:
         melding = ''
         try:
             j = r.json()
-            melding = j.get('message') or j.get('error') or ''
+            melding = (j.get('message') or j.get('error') or (j.get('meta') or {}).get('msg') or '') if isinstance(j, dict) else j
         except ValueError:
             melding = r.text[:160]
         raise ApiFout(f'UniFi {r.status_code}: {str(melding)[:200]}', r.status_code)
@@ -431,12 +438,13 @@ def un_gebruik(c: Ctx, b: dict) -> dict:
     key = str(b.get('key') or '')
     if '|' not in key:
         raise ApiFout('Onbekende locatie.')
-    alles = GEDEELD.lees_json('unifi-niet-gebruik', 0) or {}
-    if b.get('unused'):
-        alles[key] = {'by': (c.staat.auth.account or {}).get('username', ''), 'at': datetime.now().isoformat(timespec='seconds')}
-    else:
-        alles.pop(key, None)
-    GEDEELD.schrijf_raw('unifi-niet-gebruik', json.dumps(alles))
+
+    def zet(alles):
+        if b.get('unused'):
+            alles[key] = {'by': (c.staat.auth.account or {}).get('username', ''), 'at': datetime.now().isoformat(timespec='seconds')}
+        else:
+            alles.pop(key, None)
+    wijzig_vers('unifi-niet-gebruik', zet, g=GEDEELD)
     c.L('UniFi-locatie op niet in gebruik gezet.' if b.get('unused') else 'UniFi-locatie weer in gebruik genomen.')
     return {'ok': True}
 
@@ -492,14 +500,16 @@ def un_toewijzen(c: Ctx, b: dict) -> dict:
     key = str(b.get('key') or '')
     if '|' not in key:
         raise ApiFout('Onbekende site.')
-    alles = GEDEELD.lees_json('unifi-toewijzing', 0) or {}   # altijd vers lezen voor schrijven
-    if b.get('companyId') is None or b.get('companyId') == '':
-        alles.pop(key, None)
-    else:
-        alles[key] = {'companyId': b.get('companyId'), 'companyName': str(b.get('companyName') or ''), 'by': (c.staat.auth.account or {}).get('username', ''),
-                      'at': datetime.now().isoformat(timespec='seconds')}
-    GEDEELD.schrijf_raw('unifi-toewijzing', json.dumps(alles))
-    c.L(f"UniFi-site gekoppeld aan {b.get('companyName')}." if key in alles else 'UniFi-site ontkoppeld van het bedrijf.')
+    weg = b.get('companyId') is None or b.get('companyId') == ''
+
+    def zet(alles):
+        if weg:
+            alles.pop(key, None)
+        else:
+            alles[key] = {'companyId': b.get('companyId'), 'companyName': str(b.get('companyName') or ''), 'by': (c.staat.auth.account or {}).get('username', ''),
+                          'at': datetime.now().isoformat(timespec='seconds')}
+    wijzig_vers('unifi-toewijzing', zet, g=GEDEELD)   # altijd vers lezen voor schrijven
+    c.L('UniFi-site ontkoppeld van het bedrijf.' if weg else f"UniFi-site gekoppeld aan {b.get('companyName')}.")
     return {'ok': True}
 
 
@@ -1050,6 +1060,20 @@ def un_port_cycle(c: Ctx, b: dict) -> dict:
 _ALLEEN_LEZEN = ('id', 'metadata')
 
 
+def _volledig(d) -> dict:
+    """De huidige instellingen gaan met de wijziging weer in hun geheel terug: zonder die instellingen nooit iets terugzetten."""
+    if not isinstance(d, dict) or not d.get('id'):
+        raise ApiFout('UniFi gaf de huidige instellingen niet terug. Er is niets gewijzigd; probeer het opnieuw.')
+    return d
+
+
+def _getal(v, wat: str) -> int:
+    try:
+        return int(str(v).strip())
+    except ValueError:
+        raise ApiFout(f"{wat}: '{str(v)[:20]}' is geen getal.") from None
+
+
 def _schoon(d: dict) -> dict:
     return {k: v for k, v in (d or {}).items() if k not in _ALLEEN_LEZEN}
 
@@ -1058,7 +1082,7 @@ def _schoon(d: dict) -> dict:
 def un_wifi_lees(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     site, lid = _site_lid(b)
-    w = _net(site['hostId'], f"v1/sites/{lid}/wifi/broadcasts/{b.get('id')}")
+    w = _volledig(_net(site['hostId'], f"v1/sites/{lid}/wifi/broadcasts/{b.get('id')}"))
     _log_velden('wifi-detail', w)
     sec = w.get('securityConfiguration') or {}
     wijzigen = b.get('doel') == 'wijzigen'   # D13: het wijzigvenster toont het wachtwoord niet: dan niet meesturen en niet als 'ingezien' vastleggen
@@ -1076,7 +1100,7 @@ def un_wifi_opslaan(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     site, lid = _site_lid(b)
     pad = f"v1/sites/{lid}/wifi/broadcasts/{b.get('id')}"
-    w = _net(site['hostId'], pad)
+    w = _volledig(_net(site['hostId'], pad))
     body = _schoon(w)
     wat = []
     if b.get('name') is not None and str(b['name']).strip() and str(b['name']).strip() != w.get('name'):
@@ -1093,7 +1117,7 @@ def un_wifi_opslaan(c: Ctx, b: dict) -> dict:
         body['securityConfiguration'] = sec
         wat.append('nieuw wachtwoord')
     for veld, sleutel, tekst in (('enabled', 'enabled', 'aan/uit'), ('hidden', 'hideName', 'verborgen'), ('isolation', 'clientIsolationEnabled', 'apparaten gescheiden')):
-        if b.get(veld) is not None and bool(b[veld]) != bool(w.get(sleutel)):
+        if b.get(veld) is not None and bool(b[veld]) != bool(sleutel == 'enabled' if w.get(sleutel) is None else w[sleutel]):   # niet meegestuurd = de standaard
             body[sleutel] = bool(b[veld])
             wat.append(f"{tekst}: {'ja' if b[veld] else 'nee'}")
     if not wat:
@@ -1108,7 +1132,7 @@ def un_wifi_opslaan(c: Ctx, b: dict) -> dict:
 def un_net_lees(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     site, lid = _site_lid(b)
-    n = _net(site['hostId'], f"v1/sites/{lid}/networks/{b.get('id')}")
+    n = _volledig(_net(site['hostId'], f"v1/sites/{lid}/networks/{b.get('id')}"))
     return {'id': n.get('id'), 'name': n.get('name'), 'vlan': n.get('vlanId'), 'enabled': n.get('enabled', True), 'default': bool(n.get('default')),
             'management': n.get('management') or '', **_net_detail(n)}
 
@@ -1125,24 +1149,25 @@ def un_net_opslaan(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     site, lid = _site_lid(b)
     pad = f"v1/sites/{lid}/networks/{b.get('id')}"
-    n = _net(site['hostId'], pad)
+    n = _volledig(_net(site['hostId'], pad))
     body = _schoon(n)
     wat = []
     if b.get('name') and str(b['name']).strip() != n.get('name'):
         body['name'] = str(b['name']).strip()
         wat.append(f"naam '{body['name']}'")
     for veld, sleutel, tekst in (('enabled', 'enabled', 'aan'), ('internet', 'internetAccessEnabled', 'internettoegang'), ('isolation', 'isolationEnabled', 'geïsoleerd')):
-        if b.get(veld) is not None and bool(b[veld]) != bool(n.get(sleutel)):
+        if b.get(veld) is not None and bool(b[veld]) != bool(sleutel != 'isolationEnabled' if n.get(sleutel) is None else n[sleutel]):   # niet meegestuurd = de standaard
             body[sleutel] = bool(b[veld])
             wat.append(f"{tekst}: {'ja' if b[veld] else 'nee'}")
     v4 = dict(body.get('ipv4Configuration') or {})
     if b.get('gatewayIp') and _ip(b['gatewayIp']) != v4.get('hostIpAddress'):
         v4['hostIpAddress'] = _ip(b['gatewayIp'])
         wat.append(f"gateway {v4['hostIpAddress']}")
-    if b.get('prefix') and int(b['prefix']) != v4.get('prefixLength'):
-        if not 8 <= int(b['prefix']) <= 30:
+    prefix, lease = _getal(b.get('prefix') or 0, 'Subnet'), _getal(b.get('lease') or 0, 'Leasetijd')
+    if prefix and prefix != v4.get('prefixLength'):
+        if not 8 <= prefix <= 30:
             raise ApiFout('Het subnet (prefix) moet tussen /8 en /30 liggen.')
-        v4['prefixLength'] = int(b['prefix'])
+        v4['prefixLength'] = prefix
         wat.append(f"subnet /{v4['prefixLength']}")
     dh = dict(v4.get('dhcpConfiguration') or {})
     if str(dh.get('mode') or '').upper() == 'SERVER':
@@ -1163,9 +1188,9 @@ def un_net_opslaan(c: Ctx, b: dict) -> dict:
                 else:
                     dh.pop('dnsServerIpAddressesOverride', None)
                 wat.append(f"DNS {', '.join(dns) or 'automatisch'}")
-        if b.get('lease') and int(b['lease']) * 3600 != dh.get('leaseTimeSeconds'):
-            dh['leaseTimeSeconds'] = int(b['lease']) * 3600
-            wat.append(f"leasetijd {b['lease']} uur")
+        if lease and lease != round((dh.get('leaseTimeSeconds') or 0) / 3600):   # het scherm toont hele uren
+            dh['leaseTimeSeconds'] = lease * 3600
+            wat.append(f'leasetijd {lease} uur')
         v4['dhcpConfiguration'] = dh
     if v4:
         body['ipv4Configuration'] = v4
@@ -1188,7 +1213,11 @@ _MAC = re.compile(r'^[0-9a-f]{2}(:[0-9a-f]{2}){5}$')
 
 
 def _klassiek_schrijf(host: str, lname: str, methode: str, pad: str, body) -> dict:
-    return _req(methode, f'/v1/connector/consoles/{host}/proxy/network/api/s/{lname}/{pad}', body=body, timeout=28, pogingen=1) or {}
+    r = _req(methode, f'/v1/connector/consoles/{host}/proxy/network/api/s/{lname}/{pad}', body=body, timeout=28, pogingen=1) or {}
+    meta = (r.get('meta') or {}) if isinstance(r, dict) else {}
+    if str(meta.get('rc') or 'ok').lower() != 'ok':   # de console weigert, ook al is het antwoord zelf een 200
+        raise ApiFout(f"UniFi weigert dit ({str(meta.get('msg') or 'onbekende reden')[:120]}).")
+    return r
 
 
 def _ververs_users(site: dict) -> None:

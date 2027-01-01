@@ -353,6 +353,7 @@ def _abos_op_contract(at, cid: int, klant: str, nummer: str, regels: list[dict],
     """v2.139: abonnementen uit een eenmalige opdracht op het standaard servicedeskcontract van de klant, tegen de offerteprijs (nooit op de
     vaste prijs). Komt vanzelf bij de maandwijzigingen voor Exact. Opnieuw definitief maken zet ze nooit dubbel (o['aboOpContract'])."""
     from .h_abonnementen import dienst_voor, op_standaard
+    from .h_autotask import MogelijkVerwerkt
     from .h_prijzen import _dienst
     from .h_wijzigingen import ticket_context
     gedaan = dict(o.get('aboOpContract') or {})
@@ -383,6 +384,8 @@ def _abos_op_contract(at, cid: int, klant: str, nummer: str, regels: list[dict],
                 waar = op_standaard(at, int(cid), 'service', sid, int(aantal), prijs, klant)
             gedaan[sleutel] = {'name': naam, 'qty': int(aantal), 'price': prijs, 'period': per, 'where': waar}
             uit.append(gedaan[sleutel])
+        except MogelijkVerwerkt as e:
+            fouten.append(f'abonnement {naam} staat misschien al op het contract: {str(e)[:160]}. Kijk dat eerst na in het bedrijfsvenster voordat je het er zelf op zet')
         except (ApiFout, TypeError, ValueError) as e:
             fouten.append(f'abonnement {naam} staat NIET op het contract: {str(e)[:160]}. Zet het er zelf op in het bedrijfsvenster')
     o['aboOpContract'] = gedaan
@@ -492,9 +495,10 @@ def sa_offerte_definitief(c: Ctx, b: dict) -> dict:
                      'via': 'project' if o.get('werkProject') else 'ticket' if o.get('werkTicket') else ''}
     data['offerte'] = o
     signed = None if (rec.get('signed') or {}).get('offerte') else ('offerte', {'at': datetime.now().strftime('%d-%m-%Y'), 'by': ik})
-    _bewaar(cid, data=data, signed=signed, kans=b.get('opportunityId'),
-            status=(['offerte'], {'at': datetime.now().isoformat(timespec='minutes'), 'by': _door(c), 'kind': 'notitie', 'via': 'handmatig',
-                                  'note': 'Definitief: contract ' + ', '.join(x['name'] for x in o['contract']['contracts'])}))
+    namen = ', '.join(x['name'] for x in o['contract']['contracts'])
+    _bewaar_na_contract(cid, data, b.get('opportunityId'), namen, signed=signed,
+                        status=(['offerte'], {'at': datetime.now().isoformat(timespec='minutes'), 'by': _door(c), 'kind': 'notitie', 'via': 'handmatig',
+                                              'note': 'Definitief: contract ' + namen}))
     gewonnen = None
     if b.get('won') and b.get('opportunityId'):
         try:
@@ -507,6 +511,15 @@ def sa_offerte_definitief(c: Ctx, b: dict) -> dict:
     c.L(f"Offerte {nummer} definitief: {', '.join(x['name'] for x in o['contract']['contracts'])}.")
     return {'contract': o['contract'], 'errors': fouten + list(besteld.get('stockErrors') or []), 'won': gewonnen, 'ordered': besteld['ordered'],
             'fromStock': besteld.get('fromStock') or []}
+
+
+def _bewaar_na_contract(cid: int, data: dict, kans, namen: str, **extra) -> None:
+    """Het contract staat al in Autotask: lukt bewaren niet, zeg dan duidelijk dat opnieuw proberen een tweede contract maakt."""
+    try:
+        _bewaar(cid, data=data, kans=kans, **extra)
+    except ApiFout as e:
+        raise ApiFout(f'Het contract is gemaakt in Autotask ({namen}), maar de app kon dat niet bij de offerte bewaren: {str(e)[:160]} '
+                      'Maak de offerte niet nog eens definitief; kijk het contract na in Autotask.', e.status) from e
 
 
 def _definitief_klus(c: Ctx, b: dict, cid: int, rec: dict, data: dict, o: dict) -> dict:
@@ -562,6 +575,8 @@ def _definitief_klus(c: Ctx, b: dict, cid: int, rec: dict, data: dict, o: dict) 
         if vc.get('milestoneError'):
             fouten.append(f"mijlpaal vaste prijs: {vc['milestoneError']}")
         o['werkContract'] = {'id': vc['id'], 'name': vc['name']}
+        data['offerte'] = o   # direct bewaren: opnieuw proberen maakt nooit een tweede contract
+        _bewaar_na_contract(cid, data, b.get('opportunityId'), vc['name'])
         # het ticket of project op het vaste prijs-contract, zodat de uren eronder vallen
         doel = ('Tickets', o['werkTicket']['id']) if o.get('werkTicket') else ('Projects', o['werkProject']['id']) if o.get('werkProject') else None
         if doel:
@@ -686,7 +701,7 @@ def werk_naar_project(c: Ctx, at, cid: int, kans, pid: int) -> dict:
     with _lock:
         st = _stand(True)
         for x in st['orders']:
-            if str(x.get('ticketId') or '') == str(tid) and not x.get('receivedAt') and not x.get('charged') and x.get('status') not in ('weg', 'verwijderd'):
+            if str(x.get('ticketId') or '') == str(tid) and not x.get('receivedAt') and not x.get('charged') and x.get('status') not in ('geannuleerd', 'retour', 'beschadigd'):
                 for k in ('ticketId', 'ticketNumber', 'ticketTitle'):
                     x.pop(k, None)
                 x.update(projectId=int(pid), projectName=proj['name'][:150])
@@ -819,84 +834,94 @@ def versie_id(h: dict) -> str:
 def _index(cid: int, naam: str = '', kans=None, weg: bool = False, kans_als_leeg: bool = False) -> None:
     """Index van klanten met contractdocumenten (voor het overzicht in Sales). kans_als_leeg: alleen een kans zetten als er nog geen is
     (een offerte bij een latere kans, bijv. een upgrade, verplaatst NDA/VWO/SLA niet naar die kans)."""
-    try:
-        d = _json(INDEX, vers=True)
+    from .h_afwijkingen import muteer
+
+    def doe(d: dict) -> None:
         if weg:
             d.pop(str(cid), None)
-        else:
-            oud = d.get(str(cid)) or {}
-            d[str(cid)] = {'company': naam or oud.get('company') or '',
-                           'opportunityId': (oud.get('opportunityId') or kans) if kans_als_leeg else (kans or oud.get('opportunityId')),
-                           'at': datetime.now().isoformat(timespec='minutes')}
-        GEDEELD.schrijf_raw(INDEX, json.dumps(d, ensure_ascii=False, separators=(',', ':')))
+            return
+        oud = d.get(str(cid)) or {}
+        d[str(cid)] = {'company': naam or oud.get('company') or '',
+                       'opportunityId': (oud.get('opportunityId') or kans) if kans_als_leeg else (kans or oud.get('opportunityId')),
+                       'at': datetime.now().isoformat(timespec='minutes')}
+    try:
+        muteer(INDEX, doe)
     except Exception as e:  # noqa: BLE001 - de index is hulp, het document zelf is al bewaard
         log.info('Contractdocumenten-index bijwerken: %s', e)
 
 
 def _bewaar(cid: int, data: dict | None = None, history: dict | None = None, signed: tuple | None = None, weg: str | None = None,
-            kans=None, status: tuple | None = None) -> dict:
+            kans=None, status: tuple | None = None, scherm: bool = False) -> dict:
     """status = (docs, {at, by, kind, via, note}): regel in de statushistorie per document (v2.104.13).
     Met kans (v2.121.11): de offerte, het akkoord en de status van de offerte gaan naar de opslag van die kans (rec['offertes']). De oude
     offerte van het bedrijf wordt alleen bijgewerkt als hij bij deze kans hoort (of er nog geen is), zodat contractdocumenten zonder kans
-    (SLA: afgenomen diensten) hetzelfde blijven werken."""
-    d = _json(f'contractdocs:{cid}', vers=True)
+    (SLA: afgenomen diensten) hetzelfde blijven werken.
+    scherm = de gegevens komen uit een geopend venster: wat er intussen al uitgevoerd is (contract, ticket, project) blijft zoals het
+    bewaard is. Anders zou een ouder venster 'definitief' wissen en kwam er een tweede contract."""
+    from .h_afwijkingen import muteer
     k = _okey(kans)
-    per = None
-    spiegel = True   # ook op bedrijfsniveau bijwerken (zoals voor v2.121.11)
-    if k and (data is not None and 'offerte' in data or signed and signed[0] == 'offerte' or status and 'offerte' in status[0]):
-        if not d.get('offerteKans') and _eigenaar(d):   # eigenaar van de oude offerte vastleggen voordat er kansen bij komen
-            d['offerteKans'] = int(_eigenaar(d))
-        offs = d.setdefault('offertes', {})
-        if k not in offs:   # eerste keer: de oude offerte die bij deze kans hoort meenemen (historie blijft compleet)
-            oud = _per_kans(d, k)
-            offs[k] = json.loads(json.dumps(oud)) if oud else {}
-        per = offs[k]
-        spiegel = _oude_hoort_bij(d, k) or not _heeft_regels((d.get('data') or {}).get('offerte'))
-        if spiegel:
-            d['offerteKans'] = int(k)
-    if status:
-        st = d.setdefault('status', {})
-        for key in status[0]:
-            if key == 'offerte' and per is not None:
-                per['status'] = ([*(per.get('status') or []), status[1]])[-50:]
-                if not spiegel:
-                    continue
-            st[key] = ([*(st.get(key) or []), status[1]])[-50:]
-    if data is not None:
-        nieuw = _schoon(data)
-        if per is not None and 'offerte' in nieuw:
-            per['offerte'] = nieuw['offerte']
-            if not spiegel:   # offerte van een latere kans: de offerte van het bedrijf blijft staan
-                if 'offerte' in (d.get('data') or {}):
-                    nieuw['offerte'] = d['data']['offerte']
+
+    def doe(d: dict) -> tuple[dict, bool]:   # kan opnieuw lopen als een collega net eerder schreef
+        per = None
+        spiegel = True   # ook op bedrijfsniveau bijwerken (zoals voor v2.121.11)
+        if k and (data is not None and 'offerte' in data or signed and signed[0] == 'offerte' or status and 'offerte' in status[0]):
+            if not d.get('offerteKans') and _eigenaar(d):   # eigenaar van de oude offerte vastleggen voordat er kansen bij komen
+                d['offerteKans'] = int(_eigenaar(d))
+            offs = d.setdefault('offertes', {})
+            if k not in offs:   # eerste keer: de oude offerte die bij deze kans hoort meenemen (historie blijft compleet)
+                oud = _per_kans(d, k)
+                offs[k] = json.loads(json.dumps(oud)) if oud else {}
+            per = offs[k]
+            spiegel = _oude_hoort_bij(d, k) or not _heeft_regels((d.get('data') or {}).get('offerte'))
+            if spiegel:
+                d['offerteKans'] = int(k)
+        if status:
+            st = d.setdefault('status', {})
+            for key in status[0]:
+                if key == 'offerte' and per is not None:
+                    per['status'] = ([*(per.get('status') or []), status[1]])[-50:]
+                    if not spiegel:
+                        continue
+                st[key] = ([*(st.get(key) or []), status[1]])[-50:]
+        if data is not None:
+            nieuw = _schoon(data)
+            had = (per if per is not None else d.get('data') or {}).get('offerte') or {}
+            if scherm and had and isinstance(nieuw.get('offerte'), dict) and str(nieuw['offerte'].get('nummer') or '') == str(had.get('nummer') or ''):
+                nieuw['offerte'] = {**{x: w for x, w in nieuw['offerte'].items() if x not in UITGEVOERD}, **{x: had[x] for x in UITGEVOERD if x in had}}
+            if per is not None and 'offerte' in nieuw:
+                per['offerte'] = nieuw['offerte']
+                if not spiegel:   # offerte van een latere kans: de offerte van het bedrijf blijft staan
+                    if 'offerte' in (d.get('data') or {}):
+                        nieuw['offerte'] = d['data']['offerte']
+                    else:
+                        nieuw.pop('offerte', None)
+            d['data'] = nieuw
+        if history:
+            history.setdefault('id', uuid.uuid4().hex[:10])
+            if k and not history.get('opportunityId'):
+                history['opportunityId'] = int(k)
+            oud = d.get('history') or []
+            for h in oud[8:]:   # momentopnamen alleen van de laatste 8 versies (grootte van de gedeelde opslag)
+                h.pop('data', None)
+            d['history'] = ([history] + oud)[:30]
+        if weg:
+            d['history'] = [h for h in d.get('history') or [] if versie_id(h) != weg]
+        if signed:
+            if signed[0] == 'offerte' and per is not None:
+                if signed[1]:
+                    per['signed'] = signed[1]
                 else:
-                    nieuw.pop('offerte', None)
-        d['data'] = nieuw
-    if history:
-        history.setdefault('id', uuid.uuid4().hex[:10])
-        if k and not history.get('opportunityId'):
-            history['opportunityId'] = int(k)
-        oud = d.get('history') or []
-        for h in oud[8:]:   # momentopnamen alleen van de laatste 8 versies (grootte van de gedeelde opslag)
-            h.pop('data', None)
-        d['history'] = ([history] + oud)[:30]
-    if weg:
-        d['history'] = [h for h in d.get('history') or [] if versie_id(h) != weg]
-    if signed:
-        if signed[0] == 'offerte' and per is not None:
-            if signed[1]:
-                per['signed'] = signed[1]
-            else:
-                per.pop('signed', None)
-        if signed[0] != 'offerte' or per is None or spiegel:
-            s = d.setdefault('signed', {})
-            if signed[1]:
-                s[signed[0]] = signed[1]
-            else:
-                s.pop(signed[0], None)
-    GEDEELD.schrijf_raw(f'contractdocs:{cid}', json.dumps(d, ensure_ascii=False, separators=(',', ':')))
+                    per.pop('signed', None)
+            if signed[0] != 'offerte' or per is None or spiegel:
+                s = d.setdefault('signed', {})
+                if signed[1]:
+                    s[signed[0]] = signed[1]
+                else:
+                    s.pop(signed[0], None)
+        return d, per is not None
+    d, apart = muteer(f'contractdocs:{cid}', doe)
     if data is not None or history:
-        alleen_offerte = per is not None or bool(history and set(history.get('docs') or []) <= {'offerte'})
+        alleen_offerte = apart or bool(history and set(history.get('docs') or []) <= {'offerte'})
         _index(cid, str((d.get('data') or {}).get('naam') or ''), kans, kans_als_leeg=alleen_offerte)
     return d
 
@@ -904,7 +929,7 @@ def _bewaar(cid: int, data: dict | None = None, history: dict | None = None, sig
 @api('sa.docs.opslaan')
 def sa_docs_opslaan(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
-    _bewaar(int(b['companyId']), b.get('data') or {}, kans=b.get('opportunityId'))
+    _bewaar(int(b['companyId']), b.get('data') or {}, kans=b.get('opportunityId'), scherm=True)
     return {'missing': ontbreekt(_schoon(b.get('data') or {}), instellingen(), list(DOCUMENTEN))}
 
 
@@ -937,15 +962,16 @@ def sa_docs_instellingen(c: Ctx, b: dict) -> dict:
     if not is_directie(c.staat):
         raise ApiFout('Alleen de directie wijzigt de gegevens van Justdata in de contractdocumenten.')
     nieuw = {k: v for k, v in (b.get('settings') or {}).items() if k in STANDAARD_J}
-    nieuw['contacten'] = [x for x in nieuw.get('contacten') or [] if isinstance(x, dict) and str(x.get('naam') or '').strip()]
+    if 'contacten' in nieuw:
+        nieuw['contacten'] = [x for x in nieuw['contacten'] or [] if isinstance(x, dict) and str(x.get('naam') or '').strip()]
     for k in ('tariefRegulier', 'tariefCalamiteit', 'meldtermijnUren'):
         if k in nieuw:
             try:
                 nieuw[k] = float(str(nieuw[k]).replace(',', '.'))
             except ValueError:
                 raise ApiFout(f'{k}: vul een getal in.')  # noqa: B904
-    huidig = _json(INSTELLINGEN, vers=True)
-    GEDEELD.schrijf_raw(INSTELLINGEN, json.dumps({**huidig, **nieuw}, ensure_ascii=False, separators=(',', ':')))
+    from .h_afwijkingen import muteer
+    muteer(INSTELLINGEN, lambda d: d.update(nieuw))
     c.L('Gegevens van Justdata voor de contractdocumenten bijgewerkt.')
     return {'settings': instellingen()}
 
@@ -1012,7 +1038,7 @@ def sa_docs_maken(c: Ctx, b: dict) -> dict:
             doel['offerte'] = dict(doel.get('offerte') or {}) if isinstance(doel.get('offerte'), dict) else {}
         elif m['field'] != 'subverwerkers':
             doel[m['field']] = f"[invullen: {m['label'].lower()}]"
-    _bewaar(cid, data, kans=b.get('opportunityId'))
+    _bewaar(cid, data, kans=b.get('opportunityId'), scherm=True)
     map_ = _map(k.get('kort') or k.get('naam') or f'klant {cid}')
     stempel = datetime.now().strftime('%Y-%m-%d')
     gemaakt, bijlagen = [], []
@@ -1102,6 +1128,11 @@ def sa_docs_status(c: Ctx, b: dict) -> dict:
     cid = int(b['companyId'])
     nu = datetime.now()
     dag = str(b.get('date') or '')[:10]
+    if dag:
+        try:
+            date.fromisoformat(dag)
+        except ValueError:
+            raise ApiFout('Kies een geldige datum.') from None
     at = f"{dag}T{nu:%H:%M}" if dag else nu.isoformat(timespec='minutes')
     regel = {'at': at, 'by': _door(c), 'kind': soort, 'via': str(b.get('via') or 'handmatig')[:30], 'note': str(b.get('note') or '').strip()[:500]}
     kans = b.get('opportunityId')
@@ -1522,6 +1553,9 @@ def sa_offerte_definitief_terug(c: Ctx, b: dict) -> dict:
     return {'inactive': uit, 'errors': fouten, 'tickets': tickets, 'ordered': bool(k.get('ordered') or tickets)}
 
 
+UITGEVOERD = ('contract', 'werkContract', 'werkTicket', 'werkProject', 'leverTicket', 'aboOpContract', 'werkNaarProject', 'eerderDefinitief')
+
+
 @api('sa.docs.versie.terug')
 def sa_docs_versie_terug(c: Ctx, b: dict) -> dict:
     """v2.122.12: de offerte terugzetten naar een eerder gemaakte versie (momentopname bij 'Offerte maken' / e-mail). Alleen de offerte
@@ -1538,7 +1572,8 @@ def sa_docs_versie_terug(c: Ctx, b: dict) -> dict:
     rec, _ = bij_kans(_json(f'contractdocs:{cid}', vers=True), [], b.get('opportunityId'))
     data = dict(rec.get('data') or {})
     nu = dict(data.get('offerte') or {})
-    data['offerte'] = {**json.loads(json.dumps(oud)), **{k: nu[k] for k in ('contract', 'werkContract', 'werkTicket', 'leverTicket') if k in nu}}
+    # wat er al echt gebeurd is hoort bij nu, niet bij de momentopname: anders komt werk of een abonnement nog een keer op een contract
+    data['offerte'] = {**{k: v for k, v in json.loads(json.dumps(oud)).items() if k not in UITGEVOERD}, **{k: nu[k] for k in UITGEVOERD if k in nu}}
     if (h.get('data') or {}).get('ingangsdatum'):
         data['ingangsdatum'] = h['data']['ingangsdatum']
     _bewaar(cid, data=data, kans=b.get('opportunityId'))
@@ -1712,7 +1747,7 @@ def sa_docs_mail(c: Ctx, b: dict) -> dict:
     if not M.ADRES.match(mail):
         raise ApiFout('Vul een geldig e-mailadres van de contactpersoon in.')
     van = M.afzender(c.staat)
-    _bewaar(cid, data, kans=b.get('opportunityId'))
+    _bewaar(cid, data, kans=b.get('opportunityId'), scherm=True)
     k = dict(data)
     bijlagen, namen, bestanden = [], [], []
     for key in docs:

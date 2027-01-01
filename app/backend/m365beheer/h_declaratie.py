@@ -42,6 +42,7 @@ GELDIG_DAGEN = 60
 ADRES = re.compile(r'^[^@\s]+@[^@\s]+\.[a-z]{2,}$', re.I)
 _lock = threading.Lock()
 _SYNC = {'t': 0.0, 'loop': False}
+_DEEL: dict = {'fout': None}   # laatste uitkomst van het delen van de bijlagenmap in deze sessie ('' = gelukt); getoond bij Declaraties
 
 
 # ---------------------------------------------------------------- wie is de administratie
@@ -51,7 +52,8 @@ def instellingen() -> dict:
         d = json.loads(w) if w else {}
     except ValueError:
         d = {}
-    return {'administratie': [a for a in (d.get('administratie') or []) if ADRES.match(str(a))]}
+    return {'administratie': [a for a in (d.get('administratie') or []) if ADRES.match(str(a))],
+            'deelFout': _DEEL['fout'] if _DEEL['fout'] is not None else str(d.get('deelFout') or '')}
 
 
 def mijn_adres(staat) -> str:
@@ -98,21 +100,46 @@ def _lees(vers: bool = False) -> list[dict]:
         return []
 
 
-def _schrijf(lijst: list[dict]) -> None:
+def _toevoegen(d: dict) -> None:
+    """Declaratie erbij, met versiecontrole: dient een collega op hetzelfde moment ook iets in, dan raakt er geen weg."""
+    from .h_afwijkingen import muteer
     grens = time.time() - 2 * 365 * 86400   # 2 jaar bewaren
-    lijst = [x for x in lijst if x.get('ts', 0) > grens or x.get('status') == 'open'][-1500:]
-    GEDEELD.schrijf_raw('declaraties', json.dumps(lijst, ensure_ascii=False, separators=(',', ':')))
+
+    def doe(lijst):
+        if not any(x.get('id') == d['id'] for x in lijst):
+            lijst.append(d)
+        lijst[:] = [x for x in lijst if x.get('ts', 0) > grens or x.get('status') == 'open'][-1500:]
+    with _lock:
+        muteer('declaraties', doe, list)
+
+
+class _Niets(Exception):
+    pass
 
 
 def _wijzig(did: str, fn) -> dict | None:
-    """Vers lezen, één declaratie aanpassen (fn geeft False = niets doen), opslaan. Geeft de declaratie terug."""
-    with _lock:
-        lijst = _lees(True)
+    """Vers lezen, één declaratie aanpassen (fn geeft False = niets doen), opslaan met versiecontrole. Geeft de declaratie terug."""
+    from .h_afwijkingen import muteer
+
+    def doe(lijst):
         d = next((x for x in lijst if x.get('id') == did), None)
         if not d or fn(d) is False:
-            return None
-        _schrijf(lijst)
+            raise _Niets   # niets te wijzigen: ook niets schrijven
         return d
+    with _lock:
+        try:
+            return muteer('declaraties', doe, list)
+        except _Niets:
+            return None
+
+
+def _graph_vraag(sessie, methode: str, url: str, **kw):
+    """Aanvraag voor een bijlage: geen verbinding of een time-out wordt een gewone melding."""
+    import requests
+    try:
+        return getattr(sessie, methode)(url, **kw)
+    except requests.exceptions.RequestException as e:
+        raise ApiFout(f'SharePoint gaf geen antwoord ({type(e).__name__}). Controleer de verbinding en probeer het opnieuw.') from None
 
 
 # ---------------------------------------------------------------- bijlagen in SharePoint (Justdata-rootsite)
@@ -126,17 +153,17 @@ def _upload(g, site: str, pad: str, data: bytes) -> dict:
     kop = {'Authorization': 'Bearer ' + g._token()}
     url = f"{GB}/sites/{site}/drive/root:/{quote(pad)}"
     if len(data) <= 4 * 1024 * 1024:
-        r = g.s.put(url + ':/content', data=data, headers={**kop, 'Content-Type': 'application/octet-stream'}, timeout=120)
+        r = _graph_vraag(g.s, 'put', url + ':/content', data=data, headers={**kop, 'Content-Type': 'application/octet-stream'}, timeout=120)
         if r.status_code >= 400:
             raise ApiFout(f'Bijlage opslaan mislukt ({r.status_code}): {r.text[:200]}', r.status_code)
         return r.json()
-    s = g.s.post(url + ':/createUploadSession', json={'item': {'@microsoft.graph.conflictBehavior': 'rename'}}, headers=kop, timeout=60)
+    s = _graph_vraag(g.s, 'post', url + ':/createUploadSession', json={'item': {'@microsoft.graph.conflictBehavior': 'rename'}}, headers=kop, timeout=60)
     if s.status_code >= 400:
         raise ApiFout(f'Bijlage opslaan mislukt ({s.status_code}): {s.text[:200]}', s.status_code)
     up, stuk, r = s.json()['uploadUrl'], 5 * 1024 * 1024, None
     for i in range(0, len(data), stuk):
         deel = data[i:i + stuk]
-        r = g.s.put(up, data=deel, headers={'Content-Range': f'bytes {i}-{i + len(deel) - 1}/{len(data)}'}, timeout=180)
+        r = _graph_vraag(g.s, 'put', up, data=deel, headers={'Content-Range': f'bytes {i}-{i + len(deel) - 1}/{len(data)}'}, timeout=180)
         if r.status_code >= 400:
             raise ApiFout(f'Bijlage opslaan mislukt ({r.status_code}): {r.text[:200]}', r.status_code)
     return r.json()
@@ -168,10 +195,33 @@ def deel_met_administratie(g=None, site: str = '', adressen: list | None = None)
         g.post(f"/drives/{drive}/items/{map_['id']}/invite", {'recipients': [{'email': a} for a in adressen], 'roles': ['read'],
                                                                  'requireSignIn': True, 'sendInvitation': False})
         log.info('Declaraties: leesrechten op de map voor %d adres(sen)', len(adressen))
+        _DEEL['fout'] = ''
         return ''
     except Exception as e:  # noqa: BLE001 - delen mag een declaratie nooit tegenhouden
         log.info('Declaraties delen met de administratie: %s', e)
+        _DEEL['fout'] = str(e)[:200]
         return str(e)[:200]
+
+
+def onbekende_adressen(adressen: list[str]) -> list[str]:
+    """Adressen die geen gebruiker en geen groep zijn in Microsoft 365 van Justdata (typfout): daar komt geen mail aan en delen kan niet.
+    Niet te controleren (bijv. geen verbinding) telt niet als onbekend."""
+    g, _ = _graph()
+    uit = []
+    for a in adressen:
+        filter_ = quote("proxyAddresses/any(p:p eq 'smtp:" + a.replace("'", "''") + "')")
+        try:
+            try:
+                g.get(f'/users/{quote(a)}?$select=id')
+                continue
+            except ApiFout as e:
+                if e.status != 404:
+                    raise
+            if not any((g.get(f'/{soort}?$select=id&$filter={filter_}') or {}).get('value') for soort in ('users', 'groups')):
+                uit.append(a)
+        except ApiFout as e:
+            log.info('Adres van de administratie controleren: %s', str(e)[:160])
+    return uit
 
 
 def _veilige_naam(n: str) -> str:
@@ -289,15 +339,15 @@ def dc_nieuw(c: Ctx, b: dict) -> dict:
             if in_mail + len(data) <= MAX_IN_MAIL:
                 in_mail += len(data)
                 bijlagen.append({'name': naam, 'type': f.get('type') or 'application/octet-stream', 'data': base64.b64encode(data).decode()})
-    with _lock:
-        lijst = _lees(True)
-        lijst.append(d)
-        _schrijf(lijst)
+    _toevoegen(d)
     if d['files']:
         deel_met_administratie(g, site)   # zodat de administratie de bijlagen (ook via de links) kan openen
     fout = _mail_administratie(d, bijlagen)
     if fout:
-        _wijzig(did, lambda x: x.update(mailError=fout))
+        try:
+            _wijzig(did, lambda x: x.update(mailError=fout))
+        except ApiFout as e:   # de declaratie staat er al: geen fout, anders dient iemand hem nog een keer in
+            log.info('Declaratie %s: mailfout onthouden: %s', did, str(e)[:160])
     _autotask_achter(did, ik)
     c.L(f"Declaratie ingediend: {tekst[:80]}{(' (' + _bedrag(d) + ')') if bedrag is not None else ''}, {len(d['files'])} bijlage(n).")
     return {'declaration': _vorm(d, ik), 'mailError': fout}
@@ -374,15 +424,19 @@ def dc_product(c: Ctx, b: dict) -> dict:
     if d.get('status') == 'afgewezen':
         raise ApiFout('Een afgewezen declaratie kan niet worden doorbelast.')
     tid = int(b['ticketId'])
-    aantal = max(1.0, float(b.get('qty') or 1))
     try:
+        aantal = max(1.0, float(str(b.get('qty') or 1).replace(',', '.')))
         kost = round(float(str(b.get('cost') or 0).replace(',', '.')), 2)
         prijs = round(float(str(b.get('price') or 0).replace(',', '.')), 2)
     except ValueError:
-        raise ApiFout('Inkoop- en verkoopprijs moeten getallen zijn.') from None
+        raise ApiFout('Aantal, inkoop- en verkoopprijs moeten getallen zijn.') from None
     if prijs <= 0:
         raise ApiFout('Vul de verkoopprijs in (wat de klant betaalt, per stuk).')
     at = A._at()
+    t = at.req('GET', f'Tickets/{tid}').get('item') or {}   # vooraf: na het boeken mag hier niets meer op stuklopen
+    if not t:
+        raise ApiFout('Ticket niet gevonden in Autotask.')
+    nummer = t.get('ticketNumber') or str(b.get('ticketNumber') or tid)
     if b.get('productId'):
         p = next((x for x in producten(at) if x['id'] == int(b['productId'])), None)
         if not p:
@@ -392,8 +446,6 @@ def dc_product(c: Ctx, b: dict) -> dict:
     else:
         naam = str(b.get('name') or '').strip() or d.get('text', '')[:100]
         r = ticket_kosten(at, tid, naam, aantal, prijs, kost)
-    t = at.req('GET', f'Tickets/{tid}').get('item') or {}
-    nummer = t.get('ticketNumber') or str(b.get('ticketNumber') or tid)
     try:
         from .h_inlog import _post
         _post(at, {'id': tid}, f'Gekocht door {d.get("byName") or "medewerker"}: {naam}'[:250],
@@ -403,7 +455,11 @@ def dc_product(c: Ctx, b: dict) -> dict:
         log.info('Notitie bij doorbelaste declaratie: %s', e)
     gezet = {'ticketId': tid, 'number': nummer, 'name': naam[:100], 'qty': aantal, 'price': prijs, 'cost': kost, 'amount': r['amount'], 'chargeId': r.get('id'),
              'by': mijn_naam(c.staat), 'at': datetime.now().strftime('%d-%m-%Y %H:%M')}
-    _wijzig(did, lambda x: x.update(charged=gezet))
+    try:
+        _wijzig(did, lambda x: x.update(charged=gezet))
+    except ApiFout as e:   # de kosten staan al op het ticket: geen fout, anders betaalt de klant ze dubbel
+        log.info('Declaratie %s doorbelast, onthouden lukte niet: %s', did, str(e)[:160])
+        c.L(f'FOUT: de kosten staan op ticket {nummer}, maar de app kon dat niet bij de declaratie onthouden. Belast hem niet nog een keer door.')
     c.L(f"Declaratie als kosten op ticket {nummer}: {aantal:g}x {naam} (€ {r['amount']:.2f} aan de klant).")
     return {'charged': gezet}
 
@@ -484,7 +540,7 @@ def dc_afwijzen(c: Ctx, b: dict) -> dict:
     if len(reden) < 3:
         raise ApiFout('Geef een reden op; de medewerker krijgt die in een e-mail.')
     r = _afronden(c, str(b['id']), 'afgewezen', reden=reden[:1000])
-    c.L('Declaratie afgewezen; de medewerker krijgt een e-mail met de reden.')
+    c.L('Declaratie afgewezen; ' + (f"de e-mail met de reden is niet verstuurd ({r['mailError']})." if r['mailError'] else 'de medewerker krijgt een e-mail met de reden.'))
     return r
 
 
@@ -497,16 +553,23 @@ def dc_bijlage(c: Ctx, b: dict) -> dict:
         raise ApiFout('Declaratie niet gevonden.')
     if d.get('by') != mijn_adres(c.staat) and not (is_administratie(c.staat) or is_directie(c.staat)):
         raise ApiFout('Dit is niet jouw declaratie.')
-    f = (d.get('files') or [])[int(b.get('idx') or 0)]
+    bestanden, i = d.get('files') or [], int(b.get('idx') or 0)
+    f = bestanden[i] if 0 <= i < len(bestanden) else {}
+    if not f.get('drive') or not f.get('item'):
+        raise ApiFout('Deze bijlage is niet (meer) te vinden. Kijk in SharePoint bij Justdata beheer > Declaraties.')
     from .clients import GB
     g, _site = _graph()
-    r = g.s.get(f"{GB}/drives/{f['drive']}/items/{f['item']}/content", headers={'Authorization': 'Bearer ' + g._token()}, timeout=120)
+    r = _graph_vraag(g.s, 'get', f"{GB}/drives/{f['drive']}/items/{f['item']}/content", headers={'Authorization': 'Bearer ' + g._token()}, timeout=120)
     if r.status_code >= 400:
         raise ApiFout(f'Bijlage ophalen mislukt ({r.status_code}).', r.status_code)
     map_ = Path.home() / 'Downloads' / 'Declaraties'
     map_.mkdir(parents=True, exist_ok=True)
     pad = map_ / f"{d.get('date', '')}-{d['id']}-{_veilige_naam(f['name'])}"
-    pad.write_bytes(r.content)
+    try:
+        pad.write_bytes(r.content)
+    except PermissionError:   # staat nog open van de vorige keer
+        if not pad.exists():
+            raise ApiFout(f'De app mag niet schrijven in {map_}.') from None
     from .h_rapport import _openen
     _openen(pad)
     return {'path': str(pad)}
@@ -523,8 +586,11 @@ def dc_instellingen(c: Ctx, b: dict) -> dict:
         fout = [a for a in adressen if not ADRES.match(a)]
         if fout:
             raise ApiFout(f"Ongeldig e-mailadres: {', '.join(fout)}")
-        GEDEELD.schrijf_raw('declaratie-instellingen', json.dumps({'administratie': adressen}))
+        vreemd = onbekende_adressen(adressen) if adressen else []
+        if vreemd:
+            raise ApiFout(f"Niet opgeslagen: {', '.join(vreemd)} bestaat niet in Microsoft 365 van Justdata. Controleer het adres.")
         fout = deel_met_administratie(adressen=adressen)
+        GEDEELD.schrijf_raw('declaratie-instellingen', json.dumps({'administratie': adressen, **({'deelFout': fout} if fout else {})}))
         if fout:
             c.L(f'Let op: leesrechten op de map met bijlagen niet gezet ({fout}).')
         c.L('Administratie voor declaraties ingesteld.')

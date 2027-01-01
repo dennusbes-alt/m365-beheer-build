@@ -63,7 +63,7 @@ export default function ConsoleVenster({ uid, name, shell: shell0, ticket, onClo
         } catch { mis += 1; if (mis > 5) { setFout('De verbinding met de console is weg.'); setSt((o) => ({ ...o, state: 'klaar' })); return; } await new Promise((k) => setTimeout(k, 600)); }   // eslint-disable-line no-await-in-loop
       }
     };
-    api('con.start', { uid, name, ticketId: ticket?.id || null, ticketNumber: ticket?.number || '', company: ticket?.company || '' }, { quiet: true, nobusy: true, tenant: '' }).then((r) => {
+    api('con.start', { uid, name, ticketId: ticket?.id || null, noTicket: !ticket?.id, ticketNumber: ticket?.number || '', company: ticket?.company || '' }, { quiet: true, nobusy: true, tenant: '' }).then((r) => {
       if (weg.current) { api('con.sluit', { id: r.id }, { quiet: true, nobusy: true, tenant: '' }).catch(() => {}); return; }
       idRef.current = r.id; setId(r.id); window.dispatchEvent(new CustomEvent('jd-klok')); stroom();
     }).catch((e) => { setFout(e.message); setSt({ state: 'klaar', info: {} }); });

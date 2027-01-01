@@ -298,9 +298,9 @@ def _datto_apparaten() -> list[dict]:
     return R._apparaten()
 
 
-def _component(naam_re: str) -> str:
+def _component(naam_re: str, vers: bool = False) -> str:
     from .h_omgevingen import _componentenlijst
-    for x in _componentenlijst():
+    for x in _componentenlijst(vers):
         if re.search(naam_re, x['name'], re.I):
             return x['uid']
     return ''
@@ -308,7 +308,7 @@ def _component(naam_re: str) -> str:
 
 def _datto_job(device_uid: str, naam: str, comp_re: str, comp_naam: str, var: dict) -> dict:
     from .h_omgevingen import _quickjob
-    comp = _component(comp_re)
+    comp = _component(comp_re) or _component(comp_re, vers=True)   # net aangemaakt in de ComStore: lijst een keer vers ophalen
     if not comp:
         raise ApiFout(f"Het Datto-component '{comp_naam}' staat nog niet in de Datto ComStore. Maak het eenmalig aan met het script "
                       f"server/datto/{comp_naam.replace(' ', '-')}.ps1 (Components > New Component > PowerShell, naam precies '{comp_naam}').")
@@ -320,6 +320,11 @@ def _datto_resultaat(job_uid: str, device_uid: str) -> dict:
     return _resultaat(job_uid, device_uid)
 
 
+def _job_klaar(r: dict) -> bool:
+    """Ook klaar als Datto de job afrondt zonder uitslag: dan niet tot de time-out blijven wachten."""
+    return r.get('ok') is not None or r.get('status') in ('completed', 'expired', 'failed')
+
+
 def _gedeeld(sleutel: str) -> dict:
     from .h_backup import GEDEELD
     try:
@@ -328,25 +333,36 @@ def _gedeeld(sleutel: str) -> dict:
         return {}
 
 
+def _gedeeld_schrijf(sleutel: str, fn):
+    """Vers lezen, fn(alles) past aan, schrijven met de versie erbij; schreef een collega net ook iets, dan opnieuw lezen en opnieuw toepassen."""
+    from .h_backup import GEDEELD, Botsing
+    for poging in range(6):
+        w, tag = GEDEELD.lees_vers_tag(sleutel)
+        alles = json.loads(w or '{}')
+        r = fn(alles)
+        try:
+            GEDEELD.schrijf_als(sleutel, json.dumps(alles), tag)
+            return r
+        except Botsing:
+            time.sleep(0.4 * (poging + 1))
+    raise ApiFout('Een collega wijzigde dit tegelijk; probeer het opnieuw.')
+
+
 def _gedeeld_zet(sleutel: str, tid: str, waarde) -> None:
-    from .h_backup import GEDEELD
-    alles = json.loads(GEDEELD.lees_raw(sleutel, 0) or '{}')   # vers lezen vóór schrijven
-    alles[tid] = waarde
-    GEDEELD.schrijf_raw(sleutel, json.dumps(alles))
+    _gedeeld_schrijf(sleutel, lambda alles: alles.__setitem__(tid, waarde))
 
 
 def _gedeeld_wijzig(sleutel: str, tid: str, fn):
     """v2.161: vers lezen, fn(huidige waarde van deze klant) -> nieuwe waarde, en in één keer schrijven: nooit een half opgeslagen stand
     en geen wijziging van een collega overschrijven die net daarvoor is opgeslagen. Gooit fn een fout, dan wordt er niets geschreven."""
-    from .h_backup import GEDEELD
-    alles = json.loads(GEDEELD.lees_raw(sleutel, 0) or '{}')
-    nieuw = fn(copy.deepcopy(alles.get(tid)))
-    if nieuw is None:
-        alles.pop(tid, None)
-    else:
-        alles[tid] = nieuw
-    GEDEELD.schrijf_raw(sleutel, json.dumps(alles))
-    return nieuw
+    def zet(alles: dict):
+        nieuw = fn(copy.deepcopy(alles.get(tid)))
+        if nieuw is None:
+            alles.pop(tid, None)
+        else:
+            alles[tid] = nieuw
+        return nieuw
+    return _gedeeld_schrijf(sleutel, zet)
 
 
 # ================================================================ printserver
@@ -391,7 +407,7 @@ def _stand_server(c: Ctx, srv: dict | None) -> dict:
     job = (_JOBS.get(_tid(c)) or {}).get('controle')
     if job and srv:
         r = _datto_resultaat(job['uid'], job['device'])
-        if r.get('ok') is not None or time.time() - job['start'] > 900:
+        if _job_klaar(r) or time.time() - job['start'] > 900:
             with _lock:
                 (_JOBS.get(_tid(c)) or {}).pop('controle', None)
             data = parse_controle(r.get('output') or '')
@@ -402,7 +418,7 @@ def _stand_server(c: Ctx, srv: dict | None) -> dict:
                 except Exception as e:  # noqa: BLE001
                     log.info('Printserver-stand bewaren: %s', e)
             else:
-                st = {**st, 'error': ('De controle gaf geen bruikbare uitvoer: ' + (r.get('output') or 'leeg')[-300:]) if r.get('ok') is not None else 'De controle duurde te lang (de server reageerde niet binnen 15 minuten).'}
+                st = {**st, 'error': ('De controle gaf geen bruikbare uitvoer: ' + (r.get('output') or 'leeg')[-300:]) if _job_klaar(r) else 'De controle duurde te lang (de server reageerde niet binnen 15 minuten).'}
         else:
             st = {**st, 'running': True}
     return st
@@ -678,12 +694,14 @@ def prt_oplossen(c: Ctx, b: dict) -> dict:
         actie = str(b.get('actie') or '')
         if actie not in ('spooler', 'taken', 'alletaken', 'connector', 'hervatten'):
             raise ApiFout('Onbekende actie.')
+        if actie in ('alletaken', 'hervatten') and not b.get('printer'):
+            raise ApiFout('Kies de printer.')
         srv = _server(c, _connectors(c))
         if not srv:
             raise ApiFout('Kies eerst de printserver.')
         uitleg = {'spooler': 'spooler herstarten', 'taken': 'vastgelopen taken weghalen', 'alletaken': 'alle taken weghalen', 'connector': 'connector herstarten', 'hervatten': 'printer hervatten'}[actie]
         j = _datto_job(srv['uid'], f"Printserver herstellen: {uitleg}{' - ' + str(b.get('printer')) if b.get('printer') else ''}", r'^printserver\s*herstel', 'Printserver herstellen',
-                       {'Actie': actie, 'Printer': str(b.get('printer') or '')})
+                       {'Actie': actie, **({'Printer': str(b['printer'])} if b.get('printer') else {})})   # nooit een lege variabele naar Datto
         c.L(f"Printserver {srv.get('name')}: {uitleg}{' (' + str(b.get('printer')) + ')' if b.get('printer') else ''} gestart via Datto.")
         return {'job': j['uid'], 'device': srv['uid']}
     raise ApiFout('Onbekende actie.')
@@ -693,7 +711,13 @@ def prt_oplossen(c: Ctx, b: dict) -> dict:
 def prt_job(c: Ctx, b: dict) -> dict:
     r = _datto_resultaat(str(b['job']), str(b['device']))
     regels = [x.strip() for x in (r.get('output') or '').splitlines() if x.strip().startswith(('OK', 'FOUT', 'LET OP'))]
-    return {'done': r.get('ok') is not None, 'ok': r.get('ok') and not any(x.startswith('FOUT') for x in regels), 'text': '; '.join(regels) or (r.get('output') or '')[-300:]}
+    klaar = _job_klaar(r)
+    onbekend = klaar and r.get('ok') is None and not regels
+    if onbekend:
+        from .h_omgevingen import ONBEKEND
+        return {'done': True, 'ok': False, 'unknown': True, 'text': ONBEKEND}
+    goed = r.get('ok') is not False if regels else bool(r.get('ok'))
+    return {'done': klaar, 'ok': goed and not any(x.startswith('FOUT') for x in regels), 'text': '; '.join(regels) or (r.get('output') or '')[-300:]}
 
 
 # ================================================================ groepen en uitrol
@@ -841,8 +865,9 @@ def prt_computer(c: Ctx, b: dict) -> dict:
     if not m.get('userId'):
         raise ApiFout(f'{naam} heeft geen hoofdgebruiker in Intune; Universal Print-printers gaan per gebruiker. Zet de gebruiker in een printergroep.')
     gnaam = f"{GROEP}{p['name']}"
-    g = next((x for x in st['groups'] if x['name'] == gnaam), None) or _groep_maken(c, gnaam, 'users')
-    _lid(c, g['id'], m['userId'], True)
+    bestaand = next((x for x in st['groups'] if x['name'] == gnaam), None)
+    g = bestaand or _groep_maken(c, gnaam, 'users')
+    _lid_zeker(c, g['id'], m['userId'], not bestaand)   # v2.170: een net gemaakte groep kent Entra de eerste seconden nog niet
     huidig = [{'id': x['id'], 'kind': x['kind']} for x in p.get('rollout') or []]
     if g['id'] not in {x['id'] for x in huidig}:
         prt_uitrol_zet(c, {'printerKey': p['key'], 'groups': huidig + [{'id': g['id'], 'kind': 'users'}]})
@@ -852,6 +877,7 @@ def prt_computer(c: Ctx, b: dict) -> dict:
 
 
 # ================================================================ printers bij de computers (Datto, ook zonder Universal Print)
+INV_KIJK = 20
 INV_TTL = 900   # een uitleesjob telt na 15 min als mislukt
 
 
@@ -1004,13 +1030,18 @@ def _inv_verwerken(tid: str) -> dict:
     jobs = dict((_JOBS.get(tid) or {}).get('inv') or {})
     if not jobs:
         return {**st, 'running': 0, 'total': 0}
+    if len(jobs) > INV_KIJK:   # Datto staat 600 opvragingen per minuut toe: om de beurt kijken
+        for uid in sorted(jobs, key=lambda u: jobs[u].get('kijk', 0))[INV_KIJK:]:
+            jobs.pop(uid)
+    for j in jobs.values():
+        j['kijk'] = time.time()
     res = parallel({uid: (lambda j=j, uid=uid: _datto_resultaat(j['job'], uid)) for uid, j in jobs.items()})
     klaar, fouten = {}, dict(st.get('errors') or {})
     for uid, j in jobs.items():
         r = res.get(uid)
         if isinstance(r, Exception):
             continue
-        if r.get('ok') is not None:
+        if _job_klaar(r):
             d = parse_inventaris(r.get('output') or '')
             if 'KLAAR' in (r.get('output') or '') or d['printers'] or d['computer']:
                 klaar[j['name']] = {'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'uid': uid, 'printers': d['printers'], **{k: d['computer'].get(k) for k in ('user', 'os', 'build')}}
@@ -1080,26 +1111,43 @@ def prt_inventaris_start(c: Ctx, b: dict) -> dict:
     site = _site(c)
     if not site:
         raise ApiFout('Kies eerst de Datto-site van deze klant.')
-    gestart = _inv_start(_tid(c), site, b.get('devices'))
-    c.L(f"Printers uitlezen op {gestart} computer(s) van {site.get('name')} (Datto, alleen lezen).")
-    return {'started': gestart, 'offline': len(_site_apparaten(site)) - len([d for d in _site_apparaten(site) if d.get('online')])}
+    gestart, rest, fouten = _inv_start(_tid(c), site, b.get('devices'))
+    c.L(f"Printers uitlezen op {gestart} computer(s) van {site.get('name')} (Datto, alleen lezen)" + (f'; {len(fouten)} niet gestart' if fouten else '') + '.')
+    return {'started': gestart, 'rest': rest, 'errors': fouten, 'offline': len(_site_apparaten(site)) - len([d for d in _site_apparaten(site) if d.get('online')])}
 
 
-def _inv_start(tid: str, site: dict, alleen: list | None = None) -> int:
+INV_MAX = 150   # per keer
+
+
+def _inv_start(tid: str, site: dict, alleen: list | None = None) -> tuple[int, int, list[str]]:
+    """(gestart, nog te doen, fouten). Bij meer dan INV_MAX computers eerst wat het langst niet is uitgelezen; nog een keer klikken doet de rest."""
     devs = [d for d in _site_apparaten(site) if d.get('online') and (not alleen or d['uid'] in alleen)]
     if not devs:
         raise ApiFout('Er staat nu geen enkele computer van deze klant online in Datto RMM.')
-    gestart = 0
-    for d in devs[:150]:
-        if d['uid'] in ((_JOBS.get(tid) or {}).get('inv') or {}):
-            continue
+    lopend = (_JOBS.get(tid) or {}).get('inv') or {}
+    devs = [d for d in devs if d['uid'] not in lopend]
+    if len(devs) > INV_MAX:
+        gelezen = (_gedeeld('printer-inventaris').get(tid) or {}).get('computers') or {}
+
+        def wanneer(d: dict) -> datetime:
+            try:
+                return datetime.strptime(str((gelezen.get(d['name']) or {}).get('at') or ''), '%d-%m-%Y %H:%M')
+            except ValueError:
+                return datetime.min
+        devs.sort(key=wanneer)
+
+    def start(d: dict) -> str:
         j = _datto_job(d['uid'], f"Printers inventaris (alleen lezen) - {d['name']}", r'^printers?\s*inventaris', 'Printers inventaris', {})
         with _lock:
             t = _JOBS.setdefault(tid, {})
             t.setdefault('inv', {})[d['uid']] = {'job': j['uid'], 'name': d['name'], 'start': time.time()}
             t['invTotal'] = len(t['inv'])
-        gestart += 1
-    return gestart
+        return d['uid']
+    from .h_omgevingen import reeks
+    gestart, fouten = reeks(devs[:INV_MAX], start, lambda d: d['name'])
+    if fouten and not gestart:
+        raise ApiFout('Uitlezen is niet gestart. ' + '; '.join(fouten[:3]))
+    return len(gestart), len(devs[INV_MAX:]), fouten
 
 
 @api('prt.site.kies')
@@ -1219,17 +1267,17 @@ def prt_installeer_massa(c: Ctx, b: dict) -> dict:
     if not keys:
         raise ApiFout('Kies minstens een printer die te installeren is.')
     plan = massa_plan(inv, keys, b.get('devices'))
-    jobs, fouten = [], []
-    for d, mist in plan['doen'][:150]:
+    if len(plan['doen']) > INV_MAX:
+        raise ApiFout(f"Kies hooguit {INV_MAX} computers per keer (nu {len(plan['doen'])}). Er is nog niets gestart.")
+
+    def start(t: tuple) -> dict:
+        d, mist = t
         lijst = _te_installeren(inv, mist)
-        try:
-            var = base64.b64encode(json.dumps(lijst).encode('utf-8')).decode()
-            j = _datto_job(d['uid'], f"Printer installeren: {len(lijst)} printer(s) op {d['name']}", r'^printer\s*installeren', 'Printer installeren', {'Printers': var})
-            jobs.append({'job': j['uid'], 'device': d['uid'], 'name': d['name']})
-        except ApiFout as e:
-            if not jobs and 'ComStore' in str(e):
-                raise
-            fouten.append(f"{d['name']}: {e}")
+        var = base64.b64encode(json.dumps(lijst).encode('utf-8')).decode()
+        j = _datto_job(d['uid'], f"Printer installeren: {len(lijst)} printer(s) op {d['name']}", r'^printer\s*installeren', 'Printer installeren', {'Printers': var})
+        return {'job': j['uid'], 'device': d['uid'], 'name': d['name']}
+    from .h_omgevingen import reeks
+    jobs, fouten = reeks(plan['doen'], start, lambda t: t[0]['name'])
     namen = ', '.join(p['name'] for p in inv['printers'] if p['key'] in keys)
     c.L(f"Printers massaal uitrollen via Datto ({namen}): {len(jobs)} computer(s) gestart, {len(plan['offline'])} offline, {plan['al']} hadden ze al.")
     return {'jobs': jobs, 'offline': plan['offline'], 'already': plan['al'], 'errors': fouten}
@@ -1312,9 +1360,9 @@ def rmm_printers(c: Ctx, b: dict) -> dict:
 def rmm_printers_uitlezen(c: Ctx, b: dict) -> dict:
     """Alle online computers van dit bedrijf uitlezen (alleen lezen), zodat de app weet welke printers er zijn."""
     d, site, tid = _apparaat_ctx(c, b['uid'])
-    n = _inv_start(tid, site, None)
+    n, rest, fouten = _inv_start(tid, site, None)
     c.L(f"Printers uitlezen op {n} computer(s) van {site['name']} (Datto, alleen lezen), vanuit apparaat {d['name']}.")
-    return {'started': n}
+    return {'started': n, 'rest': rest, 'errors': fouten}
 
 
 @api('rmm.printers.installeer')
@@ -1432,10 +1480,10 @@ def _drv_verwerken(tid: str) -> None:
     jobs = dict((_JOBS.get(tid) or {}).get('drv') or {})
     for n, j in jobs.items():
         r = _datto_resultaat(j['job'], j['uid'])
-        if r.get('ok') is None and time.time() - j['start'] < DRV_TTL:
+        if not _job_klaar(r) and time.time() - j['start'] < DRV_TTL:
             continue
         fout = ''
-        if r.get('ok') is None:
+        if not _job_klaar(r):
             fout = 'geen antwoord binnen 30 minuten'
         elif 'OK' not in (r.get('output') or ''):
             fout = (r.get('output') or 'geen uitvoer').strip()[-200:]
@@ -1456,7 +1504,15 @@ def _drv_verwerken(tid: str) -> None:
 @api('prt.driver.bewaren')
 def prt_driver_bewaren(c: Ctx, b: dict) -> dict:
     """{driver?}: driverpakket(ten) nu bewaren (gebeurt ook vanzelf na het uitlezen)."""
-    n = _drivers_bewaren(_tid(c), str(b.get('driver') or ''))
+    naam = str(b.get('driver') or '')
+    with _lock:
+        fouten = (_JOBS.get(_tid(c)) or {}).get('drvErr') or {}
+        for k in ([naam] if naam else list(fouten)):   # alleen fouten van deze poging melden
+            fouten.pop(k, None)
+    n = _drivers_bewaren(_tid(c), naam)
+    fouten = (_JOBS.get(_tid(c)) or {}).get('drvErr') or {}
+    if not n and fouten:
+        raise ApiFout('Bewaren is niet gestart. ' + '; '.join(f'{k}: {v}' for k, v in list(fouten.items())[:3]))
     if not n:
         raise ApiFout('Niets te bewaren: de driver is al bewaard, het is een Windows-driver, of geen computer met deze driver staat online.')
     c.L(f"Printerdriver(s) bewaren: {', '.join(n)} (Datto, daarna in SharePoint van Justdata).")
@@ -1519,15 +1575,16 @@ def _uitrol_toepassen(g, tid: str, key: str) -> dict:
         raise ApiFout('Deze printer staat niet (meer) in de uitlezing of is niet op afstand te installeren.')
     heeft = {c['name'] for c in inv['computers'] if key in c['printers']}
     plan = uitrol_plan(_groep_computers(g, regel['groups']), _site_apparaten(site), heeft, regel.get('started') or {}, time.time())
-    gestart, fouten = [], []
-    for d in plan['doen'][:100]:
-        try:
-            lijst = _te_installeren(inv, [key])
-            var = base64.b64encode(json.dumps(lijst).encode('utf-8')).decode()
-            _datto_job(d['uid'], f"Printer installeren: {p['name']} op {d['name']} (uitrol per groep)", r'^printer\s*installeren', 'Printer installeren', {'Printers': var})
-            gestart.append(d['name'])
-        except ApiFout as e:
-            fouten.append(f"{d['name']}: {e}")
+    from .h_omgevingen import reeks
+    var = base64.b64encode(json.dumps(_te_installeren(inv, [key])).encode('utf-8')).decode()
+
+    def start(d: dict) -> str:
+        _datto_job(d['uid'], f"Printer installeren: {p['name']} op {d['name']} (uitrol per groep)", r'^printer\s*installeren', 'Printer installeren', {'Printers': var})
+        return d['name']
+    try:
+        gestart, fouten = reeks(plan['doen'][:100], start, lambda d: d['name'])
+    except ApiFout as e:   # het component ontbreekt
+        gestart, fouten = [], [str(e)]
     if gestart:
         alles = _gedeeld(UITROL)
         t = dict(alles.get(tid) or {})
@@ -1535,7 +1592,8 @@ def _uitrol_toepassen(g, tid: str, key: str) -> dict:
         r['started'] = {**(r.get('started') or {}), **{n: time.time() for n in gestart}}
         t[key] = r
         _gedeeld_zet(UITROL, tid, t)
-    return {'started': gestart, 'already': plan['al'], 'offline': plan['offline'], 'missing': plan['weg'], 'errors': fouten}
+    return {'started': gestart, 'already': plan['al'], 'offline': plan['offline'], 'missing': plan['weg'], 'errors': fouten,
+            'rest': max(0, len(plan['doen']) - 100)}
 
 
 @api('prt.uitrol.lokaal')
@@ -1567,6 +1625,8 @@ def prt_uitrol_lokaal(c: Ctx, b: dict) -> dict:
         delen.append(f"{len(r['already'])} hebben hem al")
     if r['offline']:
         delen.append(f"{len(r['offline'])} offline (komt later vanzelf)")
+    if r.get('rest'):
+        delen.append(f"{r['rest']} volgen vanzelf (elk uur hooguit 100)")
     if r['missing']:
         delen.append(f"{len(r['missing'])} niet in Datto: {', '.join(r['missing'][:5])}")
     if r.get('errors'):

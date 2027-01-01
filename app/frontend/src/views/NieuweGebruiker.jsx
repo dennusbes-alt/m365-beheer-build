@@ -8,9 +8,9 @@ import { clearCache, doorgeven, doorgegeven, getShared, getSkus, getUsers, openT
 import { Btn, Card, Check, CheckList, Field, Loading, Picker, Tabs, genPw, normAlias } from '../ui.jsx';
 import { useProcedure, verderMetProcedure } from '../TelProc.jsx';
 import { beschrijf, naamVolgens, standaard, wijktAf } from '../weergavenaam.js';
-import { MyGlueStap, UitlegVoorstel, useMyGlue } from '../NieuwAfronden.jsx';
+import { HtMelding, MyGlueStap, UitlegVoorstel, htMist, htVul, useHandtekening, useMyGlue } from '../NieuwAfronden.jsx';
 
-const LEEG = { given: '', sur: '', name: '', alias: '', title: '', dept: '', office: '', mobile: '', loc: 'NL', force: true };
+const LEEG = { given: '', sur: '', name: '', alias: '', title: '', dept: '', office: '', mobile: '', phone: '', loc: 'NL', force: true };
 const aliasVan = (g, s) => [normAlias(g || ''), normAlias(s || '')].filter(Boolean).join('.');
 
 // M14: een lijst die niet opgehaald kon worden, met opnieuw proberen
@@ -137,7 +137,9 @@ function Een({ info, props, gemeen, kopieer, reset }) {
   // Vanuit een ticket (Nieuwe gebruiker): naam, functie, mobiel en eventueel hetzelfde tijdelijke wachtwoord als de servergebruiker
   const [vooraf] = useState(() => doorgegeven('nieuweGebruiker', info.tenantId));   // M5: alleen bij deze klant en kort geldig
   const [f, setF] = useState(() => (vooraf ? { ...LEEG, given: vooraf.given || '', sur: vooraf.sur || '', name: [vooraf.given, vooraf.sur].filter(Boolean).join(' '),
-    alias: aliasVan(vooraf.given, vooraf.sur), title: vooraf.title || '', mobile: vooraf.mobile || '' } : LEEG));
+    alias: aliasVan(vooraf.given, vooraf.sur), title: vooraf.title || '', mobile: vooraf.mobile || '', dept: vooraf.dept || '', phone: vooraf.phone || '' } : LEEG));
+  const ht = useHandtekening({ tid: info.tenantId, company: vooraf?.company || info.tenant, ticketId: vooraf?.ticket?.id });
+  useEffect(() => { if (ht) setF((x) => ({ ...x, ...htVul(ht, x) })); }, [ht]);
   const proc = useProcedure(vooraf?.company || info.tenant);   // klant met een vaste procedure: hierna volgt nog een stap
   const vast = proc || (vooraf?.runId ? 'm365' : '');
   const hierna = vast === 'tel' ? 'telefonie' : 'de procedure';
@@ -161,6 +163,8 @@ function Een({ info, props, gemeen, kopieer, reset }) {
     if (!f.given.trim() || !f.sur.trim() || !f.alias.trim()) return toast('Vul voornaam, achternaam en inlognaam in.', 'e');
     if (!/^[a-z0-9._-]+$/i.test(f.alias.trim())) return toast('De inlognaam mag alleen letters, cijfers, punt, streepje en liggend streepje bevatten.', 'e');
     if (pw.length < 8) return toast('Wachtwoord is te kort.', 'e');
+    const mist = htMist(ht?.ht, f);
+    if (mist.length && !await ask(`Deze klant heeft een beheerde e-mailhandtekening. Nog niet ingevuld: ${mist.join(', ')}. Dat staat dan niet in de handtekening van ${f.given.trim()}. Toch aanmaken?`, 'Toch aanmaken', true)) return;
     const upn = f.alias.trim() + '@' + dom;
     if (!await ask(`Gebruiker ${upn} aanmaken?\n\nLicenties: ${gemeen.skus.length}\nGroepen: ${gemeen.groups.length}\nGedeelde postvakken: ${gemeen.shared.length}`, 'Aanmaken')) return;
     const postvak = gemeen.skus.some((id) => ((props.data?.skus || []).find((s) => s.id === id) || {}).mailbox !== false);
@@ -225,7 +229,8 @@ function Een({ info, props, gemeen, kopieer, reset }) {
             <select value={dom} onChange={(e) => setDom(e.target.value)}>{info.domains.map((d) => <option key={d.id}>{d.id}</option>)}</select>
           </div>
           <div className="row"><Field label="Functie" value={f.title} onChange={zet('title')} /><Field label="Afdeling" value={f.dept} onChange={zet('dept')} /></div>
-          <div className="row"><Field label="Kantoorlocatie" value={f.office} onChange={zet('office')} /><Field label="Mobiel" value={f.mobile} onChange={zet('mobile')} /></div>
+          <div className="row"><Field label="Kantoorlocatie" value={f.office} onChange={zet('office')} /><Field label="Mobiel" value={f.mobile} onChange={zet('mobile')} /><Field label="Vast nummer" value={f.phone} onChange={zet('phone')} /></div>
+          <HtMelding d={ht} v={f} />
           <label className="f">Land (gebruikslocatie)</label>
           <select value={f.loc} onChange={(e) => zet('loc')(e.target.value)}>{['NL', 'BE', 'DE', 'FR', 'GB', 'US'].map((l) => <option key={l}>{l}</option>)}</select>
           <label className="f">Tijdelijk wachtwoord</label>
@@ -243,15 +248,15 @@ function Een({ info, props, gemeen, kopieer, reset }) {
 }
 
 // ---------------- Bulk ----------------
-const KOLOMMEN = [['given', 'Voornaam *'], ['sur', 'Achternaam *'], ['alias', 'Inlognaam'], ['title', 'Functie'], ['dept', 'Afdeling'], ['mobile', 'Mobiel']];
-const leegRij = () => ({ given: '', sur: '', alias: '', title: '', dept: '', mobile: '', hand: false });
+const KOLOMMEN = [['given', 'Voornaam *'], ['sur', 'Achternaam *'], ['alias', 'Inlognaam'], ['title', 'Functie'], ['dept', 'Afdeling'], ['mobile', 'Mobiel'], ['phone', 'Vast nummer']];
+const leegRij = () => ({ given: '', sur: '', alias: '', title: '', dept: '', mobile: '', phone: '', hand: false });
 
 function Plakken({ close }) {
   const [t, setT] = useState('');
   return (
     <>
       <h3>Plakken uit Excel of CSV</h3>
-      <p className="hint" style={{ marginTop: 0 }}>Eén gebruiker per regel. Kolommen (gescheiden door tab, puntkomma of komma): <b>voornaam, achternaam, functie, afdeling, mobiel, inlognaam</b>.
+      <p className="hint" style={{ marginTop: 0 }}>Eén gebruiker per regel. Kolommen (gescheiden door tab, puntkomma of komma): <b>voornaam, achternaam, functie, afdeling, mobiel, inlognaam, vast nummer</b>.
         Alleen voornaam en achternaam zijn verplicht. Een kopregel wordt herkend en overgeslagen.</p>
       <textarea rows={10} value={t} onChange={(e) => setT(e.target.value)} placeholder={'Jan\tJansen\tMonteur\tWerkplaats\t0612345678\nPetra\tde Vries\tAdministratie'} autoFocus />
       <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn><Btn v="p" disabled={!t.trim()} onClick={() => close(t)}>Toevoegen</Btn></div>
@@ -261,6 +266,7 @@ function Plakken({ close }) {
 
 function Bulk({ info, props, gemeen, kopieer }) {
   const vast = useProcedure(info.tenant);
+  const ht = useHandtekening({ tid: info.tenantId, company: info.tenant });
   const [rijen, setRijen] = useState([leegRij(), leegRij(), leegRij()]);
   const [std, setStd] = useState(null);
   useEffect(() => { getUsers().then((u) => setStd(standaard(u))).catch(() => {}); }, []);
@@ -280,7 +286,7 @@ function Bulk({ info, props, gemeen, kopieer }) {
     if (!t) return;
     const nieuw = t.split(/\r?\n/).map((l) => l.split(/\t|;|,/).map((x) => x.trim())).filter((c) => c[0] || c[1])
       .filter((c, i) => !(i === 0 && /voornaam|first/i.test(c[0])))
-      .map((c) => ({ given: c[0] || '', sur: c[1] || '', title: c[2] || '', dept: c[3] || '', mobile: c[4] || '', alias: c[5] || aliasVan(c[0], c[1]), hand: !!c[5] }));
+      .map((c) => ({ given: c[0] || '', sur: c[1] || '', title: c[2] || '', dept: c[3] || '', mobile: c[4] || '', alias: c[5] || aliasVan(c[0], c[1]), phone: c[6] || '', hand: !!c[5] }));
     setRijen((rs) => [...rs.filter((r) => r.given || r.sur), ...nieuw]);
     toast(`${nieuw.length} regel(s) toegevoegd.`, 'g');
   };
@@ -291,10 +297,12 @@ function Bulk({ info, props, gemeen, kopieer }) {
     if (fout) return toast(`Ongeldige inlognaam: ${fout.alias}`, 'e');
     const dubbel = geldig.map((r) => r.alias.toLowerCase()).find((a, i, l) => l.indexOf(a) !== i);
     if (dubbel) return toast(`Inlognaam komt twee keer voor: ${dubbel}`, 'e');
+    const mist = [...new Set(geldig.flatMap((r) => htMist(ht?.ht, { ...r, title: r.title || algemeen.title, dept: r.dept || algemeen.dept })))];
+    if (mist.length && !await ask(`Deze klant heeft een beheerde e-mailhandtekening. Niet bij iedereen ingevuld: ${mist.join(', ')}. Dat staat dan niet in de handtekening. Toch doorgaan?`, 'Toch doorgaan', true)) return;
     if (!await ask(`${geldig.length} gebruiker(s) aanmaken in ${info.tenant}?\n\nDomein: ${dom}\nLicenties: ${gemeen.skus.length}\nGroepen: ${gemeen.groups.length}\nGedeelde postvakken: ${gemeen.shared.length}\n\nIeder krijgt een eigen willekeurig wachtwoord; na afloop kun je die exporteren.`, 'Aanmaken')) return;
     const rows = geldig.map((r) => ({
       ...gemeen, given: r.given.trim(), sur: r.sur.trim(), name: naamVolgens(std, r.given.trim(), r.sur.trim()), alias: r.alias.trim(), domain: dom,
-      title: r.title || algemeen.title, dept: r.dept || algemeen.dept, office: algemeen.office, mobile: r.mobile, loc, force,
+      title: r.title || algemeen.title, dept: r.dept || algemeen.dept, office: algemeen.office, mobile: r.mobile, phone: r.phone, loc, force,
     }));
     const k = await toonKlus(await act('users.bulkcreate', { rows }, { msg: 'Starten...' }),
       { kolommen: [['upn', 'Account'], ['password', 'Wachtwoord']], csv: 'nieuwe-gebruikers.csv' });
@@ -304,6 +312,7 @@ function Bulk({ info, props, gemeen, kopieer }) {
     <div className="cols2" style={{ gridTemplateColumns: 'minmax(0, 1.5fr) minmax(320px, 1fr)' }}>
       <div>
         {vast && <Msg kind="warn"><b>Maak medewerkers bij deze klant een voor een aan, vanuit hun ticket.</b> Bij iedere medewerker hoort een vaste procedure. Alleen via het ticket leidt de app je door beide onderdelen.</Msg>}
+        {ht?.ht && <Msg kind="info"><b>Deze klant heeft een beheerde e-mailhandtekening.</b> Vul ook functie en telefoonnummers in; die komen in de handtekening.</Msg>}
         <Card title={`Gebruikers (${geldig.length})`} icon={UsersRound}
           right={<div className="btns"><Btn s icon={ClipboardPaste} onClick={plak}>Plakken uit Excel</Btn><Btn s icon={Copy} onClick={() => kopieer(null)}>Kopiëren van medewerker</Btn></div>}>
           <div style={{ overflowX: 'auto' }}>

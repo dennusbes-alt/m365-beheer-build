@@ -7,6 +7,8 @@ import { Btn, Leeg } from './ui.jsx';
 const WAT = {
   aangevraagd: 'Aangevraagd', besteld: 'Besteld', terug: 'Terug naar te bestellen', verwerkt: 'Uit een document verwerkt', levering: 'Levering',
   binnen: 'Binnen gemeld', deellevering: 'Deellevering', gekoppeld: 'Gekoppeld', ongedaan: 'Ongedaan gemaakt', notitie: 'Notitie',
+  akkoord: 'Klant akkoord', geleverd: 'Geleverd', gewijzigd: 'Gewijzigd', afwijking: 'Afwijking', opgelost: 'Opgelost', geannuleerd: 'Geannuleerd',
+  retour: 'Retour', beschadigd: 'Beschadigd',
 };
 const tijd = (s) => (s ? `${String(s).slice(8, 10)}-${String(s).slice(5, 7)}-${String(s).slice(0, 4)} ${String(s).slice(11, 16)}`.trim() : '');
 

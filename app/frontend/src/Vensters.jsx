@@ -60,7 +60,7 @@ function Frame({ v, voor, z, onFocus, onStand, onGeo, onMin, onClose, children }
   const stijl = v.stand === 'vrij' ? { left: g.x, top: g.y, width: g.w, height: g.h, zIndex: z } : { zIndex: z };
   const K = ({ s, I, t }) => <button type="button" className={v.stand === s ? 'on' : ''} onClick={() => onStand(s)} title={t}><I size={14} /></button>;
   return (
-    <div className={`vframe ${v.stand}${voor ? ' voor' : ''}`} style={stijl} onPointerDownCapture={onFocus}>
+    <div data-soort={v.soort} className={`vframe ${v.stand}${voor ? ' voor' : ''}`} style={stijl} onPointerDownCapture={onFocus}>
       <div className="vf-balk" onPointerDown={(e) => sleep(e, 'move')} onDoubleClick={(e) => { if (!e.target.closest('button')) onStand(v.stand === 'max' ? (v.vorige && v.vorige !== 'max' && v.vorige !== 'min' ? v.vorige : 'vrij') : 'max'); }}
         title={v.stand === 'vrij' ? 'Verslepen om te verplaatsen; dubbelklik = maximaliseren' : 'Dubbelklik = maximaliseren / terugzetten'}>
         <span className="vf-titel">{icoon(v.soort)}<span>{naam(v)}</span></span>

@@ -2,7 +2,7 @@
 // Het bericht staat al klaar; de medewerker kijkt het na. Gaat de e-mail niet, dan wordt er ook niets geboekt of afgerond.
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Mail, RefreshCw } from 'lucide-react';
-import { act, api } from './api.js';
+import { api } from './api.js';
 import { EindKeuze } from './Autotask.jsx';
 import { MailNaar, useTicketContact } from './Contact.jsx';
 import { klokGeboekt } from './Klok.jsx';
@@ -12,6 +12,7 @@ import Schrijfhulp from './Schrijfhulp.jsx';
 import { TijdErbij, standaardTijd } from './TijdErbij.jsx';
 import { WijzigingInvoer, wijzigingOk, wijzigingVelden } from './Wijzigingen.jsx';
 import { Btn, Loading } from './ui.jsx';
+import { GeenTijdReden, geenTijdOk, metToch } from './Afsluiten.jsx';
 
 export default function ProcKlaar({ t, naarRun, dicht }) {
   const [d, setD] = useState(null);
@@ -24,6 +25,7 @@ export default function ProcKlaar({ t, naarRun, dicht }) {
   const [wijz, setWijz] = useState(null);
   const [niveau, setNiveau] = useState('');
   const [buiten, setBuiten] = useState(false);
+  const [reden, setReden] = useState('');
   const [fout, setFout] = useState('');
   const [bezig, setBezig] = useState(false);
   const laad = () => api('tel.proc.klaar', { ticketId: t.id }, { quiet: true }).then((r) => {
@@ -39,10 +41,10 @@ export default function ProcKlaar({ t, naarRun, dicht }) {
   const vast = d.wijzigingen > 0;   // de licentie of telefonie staat al bij de maandwijzigingen: niet nog een keer vragen
   const zelf = mailen && naar?.email && d.uitAdressen.includes(naar.email.toLowerCase());
   const mist = mailen && !naar?.email ? 'Kies eerst naar wie de e-mail gaat.' : mailen && bericht.trim().length < 5 ? 'Het bericht aan de klant is nog leeg.'
-    : gedaan.trim().length < 5 ? 'Vul in wat er is gedaan.' : eind === 'invoice' && !vast && !wijzigingOk(wijz) ? 'Vul in welke licentie of telefonie erbij of eraf ging.' : '';
+    : gedaan.trim().length < 5 ? 'Vul in wat er is gedaan.' : !geenTijdOk(min, reden) ? 'Kies waarom er geen tijd bij hoort.' : eind === 'invoice' && !vast && !wijzigingOk(wijz) ? 'Vul in welke licentie of telefonie erbij of eraf ging.' : '';
   const klaar = async () => {
     setBezig(true); setFout('');
-    const r = await act('tel.proc.klaar.afronden', { ticketId: t.id, bericht: mailen ? bericht.trim() : '', gedaan: gedaan.trim(), minutes: +min || 0, end: eind, niveau: niveau || null, outside: buiten,
+    const r = await metToch('tel.proc.klaar.afronden', { ticketId: t.id, reden, bericht: mailen ? bericht.trim() : '', gedaan: gedaan.trim(), minutes: +min || 0, end: eind, niveau: niveau || null, outside: buiten,
       changes: eind === 'invoice' ? wijzigingVelden(wijz) : [] }, { msg: 'Ticket afronden in Autotask...' });
     setBezig(false);
     if (!r) return;
@@ -65,7 +67,7 @@ export default function ProcKlaar({ t, naarRun, dicht }) {
       </div>}
       <label className="f" htmlFor="pkl-gedaan">Wat is er gedaan (tijdregel en oplossing)</label>
       <textarea id="pkl-gedaan" rows={3} value={gedaan} onChange={(e) => setGedaan(e.target.value)} />
-      <div className="pkl-rij"><TijdErbij t={t} value={min} onChange={setMin} label="Tijd boeken" /></div>
+      <div className="pkl-rij"><TijdErbij t={t} value={min} onChange={setMin} label="Tijd boeken" /><GeenTijdReden min={min} value={reden} onChange={setReden} /></div>
       {+min > 0 && <div className="pkl-rij"><NiveauKeuze value={niveau} onChange={setNiveau} uitleg={false} /><BuitenContract value={buiten} onChange={setBuiten} /></div>}
       <label className="f">Ticket afronden als</label>
       <EindKeuze value={eind} onChange={setEind} />

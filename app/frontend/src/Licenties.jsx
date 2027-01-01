@@ -444,6 +444,7 @@ function AfrondenKeuze({ x, close, force = false }) {
   const [note, setNote] = useState('');
   const [extra, setExtra] = useState([]);          // Kaseya per gebruiker
   const [overig, setOverig] = useState(false);      // ook niet-gekoppelde Autotask-diensten tonen
+  const rest = x.contractOpen || [];                // vorige keer deels gelukt: alleen wat er nog op het contract moet
   const teken = x.qty > 0 ? 1 : -1;
   const laad = (c) => api('lic.opties', { companyId: x.companyId, contractId: c && c !== 'nieuw-tm' ? c : null, requestId: x.id, product: x.product }, { quiet: true }).then((r) => {
     setO(r);
@@ -454,6 +455,13 @@ function AfrondenKeuze({ x, close, force = false }) {
     const opB = (r.onContract.bundles || [])[0];
     if (x.newUser && x.qty > 0 && opB) { setPakket(String(opB.id)); setPQty(1); } else { setPakket(''); setPQty(0); }
     setExtra(x.newUser && x.qty > 0 ? (r.extraOptions || []).filter((y) => y.kind === 'service').map((y) => String(y.id)) : []);
+    if (rest.length) {
+      const b = rest.find((y) => y.kind === 'bundle');
+      const groepVan = (id) => licentieGroepen([...r.onContract.services, ...r.services]).find((g) => g.terms.some((t) => String(t.id) === String(id)))?.key || '';
+      setPakket(b ? String(b.itemId) : ''); setPQty(b ? b.qty : 0); setExtra([]);
+      setLics(rest.filter((y) => y.kind !== 'bundle').map((y) => (y.newService ? { dienst: 'nieuw', groep: '', qty: y.qty, nieuw: { name: '', price: '', cost: '', ...y.newService } }
+        : { dienst: String(y.itemId), groep: groepVan(y.itemId), qty: y.qty, nieuw: { name: '', price: '', cost: '' } })));
+    }
   }).catch((err) => setO({ error: err.message }));
   useEffect(() => { laad(null); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!o) return <Loading text="Contract en diensten ophalen uit Autotask..." />;
@@ -504,6 +512,7 @@ function AfrondenKeuze({ x, close, force = false }) {
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><CheckCircle2 size={18} />Licentie besteld: afronden</h3>
       <div className="hint" style={{ marginTop: 0 }}>{wat(x)} voor <b>{x.company}</b>{x.ticketNumber ? ` · ticket ${x.ticketNumber}` : ''} · aangevraagd door {x.by}</div>
+      {rest.length > 0 && <Msg kind="warn">De vorige keer lukte niet alles. Al gedaan: {(x.contractDeels || []).join(' ')} Hieronder staat alleen wat er nog op het contract moet.</Msg>}
 
       <label className="f">Contract</label>
       <select value={cid || ''} onChange={(ev) => { const v = ev.target.value === 'nieuw-tm' ? 'nieuw-tm' : +ev.target.value; setO(null); laad(v); }}>
@@ -563,7 +572,7 @@ function AfrondenKeuze({ x, close, force = false }) {
       <input value={note} onChange={(ev) => setNote(ev.target.value)} placeholder="Bijv. besteld met jaarcontract" style={{ width: '100%' }} />
       <div className="hint">{items.length ? '' : 'Geen contractwijziging. '}Afronden: notitie op het ticket op jouw naam, het ticket gaat verder en {x.by} krijgt een melding.</div>
       <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
-        <button className="btn p" disabled={!kan} onClick={() => close({ id: x.id, contractId: items.length ? cid : null, qty: x.qty, items, note: note.trim(), ...(force ? { forceContract: true } : {}) })}>Afronden</button></div>
+        <button className="btn p" disabled={!kan} onClick={() => close({ id: x.id, contractId: items.length ? cid : null, qty: x.qty, items: items.map(({ price, ...y }) => y), note: note.trim(), ...(force ? { forceContract: true } : {}) })}>Afronden</button></div>
     </>);
 }
 
@@ -576,7 +585,8 @@ function Rij({ x, d, laad, focus }) {
     const r = await openModal((close) => (isTel(x) ? <TelefonieAfronden x={x} close={close} /> : <Afronden x={x} close={close} />), { wide: true });
     if (!r) return;
     const y = await act('lic.afronden', r, { msg: 'Contract aanpassen en afronden...' });
-    if (y) { toast(`Afgerond.${y.resumed ? ` Ticket hervat (${y.resumed}).` : ''}`, 'g'); laad(); }
+    if (y) toast(`Afgerond.${y.resumed ? ` Ticket hervat (${y.resumed}).` : ''}`, 'g');
+    laad(true);   // ook na een fout: de aanvraag kan deels op het contract staan
   };
   const lopend = x.subscription?.source === 'pax8' && x.subscription.key;   // v2.135: gaat over een abonnement dat al loopt
   const ref = { ticketId: x.ticketId || null, ticketNumber: x.ticketNumber || '', requestId: x.id };

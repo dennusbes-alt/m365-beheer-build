@@ -59,11 +59,33 @@ def _bewaar(d: dict) -> None:
     GEDEELD.schrijf_raw('bullphish', json.dumps(d))
 
 
+def _vers() -> dict:
+    """De instellingen om te wijzigen. Beschadigd = niets wijzigen (anders vallen de klantkoppelingen weg)."""
+    try:
+        d = json.loads(GEDEELD.lees_raw('bullphish', 0) or '{}')
+        if isinstance(d, dict):
+            return d
+    except ValueError:
+        pass
+    raise ApiFout('De BullPhish-instellingen in de gedeelde opslag zijn beschadigd en kunnen niet gelezen worden. Er is niets gewijzigd.')
+
+
 # ---------------------------------------------------------------- CSV lezen
+NIET = re.compile(r"\b(?:not|no|never|did not|didn't|has not|hasn't)\s+(?:yet\s+)?(?:been\s+)?(?:(?:data|email|e-mail|mail|link|links|training)\s+)?[a-z]+")
+
+
 def _status(waarde: str, soort: str) -> str:
     w = waarde.strip().lower()
     if not w or w in ('-', 'n/a', 'na'):
         return ''
+    # Ontkenningen eerst: 'Not Completed' is niet voltooid en 'Not Started' is niet gestart
+    ontkend = ' '.join(NIET.findall(w))
+    w = re.sub(r'\b(?:incomplete|unopened|unread)\b', ' ', NIET.sub(' ', w))
+    if soort == 'training':
+        if 'pass' in ontkend:
+            return 'failed'
+        if ('complet' in ontkend or 'finish' in ontkend or 'incomplete' in waarde.lower()) and not any(x in w for x in ('failed', 'completed', 'passed')):
+            return 'started'   # wel toegewezen, niet voltooid
     for k, _, woorden in (PHISH if soort == 'phishing' else TRAIN):
         if any(x in w for x in woorden):
             return k
@@ -266,16 +288,30 @@ def _berichten(mbx: str, dagen: int) -> list[dict]:
 
 
 def _rapporten(vers: bool = False) -> list[dict]:
-    """Alle gebruikersrapporten uit de mailbox (nieuwste eerst), per bericht onthouden."""
-    from .h_importexport import herken
+    """Alle gebruikersrapporten: ingelezen exports en de mailbox (nieuwste eerst). Is de mailbox niet te lezen, dan wat er wel is;
+    de reden staat in _CACHE['mailfout'] (getoond in het scherm) en wordt na een minuut opnieuw geprobeerd."""
     inst = _instellingen()
     item = _CACHE.get('rapporten')
-    if item and not vers and time.time() - item[0] < 900:
+    if item and not vers and time.time() - item[0] < (60 if _CACHE.get('mailfout') else 900):
         return item[1]
     uit = _ingelezen()
-    if not inst['mailbox'] and not uit:
-        raise ApiFout('Nog geen BullPhish-rapporten: stel de mailbox in (Instellingen > Dark Web ID en BullPhish ID) of lees exports in.')
-    for m in (_berichten(inst['mailbox'], inst['days']) if inst['mailbox'] else []):
+    fout = ''
+    if inst['mailbox']:
+        try:
+            _uit_mailbox(inst, uit)
+        except ApiFout as e:
+            log.info('BullPhish: mailbox niet gelezen: %s', e)
+            fout = str(e)
+    uit.sort(key=lambda r: r['received'], reverse=True)
+    _CACHE['mailfout'] = fout
+    _CACHE['rapporten'] = (time.time(), uit)
+    return uit
+
+
+def _uit_mailbox(inst: dict, uit: list[dict]) -> None:
+    """Rapporten uit de mailbox aan uit toevoegen, per bericht onthouden."""
+    from .h_importexport import herken
+    for m in _berichten(inst['mailbox'], inst['days']):
         if m['id'] not in _BERICHT:
             lijst = []
             try:
@@ -302,9 +338,6 @@ def _rapporten(vers: bool = False) -> list[dict]:
             _BERICHT[m['id']] = lijst
         for r in _BERICHT[m['id']]:
             uit.append({**r, 'received': str(m.get('receivedDateTime') or '')[:16].replace('T', ' '), 'subject': m.get('subject') or '', 'messageId': m['id']})
-    uit.sort(key=lambda r: r['received'], reverse=True)
-    _CACHE['rapporten'] = (time.time(), uit)
-    return uit
 
 
 def _ingelezen() -> list[dict]:
@@ -316,11 +349,12 @@ def _ingelezen() -> list[dict]:
             r = {k: v for k, v in r.items() if k != '_secties'}
             doms = Counter(u['email'].split('@')[1] for u in r['users'])
             dom = doms.most_common(1)[0][0] if doms else 'org:' + d['key']
-            per = r.get('period') or {}
+            per = r.get('period') if isinstance(r.get('period'), dict) else {}
+            tot = _iso(per.get('to')) or _iso(d.get('importedAt'))
             uit.append({**r, 'file': 'export', 'domain': dom, 'domains': [x for x, _ in doms.most_common(5)], 'orgHint': d['org'],
                         'companyId': d.get('companyId'), 'company': d.get('company') or '', 'imported': True,
-                        'received': (per.get('to') or d.get('importedAt', '')[:10]) + ' 23:59',
-                        'subject': f"Export {per.get('from', '')} t/m {per.get('to', '')}", 'messageId': 'export:' + d['key']})
+                        'received': f'{tot} 23:59' if tot else '',
+                        'subject': f"Export {per.get('from') or '?'} t/m {per.get('to') or '?'}" if per else 'Export', 'messageId': 'export:' + d['key']})
     return uit
 
 
@@ -366,9 +400,18 @@ def _per_klant(c: Ctx, vers: bool = False) -> dict:
     return uit
 
 
+def _iso(w) -> str:
+    """'jjjj-mm-dd' of leeg als het geen geldige datum is."""
+    try:
+        return datetime.strptime(str(w or '')[:10], '%Y-%m-%d').strftime('%Y-%m-%d')
+    except ValueError:
+        return ''
+
+
 def _rij(k: dict) -> dict:
     t = k['latest']['totals']
-    oud = (datetime.now() - datetime.strptime(k['latest']['received'][:10], '%Y-%m-%d')).days if k['latest']['received'] else None
+    dag = _iso(k['latest']['received'])
+    oud = (datetime.now() - datetime.strptime(dag, '%Y-%m-%d')).days if dag else None
     return {'key': k['key'], 'name': k['name'], 'tid': k['tid'], 'companyId': k['companyId'], 'manual': k['manual'], 'received': k['latest']['received'],
             'ageDays': oud, 'domain': k['latest']['domain'], **t, 'lastTraining': (k['latest']['training'] or [{}])[0].get('date', ''),
             'lastPhishing': (k['latest']['phishing'] or [{}])[0].get('date', ''), 'trend': k['history'], 'imported': bool(k['latest'].get('imported')),
@@ -395,7 +438,8 @@ def bp_status(c: Ctx, b: dict) -> dict:
         ingelezen = len(alle('bullphish'))
     except Exception:  # noqa: BLE001
         ingelezen = 0
-    return {'mailbox': inst['mailbox'], 'configured': bool(inst['mailbox']) or ingelezen > 0, 'imports': ingelezen,
+    gereed = bool(inst['mailbox']) or ingelezen > 0
+    return {'mailbox': inst['mailbox'], 'configured': gereed, 'problem': '' if gereed else GEDEELD.fout, 'imports': ingelezen,
             'canImport': is_beheerder(c.staat) or is_directie(c.staat), 'mailRead': 'Mail.Read' in rollen or 'Mail.ReadWrite' in rollen,
             'admin': is_beheerder(c.staat), 'directie': is_directie(c.staat), 'days': inst['days']}
 
@@ -407,10 +451,11 @@ def bp_instellingen_set(c: Ctx, b: dict) -> dict:
     mbx = str(b.get('mailbox') or '').strip().lower()
     if mbx and not ADRES.match(mbx):
         raise ApiFout('Ongeldig e-mailadres.')
-    d = json.loads(GEDEELD.lees_raw('bullphish', 0) or '{}')
-    d['mailbox'] = mbx
-    d['days'] = max(30, min(int(b.get('days') or d.get('days') or 180), 730))
-    _bewaar(d)
+    with _lock:
+        d = _vers()
+        d['mailbox'] = mbx
+        d['days'] = max(30, min(int(b.get('days') or d.get('days') or 180), 730))
+        _bewaar(d)
     _CACHE.clear()
     c.L(f'BullPhish ID: rapporten lezen uit {mbx or "(geen mailbox)"}.')
     return {'mailbox': mbx}
@@ -420,6 +465,10 @@ def bp_instellingen_set(c: Ctx, b: dict) -> dict:
 def bp_test(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     r = _rapporten(True)
+    if _CACHE.get('mailfout'):
+        raise ApiFout(_CACHE['mailfout'])
+    if not r and not _instellingen()['mailbox']:
+        raise ApiFout('Nog geen BullPhish-rapporten: stel de mailbox in (Instellingen > Dark Web ID en BullPhish ID) of lees exports in.')
     return {'reports': len(r), 'customers': len({x['domain'] for x in r}), 'last': max((x['received'] for x in r), default='')}
 
 
@@ -431,7 +480,11 @@ def bp_overzicht(c: Ctx, b: dict) -> dict:
     rijen = sorted((_rij(k) for k in per.values()), key=lambda r: r['name'].lower())
     som = lambda k: sum(r[k] or 0 for r in rijen)  # noqa: E731
     from .h_bpcampagne import per_klant as plannen
-    pl = plannen(c)
+    planfout = ''
+    try:
+        pl = plannen(c)
+    except ApiFout as e:   # de rapporten zijn er wel: die gewoon tonen, met de reden waarom de planning ontbreekt
+        pl, planfout = {}, str(e)
     for r in rijen:   # campagneplanning per klant: eerstvolgende ronde en wat nog in BullPhish moet worden ingericht
         p = pl.pop(r['key'], [])
         r['plans'] = len(p)
@@ -440,7 +493,7 @@ def bp_overzicht(c: Ctx, b: dict) -> dict:
     alleen = [{'key': k, 'name': p[0].get('company') or k, 'domain': k, 'companyId': p[0].get('companyId'), 'tid': p[0].get('tid') or '', 'plans': len(p),
                'nextPlan': min(((x['next'], x['name'], x['kind']) for x in p if x['next'] and x.get('active', True)), default=None), 'setupDue': sum(len(x['setupDue']) for x in p)}
               for k, p in pl.items() if k]
-    return {'customers': rijen, 'planOnly': alleen, 'at': datetime.now().strftime('%H:%M'),
+    return {'customers': rijen, 'planOnly': alleen, 'at': datetime.now().strftime('%H:%M'), 'error': _CACHE.get('mailfout') or planfout,
             'totals': {'customers': len(rijen), 'users': som('users'), 'trainingUsers': som('trainingUsers'), 'anyCompleted': som('anyCompleted'),
                        'fullyTrained': som('fullyTrained'), 'neverStarted': som('neverStarted'), 'phishSent': som('phishSent'),
                        'phishClicked': som('phishClicked'), 'phishSubmitted': som('phishSubmitted'), 'riskUsers': som('riskUsers'),
@@ -463,8 +516,10 @@ def bp_koppel(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     if not (is_directie(c.staat) or is_beheerder(c.staat)):
         raise ApiFout('Alleen de directie kan klanten koppelen.')
+    if not str(b.get('key') or ''):
+        raise ApiFout('Kies de klant uit de rapporten.')
     with _lock:
-        d = json.loads(GEDEELD.lees_raw('bullphish', 0) or '{}')
+        d = _vers()
         kaart = d.setdefault('map', {})
         w = {k: b.get(k) for k in ('name', 'tid', 'companyId') if b.get(k) not in (None, '')}
         if w:

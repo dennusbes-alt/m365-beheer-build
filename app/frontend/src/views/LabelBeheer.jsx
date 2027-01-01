@@ -50,7 +50,7 @@ function LabelVenster({ x, d, close }) {
           {d.policies.map((p) => <option key={p.name} value={p.name}>In labelbeleid '{p.name}'</option>)}
         </select></>}
       {!x && !d.policies.length && <div className="hint">Er is nog geen labelbeleid: maak er hierna een, anders zien de medewerkers dit label niet.</div>}
-      {uit && <Msg kind="warn"><b>Opgeslagen, maar niet alles is overgenomen.</b> {uit.text}</Msg>}
+      {uit && <Msg kind="warn"><b>{uit.ok ? 'Opgeslagen, maar niet alles is overgenomen.' : 'Niet opgeslagen.'}</b> {uit.text}</Msg>}
       <div className="foot">
         <button className="btn" onClick={() => close(uit ? true : undefined)}>{uit ? 'Sluiten' : 'Annuleren'}</button>
         {!uit && <button className="btn p" disabled={bezig || !lab.name.trim() || (mk !== 'geen' && !mt.trim())} onClick={opslaan}>{x ? 'Opslaan in Microsoft 365' : 'Aanmaken in Microsoft 365'}</button>}

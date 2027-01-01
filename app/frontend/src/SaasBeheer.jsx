@@ -88,7 +88,7 @@ function Klant({ sid, terug, tenants, kanBeleid }) {
     const uit = doen.length;
     if (!await ask(`${namen.length} wijziging(en) in Datto SaaS Protection uitvoeren?\n\n${namen.slice(0, 12).map((r) => `${doen.includes(r) ? leaverActie(r) : 'beschermen'}: ${r.address || r.name}`).join('\n')}${namen.length > 12 ? `\n... en ${namen.length - 12} meer` : ''}${alleenMelden.length ? `\n\nAlleen gemeld, wordt niet gewijzigd: ${alleenMelden.slice(0, 6).map((r) => r.address || r.name).join(', ')}${alleenMelden.length > 6 ? ` en ${alleenMelden.length - 6} meer` : ''}.` : ''}${uit && pol.bijLeaver === 'stoppen' ? '\n\nLet op: bij "uit de back-up" wist Datto de bestaande back-ups na 30 dagen.' : ''}`, 'Uitvoeren', uit > 0 && pol.bijLeaver === 'stoppen')) return;
     const r = await act('bk.saasbeleid.toepassen', { sid, keys: keys || undefined, force: !!force }, { msg: 'Wijzigen in Datto...' });
-    if (r) { toast(r.done.length ? r.done.join('; ') : 'Niets gewijzigd.', 'g'); if (r.held?.length) toast(r.held.join('; '), 'o'); setKies([]); setA(null); laad(true); }
+    if (r) { if (r.done.length || !r.errors?.length) toast(r.done.length ? r.done.join('; ') : 'Niets gewijzigd.', r.done.length ? 'g' : 'o'); if (r.errors?.length) toast(`Niet gelukt: ${r.errors.join('; ')}`, 'e'); if (r.held?.length) toast(r.held.join('; '), 'o'); setKies([]); setA(null); laad(true); }
   };
   const teDoen = p.beschermen.length + (a.licensesRead && a.tid ? p.leaver.filter((r) => leaverActie(r)).length : 0);   // D14: wat er echt gebeurt
   return (<>

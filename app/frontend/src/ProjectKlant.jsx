@@ -265,7 +265,7 @@ export function TaakInfo({ projectId, t, close }) {
     const x = await act('pr.taakinfo', { projectId, taskId: t.id, text: tekst.trim() }, { msg: 'Vastleggen...' });
     if (x) { setItems(x.items); setTekst(''); toast('Vastgelegd. Gaat binnen enkele minuten mee naar IT Glue (projectdocumentatie).', 'g'); }
   };
-  const weg = async (i) => { const x = await act('pr.taakinfo.weg', { projectId, taskId: t.id, index: i }, { msg: 'Verwijderen...' }); if (x) setItems(x.items); };
+  const weg = async (i) => { const x = await act('pr.taakinfo.weg', { projectId, taskId: t.id, index: i, text: items[i]?.text }, { msg: 'Verwijderen...' }); if (x) setItems(x.items); };
   return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><NotebookPen size={18} />Informatie vastleggen</h3>

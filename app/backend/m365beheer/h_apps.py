@@ -97,7 +97,9 @@ def _res(c: Ctx, appid: str = '', spid: str = '') -> dict | None:
             sp = l[0] if l else None
         else:
             sp = c.g.get(f'/servicePrincipals/{spid}?{sel}')
-    except ApiFout:
+    except ApiFout as e:
+        if e.status != 404:   # haperde even: niet onthouden, anders heet deze API tot het afsluiten 'niet gevonden'
+            return None
         sp = None
     x = None
     if sp:
@@ -679,6 +681,21 @@ def apps_sp_save(c: Ctx, b: dict) -> dict:
     return {}
 
 
+def _per_stuk(ids, fn, weg_is_goed: bool = True) -> tuple[int, list[str]]:
+    """Elk onderdeel apart: een weigering houdt de rest niet tegen, en wat al weg is (404, bijv. na een time-out nog een keer) telt als gelukt."""
+    n, f = 0, []
+    for x in ids or []:
+        try:
+            fn(x)
+            n += 1
+        except ApiFout as e:
+            if e.status == 404 and weg_is_goed:
+                n += 1
+            else:
+                f.append(str(e)[:150])
+    return n, f
+
+
 @api('apps.sp.assign')
 def apps_sp_assign(c: Ctx, b: dict) -> dict:
     """{id, principals: [ids], roleId?}: gebruikers of groepen toegang geven tot de app."""
@@ -690,7 +707,14 @@ def apps_sp_assign(c: Ctx, b: dict) -> dict:
             _a(c, lambda pid=pid: c.g.post(f'/servicePrincipals/{sid}/appRoleAssignedTo', {'principalId': pid, 'resourceId': sid, 'appRoleId': rol}))
             n += 1
         except ApiFout as e:
-            f.append(str(e)[:150])
+            if 'already exists' in str(e).lower():   # stond er al (bijv. na een time-out nog een keer geklikt)
+                n += 1
+            elif 'not found on application' in str(e).lower():
+                f.append('Deze app heeft eigen rollen: kies bij "Met rol" een rol van de app in plaats van Standaardtoegang.')
+            else:
+                f.append(str(e)[:150])
+    if f and not n:
+        raise ApiFout('Niet toegewezen: ' + ' '.join(dict.fromkeys(f)))
     c.L(f"Enterprise-app '{b.get('label') or sid}': {n} gebruiker(s)/groep(en) toegewezen" + (f' ({len(f)} niet gelukt)' if f else '') + '.')
     return {'n': n, 'failed': f}
 
@@ -698,9 +722,10 @@ def apps_sp_assign(c: Ctx, b: dict) -> dict:
 @api('apps.sp.unassign')
 def apps_sp_unassign(c: Ctx, b: dict) -> dict:
     sid = str(b.get('id') or '')
-    for x in b.get('ids') or []:
-        _a(c, lambda x=x: c.g.delete(f'/servicePrincipals/{sid}/appRoleAssignedTo/{x}'))
-    c.L(f"Enterprise-app '{b.get('label') or sid}': {len(b.get('ids') or [])} toewijzing(en) verwijderd.")
+    n, f = _per_stuk(b.get('ids'), lambda x: _a(c, lambda: c.g.delete(f'/servicePrincipals/{sid}/appRoleAssignedTo/{x}')))
+    c.L(f"Enterprise-app '{b.get('label') or sid}': {n} toewijzing(en) verwijderd" + (f' ({len(f)} niet gelukt)' if f else '') + '.')
+    if f:
+        raise ApiFout(f'{n} toewijzing(en) verwijderd, {len(f)} niet: {f[0]}')
     return {}
 
 
@@ -769,14 +794,15 @@ def apps_deleted(c: Ctx, b: dict) -> dict:
 @api('apps.deleted.action')
 def apps_deleted_action(c: Ctx, b: dict) -> dict:
     """{ids, action: terugzetten|definitief}"""
-    n = 0
-    for x in b.get('ids') or []:
-        if b.get('action') == 'terugzetten':
-            _a(c, lambda x=x: c.g.post(f'/directory/deletedItems/{x}/restore', {}))
-        else:
-            _a(c, lambda x=x: c.g.delete(f'/directory/deletedItems/{x}'))
-        n += 1
-    c.L(f"Verwijderde app-registraties {'teruggezet' if b.get('action') == 'terugzetten' else 'definitief verwijderd'}: {n}.")
+    actie = b.get('action')
+    if actie not in ('terugzetten', 'definitief'):   # nooit definitief verwijderen omdat een keuze ontbreekt
+        raise ApiFout('Kies terugzetten of definitief verwijderen.')
+    n, f = _per_stuk(b.get('ids'), lambda x: _a(c, lambda: c.g.post(f'/directory/deletedItems/{x}/restore', {}) if actie == 'terugzetten'
+                                                else c.g.delete(f'/directory/deletedItems/{x}')), actie == 'definitief')
+    wat = 'teruggezet' if actie == 'terugzetten' else 'definitief verwijderd'
+    c.L(f'Verwijderde app-registraties {wat}: {n}' + (f' ({len(f)} niet gelukt)' if f else '') + '.')
+    if f:
+        raise ApiFout(f'{n} {wat}, {len(f)} niet: {f[0]}')
     return {'n': n}
 
 
@@ -809,6 +835,14 @@ def apps_sp_add(c: Ctx, b: dict) -> dict:
     aid = str(b.get('appId') or '').strip()
     if not re.fullmatch(r'[0-9a-fA-F-]{36}', aid):
         raise ApiFout('Vul een geldige app-ID (GUID) in.')
-    sp = _a(c, lambda: _sp_voor(c, aid))
+    try:
+        sp = _a(c, lambda: sp_maak(c.g, aid, 1))   # bestaat al of in een keer: bij een verkeerde app-ID niet anderhalve minuut blijven proberen
+    except ApiFout as e:
+        if e.status not in (400, 404):
+            raise
+        raise ApiFout(f'Microsoft kent deze app-ID niet, of de app is alleen voor zijn eigen organisatie bedoeld. Controleer de app-ID. (Microsoft meldt: {str(e)[:200]})', e.status) from None
+    with _lk:   # was deze API eerder 'niet gevonden', dan is hij er nu wel
+        for k in [k for k, v in _R.items() if k[0] == c.t.id and v is None]:
+            _R.pop(k)
     c.L(f'Enterprise-app toegevoegd voor app-ID {aid}.')
     return {'spId': sp}

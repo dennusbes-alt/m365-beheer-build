@@ -14,6 +14,7 @@ import { PakbonKaart } from './Pakbonnen.jsx';
 import { Meer } from './SalesWerk.jsx';
 import VoorraadWerk, { telWerk } from './VoorraadWerk.jsx';
 import { startTab } from './store.jsx';
+import { BestelCheck, StopFormulier, Verantwoordelijke, bestellingStoppen, stopUitvoeren, useMedewerkers } from './BestelActies.jsx';
 
 export const eur = (v) => `€ ${nl(Number(v || 0), 2)}`;
 const naam = (p) => `${p.brand ? `${p.brand} ` : ''}${p.name}`;
@@ -55,7 +56,8 @@ export default function Voorraad() {
 
   const bewerk = async (p) => {
     const r = await openModal((close) => <ProductVenster p={p} close={close} />, { wide: true });
-    if (r && await act('vr.product.opslaan', r, { msg: p ? 'Product opslaan in Autotask...' : 'Product toevoegen in Autotask...' })) { toast(p ? 'Product bijgewerkt.' : 'Product toegevoegd.', 'g'); laad(true); }
+    const x = r && await act('vr.product.opslaan', r, { msg: p ? 'Product opslaan in Autotask...' : 'Product toevoegen in Autotask...' });
+    if (x) { toast(x.stockError || (p ? 'Product bijgewerkt.' : 'Product toegevoegd.'), x.stockError ? 'w' : 'g'); laad(true); }
   };
   const weg = async (p) => {
     if (!await ask(`${naam(p)} uit de voorraadlijst halen?\n\nAutotask kan producten niet verwijderen; het product wordt inactief.`, 'Weghalen')) return;
@@ -63,13 +65,13 @@ export default function Voorraad() {
   };
   const tel = async (p, delta) => {
     setD((x) => ({ ...x, products: x.products.map((y) => (y.id === p.id ? { ...y, stock: Math.max(0, y.stock + delta) } : y)) }));
-    const r = await act('vr.voorraad', { id: p.id, delta }, { nobusy: true, quiet: true });
+    const r = await act('vr.voorraad', { id: p.id, delta }, { nobusy: true });
     if (!r) laad(true);
   };
   const bestellen = async (p) => {
     const r = await openModal((close) => <BestelVenster p={p} close={close} />);
     const x = r && await act('vr.bestellen', { ...r, contactId: r.contactId || null }, { msg: 'Op de bestellijst zetten en sales mailen...' });
-    if (x) { toast(x.mail ? `Op de bestellijst gezet. ${x.mail}` : 'Op de bestellijst gezet en sales per e-mail ingelicht.', x.mail ? 'e' : 'g'); laad(true); }
+    if (x) { toast(bestelTekst(x), x.mail ? 'e' : 'g'); laad(true); }
   };
   const besteld = async (ids, undo) => {
     if (undo) {
@@ -100,7 +102,9 @@ export default function Voorraad() {
     const x = await act('vr.binnen', { id: o.id, ...r, ...(uitVoorraad ? { fromStock: true } : {}) }, { msg: uitVoorraad ? 'Uit de voorraad leveren...' : 'Op voorraad zetten...' });
     if (x) {
       if (x.chargeError) toast(`Binnen en op voorraad gezet, maar ${x.chargeError}. De bestelling staat bij 'Jij bent aan zet' met 'Alsnog op ticket zetten'.`, 'w');   // audit C2
-      else toast((x.ticket ? `Binnen en op ticket ${o.ticketNumber} gezet.` : x.project ? `Binnen en op project ${o.projectName || ''} gezet${o.taskTitle ? ` (taak ${o.taskTitle})` : ''}.` : 'Binnen en op voorraad gezet.') + (x.resumed ? ` Ticket hervat (${x.resumed}).` : ''), 'g');
+      else if (x.linkError) toast(`Binnen gezet. Let op: ${x.linkError}.`, 'w');
+      else if (x.deviations?.length) toast(`Binnen gemeld met een afwijking: ${x.deviations.join('; ')}. Die staat bij 'Jij bent aan zet' tot hij is nagelopen.`, 'w');
+      else toast((x.ticket ? `Binnen en op ticket ${o.ticketNumber} gezet.` : x.project ? `Binnen en op project ${o.projectName || ''} gezet${o.taskTitle ? ` (taak ${o.taskTitle})` : ''}.` : 'Binnen en op voorraad gezet.') + ((x.ticket || x.project) ? (x.delivered ? ' Geleverd aan de klant.' : o.deliver ? ' Meld het als het bij de klant is, dan gaat het naar Facturatie.' : '') : '') + (x.resumed ? ` Ticket hervat (${x.resumed}).` : ''), 'g');
       laad(true);
     }
   };
@@ -123,8 +127,7 @@ export default function Voorraad() {
     if (x) { toast(`${x.ok} product(en) weggehaald.${x.errors.length ? ` Niet gelukt: ${x.errors.join('; ')}` : ''}`, x.errors.length ? 'e' : 'g'); setPsel([]); laad(true); }
   };
   const bestellingWeg = async (o) => {
-    if (!await ask(`${naam(o)} van de bestellijst halen?`, 'Weghalen')) return;
-    if (await act('vr.bestelling.weg', { id: o.id }, { msg: 'Bijwerken...' })) laad(true);
+    if (await bestellingStoppen(o, 'geannuleerd')) laad(true);
   };
 
   const minimum = async (p) => {
@@ -148,7 +151,7 @@ export default function Voorraad() {
     <>
       <SubNav los value={deel} onChange={(x) => { setDeel(x); setGroep(''); }} items={[['werk', 'Werklijst', ListChecks, w.jij || 0, 'Wat moet er gebeuren: bestellen, binnen melden, leveren'],
         ['producten', 'Producten', Package, 0, 'Alle producten met het aantal op voorraad']]}
-        extra={deel === 'werk' ? 'Van aanvraag tot binnen: per regel één knop.' : 'Wat er op de plank ligt.'} />
+        extra={deel === 'werk' ? 'Van aanvraag tot bij de klant: per regel één knop.' : 'Wat er op de plank ligt.'} />
     <div className="mg klanten breed vr-pagina sw">
       {/* v2.161: geen aparte paginakop meer (het kruimelpad noemt Voorraad al): kerncijfers en de knoppen staan samen in één rij */}
       <h2 className="vw-kop-h">Voorraad</h2>
@@ -158,6 +161,8 @@ export default function Voorraad() {
           d.canEdit ? { key: 'best', l: 'Te bestellen', n: t.toOrder || 0, s: "aangevraagd of automatisch", k: t.toOrder ? 'o' : 'g', stil: !t.toOrder, on: deel === 'werk' && groep === 'jij', onClick: () => kaart('jij'), title: 'Aangevraagd door collega\'s of automatisch onder het minimum' }
             : { key: 'wacht', l: 'Wacht op bestellen', n: w.wacht, s: 'sales bestelt het', k: 'b', stil: !w.wacht, on: deel === 'werk' && groep === 'wacht', onClick: () => kaart('wacht') },
           { key: 'onder', l: 'Onderweg', n: w.onderweg, s: w.bezorgd ? `en ${w.bezorgd} bezorgd: meld binnen` : 'besteld, komt eraan', k: 'b', stil: !w.onderweg, on: deel === 'werk' && groep === 'onderweg', onClick: () => kaart('onderweg') },
+          t.late > 0 && { key: 'laat', l: 'Te laat', n: t.late, s: 'verwachte datum is voorbij', k: 'r', on: deel === 'werk' && groep === 'laat', onClick: () => kaart('laat'), title: 'Verwachte of gewenste leverdatum voorbij en nog niet binnen of geleverd' },
+          { key: 'leveren', l: 'Nog leveren', n: w.leveren, s: w.leveren ? 'binnen, nog niet bij de klant' : 'alles is bij de klant', k: w.leveren ? 'b' : 'g', stil: !w.leveren, on: deel === 'werk' && groep === 'leveren', onClick: () => kaart('leveren'), title: 'Binnen, maar nog niet geleverd aan de klant. Tot die tijd wacht Facturatie' },
           { key: 'op', l: 'Op voorraad', n: t.units || 0, s: `${t.inStock || 0} producten · ${eur(t.value)} inkoop`, k: 'g', stil: !t.units, on: deel === 'producten' && toon === 'op',
             onClick: () => { if (deel === 'producten' && toon === 'op') setToon('alle'); else { setDeel('producten'); setToon('op'); } }, title: 'Producten die op voorraad liggen' },
         ]} />
@@ -278,8 +283,14 @@ function ProductVenster({ p, close }) {
 }
 
 // Op de bestellijst: een bestaand product (p) of iets nieuws; optioneel voor een ticket
-export function BestelVenster({ p, ticket, close, standaard }) {
-  const [v, setV] = useState({ brand: p?.brand || '', name: p?.name || standaard || '', qty: 1, note: '', wait: true });
+const bestelTekst = (x) => (x.waitsForApproval ? "Aangevraagd. Het wacht op akkoord van de klant; meld 'Klant akkoord' zodra dat er is, dan gaat de aanvraag naar sales."
+  : x.mail ? `Op de bestellijst gezet. ${x.mail}` : 'Op de bestellijst gezet en sales per e-mail ingelicht.');
+
+export function BestelVenster({ p, ticket, project, close, standaard }) {
+  const [v, setV] = useState({ brand: p?.brand || '', name: p?.name || standaard || '', qty: 1, note: '', wait: true, wanted: '', responsibleKey: null, approval: false });
+  const mw = useMedewerkers();
+  const verantw = v.responsibleKey ?? (mw?.people.some((x) => x.key === mw.me) ? mw.me : '');   // standaard wie het aanvraagt
+  const voorKlant = !!(ticket || project);
   const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
   return (
     <>
@@ -292,13 +303,21 @@ export function BestelVenster({ p, ticket, close, standaard }) {
         </div>)}
       <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
         <div><label className="f">Aantal</label><input type="number" min={1} value={v.qty} onChange={z('qty')} style={{ width: 90 }} /></div>
-        <div style={{ flex: 1, minWidth: 240 }}><label className="f">Opmerking (optioneel)</label><input value={v.note} onChange={z('note')} placeholder="Bijv. liefst voor vrijdag, of een link naar de leverancier" style={{ width: '100%' }} /></div>
+        <div style={{ flex: 1, minWidth: 240 }}><label className="f">Opmerking (optioneel)</label><input value={v.note} onChange={z('note')} placeholder="Bijv. een link naar de leverancier" style={{ width: '100%' }} /></div>
       </div>
+      <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
+        <div><label className="f">{voorKlant ? 'Klant wil het hebben op (optioneel)' : 'Nodig op (optioneel)'}</label><input type="date" value={v.wanted} onChange={z('wanted')} /></div>
+        <div><label className="f">Verantwoordelijke (volgt het op)</label><Verantwoordelijke d={mw} value={verantw} onChange={(x) => setV({ ...v, responsibleKey: x })} /></div>
+      </div>
+      <BestelCheck ticketId={ticket?.id || null} projectId={project?.id || null} productId={p?.id || null} brand={v.brand} name={v.name} qty={v.qty} />
+      {voorKlant && <label className="chk" style={{ marginTop: 10 }}><input type="checkbox" checked={v.approval} onChange={(e) => setV({ ...v, approval: e.target.checked })} />
+        <span>De klant moet nog <b>akkoord</b> geven: pas bestellen als dat er is</span></label>}
       {ticket && <label className="chk" style={{ marginTop: 10 }}><input type="checkbox" checked={v.wait} onChange={(e) => setV({ ...v, wait: e.target.checked })} />
         <span>Ticketstatus van {ticket.number} laten meelopen: eerst <b>wachten op collega</b> (sales bestelt), dan <b>wachten op leverancier</b> (onderweg), binnen = weer In Progress</span></label>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={!p && !v.name.trim()} onClick={() => close({ productId: p?.id || null, brand: v.brand.trim(), name: v.name.trim(), qty: Math.max(1, parseInt(v.qty, 10) || 1),
-          note: v.note.trim(), ticketId: ticket?.id || null, ticketNumber: ticket?.number || null, company: ticket?.company || null, wait: !!ticket && v.wait })}>Op de bestellijst</button></div>
+          note: v.note.trim(), ticketId: ticket?.id || null, ticketNumber: ticket?.number || null, company: ticket?.company || null, wait: !!ticket && v.wait,
+          wanted: v.wanted || null, responsibleKey: verantw || null, responsible: mw?.people.find((x) => x.key === verantw)?.name || null, approval: voorKlant && v.approval })}>{voorKlant && v.approval ? 'Aanvragen, wacht op akkoord' : 'Op de bestellijst'}</button></div>
     </>);
 }
 
@@ -337,8 +356,15 @@ function BinnenVenster({ o, producten, close, uitVoorraad = false }) {
   const [koppel, setKoppel] = useState(bestaand ? String(bestaand.id) : voorstel ? String(voorstel.id) : '');
   const [v, setV] = useState({ qty: o.qty, brand: o.brand || '', name: o.name || '', model: '', sku: '', cost: o.cost != null ? String(o.cost) : '', price: '' });
   const [hervat, setHervat] = useState(true);
+  const [bijKlant, setBijKlant] = useState(false);
+  const [extra, setExtra] = useState('');
+  const [prijs, setPrijs] = useState('');   // inkoopprijs op de pakbon of factuur (alleen als die er staat)
   const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
   const nieuw = !koppel;
+  const n = Math.max(1, parseInt(v.qty, 10) || 1);
+  const meer = !uitVoorraad && o.qty > 0 && n > o.qty ? n - o.qty : 0;
+  const voorKlant = !!(o.ticketId || o.projectId);
+  const waarheen = meer ? (!voorKlant || o.charged ? 'voorraad' : extra) : '';
   return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><PackageCheck size={18} />{uitVoorraad ? 'Uit de voorraad leveren' : 'Binnengekomen'}</h3>
@@ -346,6 +372,15 @@ function BinnenVenster({ o, producten, close, uitVoorraad = false }) {
         Staat er te weinig in de voorraad (bijv. nog niet ingevoerd), dan vult de app alleen het tekort aan, zodat de voorraad daarna klopt.</Msg>}
       <div className="hint" style={{ marginTop: 0 }}>{o.qty}x {naam(o)}{o.ticketNumber ? <> · gaat direct op ticket <b>{o.ticketNumber}</b>{o.company ? ` (${o.company})` : ''}</> : o.projectId ? <> · gaat direct op project <b>{o.projectName}</b>{o.taskTitle ? ` (taak ${o.taskTitle})` : ''}</> : ' · gaat op voorraad'}{o.price != null && (o.ticketNumber || o.projectId) ? <> · tegen de offerteprijs <b>{`€ ${Number(o.price).toFixed(2).replace('.', ',')}`}</b> per stuk{o.quoteNumber ? ` (offerte ${o.quoteNumber})` : ''}</> : null}</div>
       <label className="f">{uitVoorraad ? "Aantal" : "Aantal binnen"}</label><input type="number" min={1} value={v.qty} onChange={z('qty')} style={{ width: 90 }} />
+      {!uitVoorraad && n < o.qty && <div className="hint" style={{ margin: '4px 0 0' }}>Minder dan besteld: de overige {o.qty - n} blijven op de bestellijst staan als 'deels binnen'.</div>}
+      {meer > 0 && <Msg kind="warn">Er zijn er <b>{o.qty}</b> besteld en je meldt er <b>{n}</b>. Tel het nog eens na. Klopt het, dan komt het als afwijking bij de bestelling te staan.
+        {voorKlant && !o.charged ? <div style={{ marginTop: 6 }}>
+          <label className="chk"><input type="radio" name="extra" checked={extra === 'voorraad'} onChange={() => setExtra('voorraad')} /><span>De {meer} extra op voorraad zetten</span></label>
+          <label className="chk"><input type="radio" name="extra" checked={extra === 'klant'} onChange={() => setExtra('klant')} /><span>Alles voor de klant ({n} stuks op het ticket of project)</span></label></div>
+          : <> De {meer} extra {meer === 1 ? 'gaat' : 'gaan'} op voorraad.</>}</Msg>}
+      {!uitVoorraad && !(!bestaand && nieuw) && <><label className="f">Inkoopprijs per stuk volgens de pakbon of factuur (optioneel)</label>
+        <input type="number" step="0.01" min={0} value={prijs} onChange={(e) => setPrijs(e.target.value)} placeholder={o.cost != null ? String(o.cost) : ''} style={{ width: 150 }} />
+        {o.cost != null && prijs !== '' && Math.abs(Number(prijs) - Number(o.cost)) > 0.05 && <div className="hint" style={{ margin: '4px 0 0' }}>Op de bestelling staat {eur(o.cost)}: het verschil wordt als afwijking vastgelegd.</div>}</>}
       {!bestaand && <>
         <label className="f">Product</label>
         <select value={koppel} onChange={(e) => setKoppel(e.target.value)} style={{ width: 'auto', minWidth: 320 }}>
@@ -368,9 +403,11 @@ function BinnenVenster({ o, producten, close, uitVoorraad = false }) {
       </>}
       {o.ticketNumber && <label className="chk" style={{ marginTop: 10 }}><input type="checkbox" checked={hervat} onChange={(e) => setHervat(e.target.checked)} />
         <span>Ticket {o.ticketNumber} <b>hervatten</b> (wachten op leverancier is voorbij)</span></label>}
+      {voorKlant && !uitVoorraad && <label className="chk" style={{ marginTop: 10 }}><input type="checkbox" checked={bijKlant} onChange={(e) => setBijKlant(e.target.checked)} />
+        <span>Is meteen ook <b>geleverd aan de klant</b> (bijv. rechtstreeks daar bezorgd).{o.deliver ? ' Anders wacht de factuur tot je dat meldt.' : ''}</span></label>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={nieuw && !bestaand && !v.name.trim()}
-          onClick={() => close({ resume: !!o.ticketNumber && hervat, qty: Math.max(1, parseInt(v.qty, 10) || 1), ...(bestaand ? {} : koppel ? { productId: +koppel } : { brand: v.brand.trim(), name: v.name.trim(), sku: v.sku.trim(), ...(v.cost !== '' ? { cost: Number(v.cost) } : {}), ...(v.price !== '' ? { price: Number(v.price) } : {}) }) })}>
+        <button className="btn p" disabled={(nieuw && !bestaand && !v.name.trim()) || (meer > 0 && !waarheen)}
+          onClick={() => close({ resume: !!o.ticketNumber && hervat, qty: n, ...(waarheen ? { extra: waarheen } : {}), ...(bijKlant ? { delivered: true } : {}), ...(!uitVoorraad && prijs !== '' && (bestaand || koppel) ? { cost: Number(prijs) } : {}), ...(bestaand ? {} : koppel ? { productId: +koppel } : { brand: v.brand.trim(), name: v.name.trim(), sku: v.sku.trim(), ...(v.cost !== '' ? { cost: Number(v.cost) } : {}), ...(v.price !== '' ? { price: Number(v.price) } : {}) }) })}>
           <CheckCircle2 size={14} /> {uitVoorraad ? 'Uit voorraad leveren' : 'Binnen melden'}</button></div>
     </>);
 }
@@ -393,16 +430,17 @@ function TicketProducten({ t, close }) {
   const toevoegen = async (force) => {
     const x = await act('vr.ticket.product', { ticketId: t.id, ticketNumber: t.number, productId: kies.p.id, qty: Math.max(1, parseInt(kies.qty, 10) || 1),
       price: kies.price === '' ? null : Number(kies.price), force: !!force, contactId: voor || null }, { msg: 'Product op het ticket zetten...' });
-    if (x) { toast(`${naam(kies.p)} op het ticket gezet (${eur(x.amount)})${x.assigned ? `, toegewezen aan ${x.assigned}` : ''}.${x.assignError ? ` ${x.assignError}` : ''}`, x.assignError ? 'e' : 'g'); setKies(null); setQ(''); setGewijzigd(true); laad(); }
+    if (x) { toast(`${naam(kies.p)} op het ticket gezet (${eur(x.amount)})${x.assigned ? `, toegewezen aan ${x.assigned}` : ''}.${[x.assignError, x.stockError, x.priceError].filter(Boolean).map((y) => ` ${y}`).join('')}`, x.assignError ? 'e' : x.stockError || x.priceError ? 'w' : 'g'); setKies(null); setQ(''); setGewijzigd(true); laad(); }
   };
   const bestellen = async (r) => {
     setBestel(null);
     const x = r && await act('vr.bestellen', { ...r, contactId: r.contactId || voor || null }, { msg: 'Op de bestellijst zetten en sales mailen...' });
-    if (x) { toast(x.mail ? `Op de bestellijst gezet. ${x.mail}` : 'Op de bestellijst gezet en sales per e-mail ingelicht. Als het binnen is komt het op dit ticket.', x.mail ? 'e' : 'g'); laad(); }
+    if (x) { toast(x.mail || x.waitsForApproval ? bestelTekst(x) : 'Op de bestellijst gezet en sales per e-mail ingelicht. Als het binnen is komt het op dit ticket.', x.mail ? 'e' : 'g'); laad(); }
   };
   const weg = async (ch, vanBestelling) => {
     if (!await ask(`${nl(ch.qty, 0)}x ${ch.name} van het ticket halen?${vanBestelling ? ' Het komt van een bestelling die nog loopt, dus de voorraad verandert niet.' : ' Het gaat terug op voorraad.'}`, 'Weghalen')) return;
-    if (await act('vr.ticket.product.weg', { ticketId: t.id, id: ch.id }, { msg: 'Bijwerken...' })) { setGewijzigd(true); laad(); }
+    const x = await act('vr.ticket.product.weg', { ticketId: t.id, id: ch.id }, { msg: 'Bijwerken...' });
+    if (x) { if (x.stockError) toast(x.stockError, 'w'); setGewijzigd(true); laad(); }
   };
   const tekort = kies && kies.p.stock < (parseInt(kies.qty, 10) || 1);
   return (
@@ -449,6 +487,7 @@ function TicketProducten({ t, close }) {
 // v2.126.1: wat er op dit ticket staat, per product: aantal op het ticket, waar het vandaan komt (voorraad, aangevraagd, onderweg)
 // en wat er niet klopt (meer besteld dan op het ticket, dubbele regels, naam/prijs wijkt af van de voorraad), met de knop om het op te lossen.
 function OpTicket({ t, d, weg, klaar }) {
+  const [stop, setStop] = useState(null);   // bestelling annuleren met reden, in ditzelfde venster
   const orders = d.orders || [];
   const groepen = [];
   const per = {};
@@ -465,11 +504,9 @@ function OpTicket({ t, d, weg, klaar }) {
   if (!groepen.length) return null;
   const totaal = (d.charges || []).reduce((s2, c) => s2 + (c.billable ? c.amount : 0), 0);
   const bijwerken = async (c) => { if (await act('vr.ticket.product.bijwerken', { ticketId: t.id, id: c.id }, { msg: 'Bijwerken...' })) { toast('Naam en prijs gelijk aan de voorraad.', 'g'); klaar(); } };
-  const bestellingWeg = async (o) => {
-    const echt = o.supplier || o.poNumber || o.poId;
-    if (!await ask(`Bestelling ${o.qty}x ${naam(o)} weghalen?${echt ? ` Hij is besteld${o.supplier ? ` bij ${o.supplier}` : ''}${o.poNumber ? ` (inkooporder ${o.poNumber})` : ''}: zeg hem ook af bij de leverancier als hij echt niet nodig is.` : ' Er hangt geen leverancier of inkooporder aan, dus er hoeft niets afgezegd te worden.'}`, 'Bestelling weghalen', true)) return;
-    if (await act('vr.bestelling.weg', { id: o.id }, { msg: 'Bijwerken...' })) klaar();
-  };
+  const bestellingWeg = (o) => setStop(o);
+  const stopKlaar = async (r) => { const o = stop; setStop(null); if (r && await stopUitvoeren(o, r, { ticketId: t.id })) klaar(); };
+  if (stop) return <div className="card" style={{ padding: 12 }}><StopFormulier o={stop} kind="geannuleerd" close={stopKlaar} /></div>;
   return (
     <div className="card vrk-op">
       <b>Op dit ticket</b>
@@ -508,8 +545,8 @@ function OpTicket({ t, d, weg, klaar }) {
               </div>))}
             {g.orders.map((o) => (
               <div key={o.id} className="vrk-regel">
-                <span style={{ flex: 1 }}>Bestelling {o.qty}x · {o.status === 'besteld' ? `besteld${o.supplier ? ` bij ${o.supplier}` : ''}, onderweg` : 'aangevraagd, nog niet besteld'}{o.orderedAt ? ` · ${String(o.orderedAt).slice(0, 10)}` : ''}</span>
-                <Btn s icon={Trash2} onClick={() => bestellingWeg(o)} title="Bestelling weghalen (dubbel of niet nodig)" />
+                <span style={{ flex: 1 }}>Bestelling {o.qty}x · {o.status === 'besteld' ? `besteld${o.supplier ? ` bij ${o.supplier}` : ''}, onderweg` : o.approval === 'wacht' ? 'wacht op akkoord van de klant' : 'aangevraagd, nog niet besteld'}{o.orderedAt ? ` · ${String(o.orderedAt).slice(0, 10)}` : ''}</span>
+                <Btn s icon={Trash2} onClick={() => bestellingWeg(o)} title="Bestelling annuleren (dubbel of niet nodig)" />
               </div>))}
           </div>);
       })}
@@ -672,11 +709,12 @@ function BesteldVenster({ orders, producten, close }) {
   const [kost, setKost] = useState(() => Object.fromEntries(orders.map((o) => [o.id, o.cost ?? prod[o.productId]?.cost ?? ''])));
   const [np, setNp] = useState(() => Object.fromEntries(orders.filter((o) => !o.productId).map((o) => [o.id, { brand: o.brand || '', name: o.name || '', sku: '', price: '' }])));
   useEffect(() => { api('vr.leveranciers', {}, { quiet: true }).then((x) => setLev(x.suppliers || [])).catch(() => setLev([])); }, []);
+  const [verwacht, setVerwacht] = useState('');
   const klaar = kies === 'nieuw' ? nieuw.name.trim() : kies;
   const totaal = orders.reduce((t, o) => t + (Number(kost[o.id]) || 0) * (o.qty || 1), 0);
   const uit = () => close({
     ...(kies === 'nieuw' ? { newSupplier: nieuw } : { supplierId: kies ? Number(kies) : null, supplier: lev?.find((x) => String(x.id) === kies)?.name }),
-    costs: kost,
+    costs: kost, ...(verwacht ? { expected: verwacht } : {}),
     newProducts: Object.fromEntries(Object.entries(np).filter(([, v]) => v.name.trim()).map(([k, v]) => [k, { ...v, cost: Number(kost[k] || 0), price: Number(v.price || 0) }])),
   });
   return (
@@ -691,11 +729,14 @@ function BesteldVenster({ orders, producten, close }) {
       {kies === 'nieuw' && <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
         <div><label className="f">Naam leverancier</label><input autoFocus value={nieuw.name} onChange={(e) => setNieuw({ ...nieuw, name: e.target.value })} style={{ width: 260 }} /></div>
         <div><label className="f">Telefoon</label><input value={nieuw.phone} onChange={(e) => setNieuw({ ...nieuw, phone: e.target.value })} style={{ width: 160 }} /></div></div>}
+      <label className="f">Verwachte leverdatum (optioneel, komt anders uit de orderbevestiging of verzendmail)</label>
+      <input type="date" value={verwacht} onChange={(e) => setVerwacht(e.target.value)} />
       <table style={{ width: '100%', marginTop: 10 }}>
         <thead><tr><th>Wat</th><th style={{ textAlign: 'right' }}>Aantal</th><th>Inkoop per stuk</th><th>Nieuw product: verkoopprijs</th></tr></thead>
         <tbody>{orders.map((o) => (
           <tr key={o.id}>
             <td><b>{naam(o)}</b>{o.ticketNumber ? <div className="hint" style={{ margin: 0 }}>voor ticket {o.ticketNumber}</div> : null}
+              {o.wanted && <div className="hint" style={{ margin: 0 }}>klant wil het op {dt(o.wanted)}</div>}
               {!o.productId && <div className="row" style={{ gap: 6, marginTop: 4 }}>
                 <input value={np[o.id].brand} placeholder="Merk" onChange={(e) => setNp({ ...np, [o.id]: { ...np[o.id], brand: e.target.value } })} style={{ width: 90 }} />
                 <input value={np[o.id].name} placeholder="Productnaam" onChange={(e) => setNp({ ...np, [o.id]: { ...np[o.id], name: e.target.value } })} style={{ width: 180 }} />

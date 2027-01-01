@@ -21,6 +21,7 @@ export const FASEN = [
   ['binnen', 'Binnen', 'op voorraad / uitgeleverd'],
 ];
 export function fase(o) {
+  if (['geannuleerd', 'retour', 'beschadigd'].includes(o.status)) return 'gestopt';
   if (o.status === 'binnen') return 'binnen';
   if (o.status === 'open') return 'aangevraagd';
   if (o.stage === 'bezorgd' || o.delivery?.status === 'bezorgd') return 'bezorgd';
@@ -185,10 +186,10 @@ export function KoppelVenster({ o, close }) {
   const [offerte, setOfferte] = useState({ quoteNumber: o.quoteNumber || '', company: o.company || '' });
   useEffect(() => {
     if (soort !== 'ticket' || q.trim().length < 3) { setTickets([]); return undefined; }
-    const t = setTimeout(() => api('sd.zoek', { q }, { quiet: true }).then((r) => setTickets(r.tickets || [])).catch(() => setTickets([])), 350);
+    const t = setTimeout(() => api('sd.zoek', { q }, { quiet: true }).then((r) => setTickets(r.tickets || [])).catch((e) => toast(`Tickets zoeken lukte niet: ${e.message}`, 'e')), 350);
     return () => clearTimeout(t);
   }, [q, soort]);
-  useEffect(() => { if (soort === 'project' && !projecten) api('pr.overzicht', {}, { quiet: true }).then((r) => setProjecten(r.projects || [])).catch(() => setProjecten([])); }, [soort]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (soort === 'project' && !projecten) api('pr.overzicht', {}, { quiet: true }).then((r) => setProjecten(r.projects || [])).catch((e) => { setProjecten([]); toast(`Projecten ophalen lukte niet: ${e.message}`, 'e'); }); }, [soort]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setTaken([]); if (pid) api('pr.project', { id: Number(pid) }, { quiet: true }).then((r) => setTaken((r.tasks || []).filter((t) => !t.done))).catch(() => setTaken([])); }, [pid]);
   const klaar = soort === 'ticket' ? !!ticket : soort === 'project' ? !!pid : soort === 'offerte' ? !!offerte.quoteNumber.trim() : true;
   const opslaan = () => close(soort === 'ticket' ? { kind: 'ticket', ticketId: ticket.id }

@@ -180,13 +180,13 @@ export function ProblemKaart({ t, klaar }) {
   const open = (inc || []).filter((x) => !x.done);
   const koppelen = async () => {
     const r = await openModal((close) => <IncidentKiezen t={t} close={close} />, { wide: true });
-    if (r?.length && await act('sd.problem.koppel', { problemId: t.id, ids: r, move: true }, { msg: 'Incidenten koppelen...' })) { toast(`${r.length} incident(en) gekoppeld.`, 'g'); laad(); klaar(); }
+    if (r?.length && await act('sd.problem.koppel', { problemId: t.id, ids: r, move: true }, { msg: 'Incidenten koppelen...' })) { toast('Incidenten bijgewerkt.', 'g'); laad(); klaar(); }
   };
   const afronden = async () => {
     const r = await openModal((close) => <ProblemAfronden t={t} open={open.length} close={close} />, { wide: true });
     if (!r) return;
     const x = await act('sd.problem.afronden', { id: t.id, ...r }, { msg: 'Problem afronden in Autotask...' });
-    if (x) { toast(`Problem ${t.number} afgerond${x.closed.length ? ` met ${x.closed.length} incident(en)` : ''}.`, 'g'); klaar(); }
+    if (x) { toast(`${x.done === false ? `Problem ${t.number} is nog niet afgerond` : `Problem ${t.number} afgerond`}${x.closed.length ? ` met ${x.closed.length} incident(en)` : ''}.`, 'g'); klaar(); }
   };
   return (
     <div className="card pb-kaart">

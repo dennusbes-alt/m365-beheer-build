@@ -32,7 +32,7 @@ from .context import Ctx, api
 from .h_backup import GEDEELD, _zet_auth
 from .h_compliance import WINDOWS, _dt, _versie
 from .rechten import is_directie
-from . import h_wubeheer as BH, h_wulokaal as LO, h_wumeting as MT, h_wupatch as PB
+from . import h_patchstand as PS, h_wubeheer as BH, h_wulokaal as LO, h_wumeting as MT, h_wupatch as PB
 
 log = logging.getLogger('m365beheer')
 BETA = 'https://graph.microsoft.com/beta'
@@ -62,6 +62,7 @@ def vergeet() -> None:
     _JOB.update(intune={}, datto=None, dattoFout='', fouten={}, zonder={}, catalogus=[], versies=[], eind=0.0, totaal=0, klaar=0)
     _DATTO_BUILD.clear()
     PB.vergeet()
+    PS.vergeet()
 
 
 # ---------------------------------------------------------------- ophalen
@@ -208,12 +209,14 @@ def _lees(staat, k: dict, fouten: dict, zonder: dict) -> None:
 def wu_start(c: Ctx, b: dict) -> dict:
     """{customers: [{id, name, access}]}: stand van alle klanten op de achtergrond ophalen (alleen lezen)."""
     _zet_auth(c)
-    klanten = [k for k in (b.get('customers') or []) if k.get('id')]
+    return ophalen(c.staat, [k for k in (b.get('customers') or []) if k.get('id')])
+
+
+def ophalen(staat, klanten: list) -> dict:
     with _lock:
         if _JOB['bezig']:
             return _stand()
         _JOB.update(bezig=True, start=time.time(), totaal=len(klanten) + 1, klaar=0, nu='')
-    staat = c.staat
     fouten: dict = {}
     zonder: dict = {}
 
@@ -250,6 +253,7 @@ def wu_start(c: Ctx, b: dict) -> dict:
             MT.automatisch(staat)   # start alleen een thread; voor 'bezig' uit gaat, zodat het scherm blijft volgen
             _JOB.update(bezig=False, eind=time.time(), fouten=fouten, zonder=zonder)
             BH.bijhouden(staat)
+            PS.na_ophalen(staat)
             log.info('Windows-updates: Datto %d, Intune %d klant(en), %d zonder Intune, %d fout(en), catalogus %s', len(_JOB['datto'] or []), len(_JOB['intune']), len(zonder), len(fouten),
                      (_JOB['catalogus'] or [{}])[0].get('release') or 'niet beschikbaar')
     threading.Thread(target=alles, daemon=True, name='winupdates').start()
@@ -259,7 +263,7 @@ def wu_start(c: Ctx, b: dict) -> dict:
 def _stand() -> dict:
     return {'busy': _JOB['bezig'], 'total': _JOB['totaal'], 'done': _JOB['klaar'], 'now': _JOB['nu'], 'ready': bool(_JOB['eind']),
             'at': datetime.fromtimestamp(_JOB['eind']).strftime('%d-%m-%Y %H:%M') if _JOB['eind'] else '',
-            'old': bool(_JOB['eind']) and time.time() - _JOB['eind'] > 3600, 'force': dict(_FORCEER), 'policy': PB.stand(), 'measure': MT.stand()}
+            'old': bool(_JOB['eind']) and time.time() - _JOB['eind'] > 3600, 'force': dict(_FORCEER), 'policy': PB.stand(), 'measure': MT.stand(), 'track': PS.stand()}
 
 
 @api('wu.stand')
@@ -371,8 +375,11 @@ def _route(d: dict, lic, upd: dict | None, comp: str) -> None:
     d['via'], d['why'] = '', ''
     if d['status'] == 'ok':
         return
+    if d['status'] == 'held':
+        d['why'] = 'Deze update wordt bewust tegengehouden. Geef hem eerst vrij.'
+        return
     if d['server']:
-        d['why'] = 'Server: plan de update en herstart zelf in.'
+        d['why'] = 'Server: bijwerken en herstarten plan je bij Servers.'
         return
     if d['status'] == 'old':
         d['why'] = 'Plan de upgrade naar Windows 11 in.' if d['w10'] else 'Windows-versie te oud: eerst upgraden.'
@@ -414,7 +421,7 @@ def _route(d: dict, lic, upd: dict | None, comp: str) -> None:
 def _component_stand(naam: re.Pattern = COMPONENT) -> tuple[str, str]:
     """(uid, '') als het Datto-component klaar is voor gebruik, anders ('', wat er mist)."""
     from .h_omgevingen import _componentenlijst
-    heet, nodig = ('Windows-update forceren', ('RebootHours',)) if naam is COMPONENT else ('Windows-updatebeheer', ('Mode', 'Settings')) if naam is LO.COMPONENT else ('Windows 11-upgrade', ('Mode', 'Version', 'StartAt'))
+    heet, nodig = ('Windows-update forceren', ('RebootHours',)) if naam is COMPONENT else ('Justdata Patchbeheer', ('Mode', 'When', 'Update')) if naam is PS.COMPONENT else ('Windows-updatebeheer', ('Mode', 'Settings')) if naam is LO.COMPONENT else ('Windows 11-upgrade', ('Mode', 'Version', 'StartAt'))
     try:
         x = next((x for x in _componentenlijst() if naam.search(x['name'])), None)
     except Exception as e:  # noqa: BLE001
@@ -497,12 +504,14 @@ def _organisaties(release: str = '') -> tuple[list[dict], dict | None, str]:
     PB.sites(datto)
     for o in orgs.values():
         blind = not o['tid'] and (o['key'] in dicht or BH.sleutelnaam(o['name']) in dicht)   # klant heeft misschien Intune, maar dat is niet te lezen
-        gezet = (BH._van(doc, o) or {}).get('at')
+        _van_klant = BH._van(doc, o) or {}
+        gezet = _van_klant.get('at')
         sinds = _dagen('-'.join(reversed(str(gezet)[:10].split('-')))) if gezet else None   # bewaard als dd-mm-jjjj
         for d in o['devices']:
             vers = _DATTO_BUILD.get(d['uid'])
             if vers and (len(d['v']) < 4 or (vers[0], vers[1]) > (d['v'][2], d['v'][3])):   # net gemeten door het component
                 d['v'] = (10, 0, *vers)
+            PS.versie(d)
             build = d['v'][2] if len(d['v']) > 2 else 0
             tekst = d.get('osText') or ''
             m = re.search(r'10\.0\.(\d{5})', tekst)
@@ -510,15 +519,25 @@ def _organisaties(release: str = '') -> tuple[list[dict], dict | None, str]:
             d['w10'] = not d['server'] and (10240 <= build < 22000 if build else bool(re.search(r'windows 10\b', tekst, re.I)))
             d['ltsc'] = 'ltsc' in tekst.lower() or 'ltsb' in tekst.lower()
             _beoordeel(d, ref)
+            if d['server']:
+                PS.beoordeel_server(d)
+            d['m'] = PS.kort(d)
             d['lokaal'] = lokaal.get(d['uid']) if d['uid'] else None
             PB.bepaal(d, o['ring'], blind)
-            _volgorde(d, upd, vorige, sinds)
-            _route(d, o['lic'], upd, comp)
+            if d['server']:
+                PS.volgorde_server(d)
+            else:
+                _volgorde(d, upd, vorige, sinds)
+            PS.beoordeel_held(d, upd)
+            d['when'] = BH.moment(d, _van_klant)
+            d['wacht'] = d['beheer'] == 'geen' and (d.get('lokaal') or {}).get('mode') == 'aan' and d['lokaal'].get('s') != 'fout'   # ingesteld, wacht tot hij online is
+            lic = (_JOB['intune'].get(d['tid']) or {}).get('lic', o['lic']) if d['tid'] else o['lic']   # twee tenants bij een bedrijf: de licentie van de eigen tenant telt
+            _route(d, lic, upd, comp)
             d['meting'] = (_JOB['intune'].get(d['tid']) or {}).get('meting', '') if d['iid'] else ''
-            W11.route(d, o['lic'], comp11, gecontroleerd.get(d['uid']) if d['uid'] else None)
+            W11.route(d, lic, comp11, gecontroleerd.get(d['uid']) if d['uid'] else None)
             d['away'] = d['days'] is None or d['days'] > WEG_DAGEN
             d.pop('v')
-        o['devices'].sort(key=lambda d: ({'behind': 0, 'reboot': 1, 'old': 2, 'plan': 3, 'unknown': 4, 'ok': 5}[d['status']], d['server'], d['name'].lower()))
+        o['devices'].sort(key=lambda d: ({'behind': 0, 'reboot': 1, 'old': 2, 'held': 3, 'plan': 4, 'unknown': 5, 'ok': 6}[d['status']], d['server'], d['name'].lower()))
         o['n'] = _tel(o['devices'])
         o.pop('ring', None)
     lijst = [o for o in orgs.values() if o['devices']]
@@ -530,7 +549,7 @@ MIST = ('behind', 'reboot', 'plan')   # heeft de gekozen update nog niet
 
 
 def _tel(dev: list) -> dict:
-    n = {s: sum(1 for d in dev if d['status'] == s) for s in ('ok', 'plan', 'behind', 'reboot', 'old', 'unknown')}
+    n = {s: sum(1 for d in dev if d['status'] == s) for s in ('ok', 'plan', 'behind', 'reboot', 'old', 'unknown', 'held')}
     return {**n, 'total': len(dev), 'w10': sum(1 for d in dev if d['w10']), 'w11': sum(1 for d in dev if d['w10'] and d['elig'] == 'ja'),
             'w11plan': sum(1 for d in dev if d['via11']), 'away': sum(1 for d in dev if d['status'] != 'ok' and d['away']), 'force': sum(1 for d in dev if d['via'] and d['beheer'] != 'datto' and d['status'] in MIST),
             'geen': sum(1 for d in dev if d['beheer'] == 'geen'), 'patch': sum(1 for d in dev if d['beheer'] == 'datto'), 'dubbel': sum(1 for d in dev if d['dubbel']),
@@ -545,6 +564,7 @@ def wu_overzicht(c: Ctx, b: dict) -> dict:
     """{release?}: alle klanten met hun computers, beoordeeld op de gekozen update (standaard de nieuwste)."""
     _zet_auth(c)
     from . import h_win11 as W11
+    PS.doc()
     orgs, upd, comp = _organisaties(str(b.get('release') or ''))
     alle = [d for o in orgs for d in o['devices']]
     rondes = []
@@ -561,29 +581,29 @@ def wu_overzicht(c: Ctx, b: dict) -> dict:
     return {**_stand(), 'auto': doc.get('auto') is not False, 'measureErrors': mis, 'may': is_directie(c.staat), 'datto': bool(_JOB['datto']), 'componentMissing': '' if comp or not _JOB['datto'] else _component_stand()[1], 'dattoError': _JOB['dattoFout'], 'errors': sorted(_JOB['fouten'].values(), key=lambda x: x['name'].lower()), 'noIntune': sorted((x['name'] for x in _JOB['zonder'].values()), key=str.lower),
             'release': upd and {k: upd[k] for k in ('release', 'name', 'kb', 'expedite')}, 'catalog': bool(_JOB['catalogus']),
             'versions': _JOB['versies'] or ['Windows 11, version 25H2'], 'component11Missing': _component_stand(W11.COMPONENT)[1] if _JOB['datto'] else '',
-            'componentBeheerMissing': _component_stand(LO.COMPONENT)[1] if _JOB['datto'] else '',
+            'componentBeheerMissing': _component_stand(LO.COMPONENT)[1] if _JOB['datto'] else '', 'componentPatchMissing': _component_stand(PS.COMPONENT)[1] if _JOB['datto'] else '',
             'releases': [{k: r[k] for k in ('release', 'name', 'kb', 'expedite')} for r in _JOB['catalogus'][:6]],
             'customers': BH.klanten(orgs, doc) if _JOB['eind'] else [],
-            'orgs': [{**o, 'devices': [{k: v for k, v in d.items() if k not in INTERN} for d in o['devices']]} for o in orgs], 'n': _tel(alle), 'rounds': rondes}
+            'orgs': [{**o, 'devices': [{k: v for k, v in d.items() if k not in INTERN} for d in o['devices']]} for o in orgs], 'n': _tel(alle), 'days': PS.totaal(), 'rounds': rondes}
 
 
 @api('wu.componenten')
 def wu_componenten(c: Ctx, b: dict) -> dict:
-    """Opnieuw in Datto kijken of de twee componenten klaarstaan."""
+    """Opnieuw in Datto kijken of de componenten klaarstaan."""
     _zet_auth(c)
     from . import h_win11 as W11
     _componenten_vers()
-    return {'update': _component_stand()[1], 'w11': _component_stand(W11.COMPONENT)[1], 'beheer': _component_stand(LO.COMPONENT)[1]}
+    return {'update': _component_stand()[1], 'w11': _component_stand(W11.COMPONENT)[1], 'beheer': _component_stand(LO.COMPONENT)[1], 'patch': _component_stand(PS.COMPONENT)[1]}
 
 
 @api('wu.script')
 def wu_script(c: Ctx, b: dict) -> dict:
-    """{which: 'update' | 'w11' | 'beheer'}: het script voor het Datto-component (om te kopieren)."""
+    """{which: 'update' | 'w11' | 'beheer' | 'patch'}: het script voor het Datto-component (om te kopieren)."""
     import sys
     from pathlib import Path
     basis = Path(getattr(sys, '_MEIPASS', '')) / 'm365beheer' / 'datto' if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[2] / 'server' / 'datto'
     from .h_win11 import SCRIPT as SCRIPT11
-    return {'text': (basis / ({'w11': SCRIPT11, 'beheer': LO.SCRIPT}.get(b.get('which'), SCRIPT))).read_text(encoding='utf-8-sig')}
+    return {'text': (basis / ({'w11': SCRIPT11, 'beheer': LO.SCRIPT, 'patch': PS.SCRIPT}.get(b.get('which'), SCRIPT))).read_text(encoding='utf-8-sig')}
 
 
 # ---------------------------------------------------------------- rondes (gedeeld)
@@ -715,6 +735,9 @@ def _uitkomst(x: dict) -> dict | None:
     if x.get('status') == 'expired':
         return {'jobOk': False, 'text': 'De Datto-job is verlopen: de computer was niet online.', 'build': None}
     fout = re.search(r'FOUT:?\s*(.+)', t)
+    if x.get('ok') is None and uit['jobOk'] and not re.search(r'KLAAR|HERSTART=ja|GEEN-UPDATES', t):   # job klaar zonder uitslag: nooit 'geïnstalleerd' noemen
+        from .h_omgevingen import ONBEKEND
+        return {'jobOk': False, 'text': ONBEKEND, 'build': None}
     if not uit['jobOk']:
         uit['text'] = (fout[1].strip() if fout else 'De Datto-job is mislukt.')[:200]
     elif 'HERSTART=ja' in t:
@@ -891,9 +914,13 @@ def _uitvoeren(staat, rid: str, regels: dict, gekozen: list, meta: dict, comp: s
                 else:
                     _FORCEER['klaar'] += 1
         from .h_omgevingen import _quickjob
-        veel = sum(1 for d in gekozen if d['via'] == 'datto') > 40   # Datto staat 100 opdrachten per minuut toe en blokkeert anders het adres
+        stop = ''   # het tempo bewaakt h_rmm (100 opdrachten per minuut)
         for d in gekozen:
             if d['via'] != 'datto':
+                continue
+            if stop:
+                regels[d['id']]['error'] = stop
+                _FORCEER['klaar'] += 1
                 continue
             _FORCEER['tekst'] = f"Datto: {d['name']}"
             try:
@@ -902,9 +929,9 @@ def _uitvoeren(staat, rid: str, regels: dict, gekozen: list, meta: dict, comp: s
                     else _quickjob(d['uid'], f"Windows 11-upgrade - {d['name']}", comp, W11.variabelen(meta)))['uid']
             except Exception as e:  # noqa: BLE001
                 regels[d['id']]['error'] = 'Datto: ' + str(e)[:220]
+                if getattr(e, 'status', 0) in (403, 429):   # doorgaan maakt de blokkade alleen langer
+                    stop = 'Datto: niet gestart, want Datto RMM laat nu niets meer toe. Probeer het over een paar minuten opnieuw.'
             _FORCEER['klaar'] += 1
-            if veel:
-                time.sleep(LO.TUSSEN)
     except Exception as e:  # noqa: BLE001
         log.exception('Windows-update forceren')
         _FORCEER['fout'] = str(e)[:200]

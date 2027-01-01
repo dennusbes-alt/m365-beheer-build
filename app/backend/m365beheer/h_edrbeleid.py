@@ -2,7 +2,7 @@
 een policy bewerken en snel exclusions toevoegen (ook vanuit een melding). Bewaking > Datto EDR, tabblad Policies en de apparaten.
 
 De Datto EDR-API (LoopBack, voorheen Infocyte) heeft geen openbare documentatie. De omgeving beschrijft zichzelf wel in
-/explorer/swagger.json: de app zoekt daarin de paden en velden voor licenties, policies en toewijzingen (`_doc`, `_ops`,
+/explorer/openapi.json: de app zoekt daarin de paden en velden voor licenties, policies en toewijzingen (`_doc`, `_ops`,
 `_body_velden`) en logt die één keer ('Datto EDR API: ...'). Welke variant werkt wordt onthouden (`E._WERKT`).
 Bekend uit de Datto-help: twee licenties per apparaat, EDR (policies Datto EDR, Ransomware Detection, Automated Response,
 Microsoft Defender) en AV (policy Datto AV). AV weghalen verwijdert de AV-engine en maakt quarantaine onherstelbaar; handmatig
@@ -33,22 +33,28 @@ EXCL_SOORTEN = {'bestand': 'Bestand', 'map': 'Map', 'proces': 'Proces', 'hash': 
 _DOC_LOCK = __import__('threading').Lock()
 
 
-def _doc() -> dict:
-    """De API-beschrijving (swagger) van de omgeving. Bij Justdata is die groot en traag (time-out na 60 s): hij wordt daarom alleen
-    op de achtergrond gelezen (één keer, ruime tijdslimiet) en wie hem nodig heeft krijgt wat er al is (anders leeg)."""
+def _doc(wacht: float = 0) -> dict:
+    """De API-beschrijving van de omgeving: /explorer/openapi.json (snel). De oude swagger.json bestaat bij Justdata wel maar antwoordt niet
+    (time-out), die is alleen nog terugval. Lezen gaat op de achtergrond: wie hem nodig heeft krijgt wat er al is (anders leeg), met
+    wacht = zoveel seconden wachten tot hij binnen is."""
     item = _CACHE.get('doc')
-    if item and time.time() - item[0] < (6 * 3600 if item[1] else 900):
+    if item and time.time() - item[0] < (6 * 3600 if item[1] else 60 if wacht else 900):
         return item[1]
     if _DOC_LOCK.acquire(blocking=False):
+        klaar = _CACHE['doc-klaar'] = __import__('threading').Event()
+
         def lees():
-            t = time.time()
-            try:
-                d = E._req('GET', '/explorer/swagger.json', timeout=(10, 240), pogingen=1) or {}
-                d = d if isinstance(d, dict) else {}
-                log.info('Datto EDR swagger gelezen in %.1f s', time.time() - t)
-            except ApiFout as e:
-                log.info('Datto EDR swagger niet gelezen (%.1f s): %s', time.time() - t, e)
-                d = {}
+            t, d = time.time(), {}
+            for pad, duur in (('/explorer/openapi.json', 90), ('/explorer/swagger.json', 240)):
+                try:
+                    d = E._req('GET', pad, timeout=(10, duur), pogingen=1)
+                    d = d if isinstance(d, dict) and d.get('paths') else {}
+                except ApiFout as e:
+                    log.info('Datto EDR %s niet gelezen (%.1f s): %s', pad, time.time() - t, e)
+                    d = {}
+                if d:
+                    log.info('Datto EDR %s gelezen in %.1f s', pad, time.time() - t)
+                    break
             if d and 'api' not in E._GELOGD:
                 E._GELOGD.add('api')
                 p = d.get('paths') or {}
@@ -56,14 +62,20 @@ def _doc() -> dict:
                          sorted(f"{m.upper()} {k}" for k, v in p.items() if re.search(r'licen|polic|exclu|suppress|organi|assign|locat', k, re.I)
                                 for m in (v or {}) if m in ('get', 'post', 'put', 'patch', 'delete'))[:200])
             _CACHE['doc'] = (time.time(), d)
+            klaar.set()
             _DOC_LOCK.release()
         __import__('threading').Thread(target=lees, daemon=True).start()
+    if wacht and _CACHE.get('doc-klaar'):
+        _CACHE['doc-klaar'].wait(wacht)
+        item = _CACHE.get('doc')
     return (item or (0, {}))[1]
 
 
 def _basis(d: dict) -> str:
-    b = '/' + str(d.get('basePath') or '/api').strip('/')
-    return '' if b == '/' else b
+    """Het begin van elk pad: basePath (swagger 2) of het pad in servers (OpenAPI 3); anders /api, want daar staat alles onder."""
+    server = next((str(x.get('url') or '') for x in d.get('servers') or [] if isinstance(x, dict)), '')
+    b = str(d.get('basePath') or re.sub(r'^https?://[^/]+', '', server)).strip('/')
+    return '/' + (b or 'api')
 
 
 def _ops(regex: str, methoden: tuple = ('get', 'post', 'put', 'patch', 'delete')) -> list[tuple[str, str, str]]:
@@ -117,57 +129,98 @@ def _lic_kandidaten(aan: bool) -> list[tuple[str, str, str]]:
     else:
         ok = [o for o in alle if (o[0] in ('POST', 'PUT', 'PATCH') and re.search(r'unassign|remove|revoke|deallocat|release', o[2], re.I))
               or (o[0] == 'DELETE' and re.search(r'agent|device', o[2], re.I))]
+    # alleen wat over apparaten gaat: de naam van het pad zegt dat, of er gaat een lijst met apparaten mee
+    ok = [o for o in ok if re.search(r'agent|device', o[2], re.I) or any(_IDS.fullmatch(n) for n in _body_velden(o[2], o[0]))]
     return sorted(ok, key=lambda o: (not re.search(r'agent|device', o[2], re.I), '{' in o[2], len(o[2])))
+
+
+LIC_ZELF = 'Wijs licenties toe of haal ze weg in Datto EDR zelf: Devices > kies de apparaten > Assign License of Unassign License.'
+
+
+def licentie_stand(wacht: float = 15) -> dict:
+    """Kan de app licenties toewijzen en weghalen in deze omgeving? {aan, uit: True/False/None (niet te zeggen), tekst}: voor de knoppen, vooraf."""
+    if not _doc(wacht):
+        return {'aan': None, 'uit': None, 'tekst': 'De app kan nu niet nagaan of licenties via de API te wijzigen zijn: Datto EDR gaf geen beschrijving van de API. '
+                                                   'Probeer het over een paar minuten opnieuw. ' + LIC_ZELF}
+    aan, uit = bool(_lic_kandidaten(True)), bool(_lic_kandidaten(False))
+    tekst = '' if aan and uit else ('Deze Datto EDR-omgeving biedt via de API geen licentiebeheer aan. ' if not aan and not uit else
+                                    f"Deze Datto EDR-omgeving kan via de API licenties niet {'weghalen' if aan else 'toewijzen'}. ") + LIC_ZELF
+    return {'aan': aan, 'uit': uit, 'tekst': tekst}
+
+
+_IDS = re.compile(r'(agent|device|host)?ids|agents|devices|hosts|targets', re.I)
+_LICVELD = re.compile(r'type|product|licen|app|kind|module|feature', re.I)
+
+
+def _lic_lijst(naam: str, s: dict) -> bool:
+    return s.get('type') == 'array' or naam[-1:].lower() == 's'
 
 
 def _lic_body(velden: dict, ids: list[str], soorten: list[str], een_id: str | None) -> dict:
     body: dict = {}
     for naam, s in velden.items():
         n = naam.lower()
-        if re.fullmatch(r'(agent|device|host)?ids|agents|devices|hosts|targets', n):
+        if _IDS.fullmatch(n):
             body[naam] = ids
         elif re.fullmatch(r'(agent|device|host)?id', n) and een_id:
             body[naam] = een_id
-        elif re.search(r'type|product|licen|app|kind|module|feature', n):
+        elif _LICVELD.search(n):
             opties = _enum(s)
-            if opties:
-                w = [o for o in opties if E._lic_soort(o) in soorten]
-            else:
-                w = ['AV' if x == 'av' else 'EDR' for x in soorten]
-            body[naam] = w if (s.get('type') == 'array' or 's' == n[-1:]) else (w[0] if w else None)
+            w = [next((o for o in opties if E._lic_soort(o) == x), None) for x in soorten] if opties else ['AV' if x == 'av' else 'EDR' for x in soorten]
+            if None in w:
+                raise ApiFout(f"Datto EDR kent voor {naam} geen {' of '.join(SOORT_NL[x] for x, o in zip(soorten, w) if o is None)}-licentie (wel: {', '.join(map(str, opties))[:120]}).")
+            body[naam] = w if _lic_lijst(naam, s) else w[0]
     if not body:   # geen velden bekend: de meest gebruikte vorm
         body = {'agentIds': ids, 'licenseTypes': ['AV' if x == 'av' else 'EDR' for x in soorten]}
     return body
 
 
+def _lic_gezien(agent_ids: list[str], soorten: list[str], aan: bool) -> int:
+    """Bij hoeveel van deze apparaten Datto EDR de gevraagde stand nu echt laat zien."""
+    try:
+        per = {g['id']: g['licenses'] for g in E._agents(vers=True)}
+    except ApiFout as e:
+        log.info('Datto EDR: licenties niet nagelezen: %s', e)
+        return 0
+    return sum(1 for i in agent_ids if i in per and all(per[i].get(s) is aan for s in soorten))
+
+
 def licentie_actie(agent_ids: list[str], soorten: list[str], aan: bool) -> dict:
+    stand = licentie_stand(95)
     kand = _lic_kandidaten(aan)
     sleutel = 'lic-aan' if aan else 'lic-uit'
     w = E._WERKT.get(sleutel)
     if w:
         kand = [k for k in kand if k[1] == w] + [k for k in kand if k[1] != w]
     if not kand:
-        raise ApiFout('Jullie Datto EDR-omgeving biedt via de API geen licentie-actie aan (geen pad met "license" in swagger). '
-                      'Doe het in Datto EDR: Devices > ... > ' + ('Assign License.' if aan else 'Unassign License.'))
+        raise ApiFout(stand['tekst'])
     fouten = []
     for m, pad, sw in kand[:4]:
         velden = _body_velden(sw, m)
+        # kan het veld maar een licentie bevatten, dan per licentie een opdracht
+        rondes = [[x] for x in soorten] if any(_LICVELD.search(n) and not _IDS.fullmatch(n) and not _lic_lijst(n, s) for n, s in velden.items()) else [soorten]
+        gedaan = 0
         try:
             if '{' in pad:   # per apparaat
-                ok = 0
                 for aid in agent_ids:
                     p = re.sub(r'\{[^}]+\}', aid, pad, count=1)
-                    E._req(m, p, body=None if m == 'DELETE' else _lic_body(velden, [aid], soorten, aid))
-                    ok += 1
+                    for x in ([soorten] if m == 'DELETE' else rondes):
+                        E._req(m, p, body=None if m == 'DELETE' else _lic_body(velden, [aid], x, aid))
+                    gedaan += 1
             else:
-                E._req(m, pad, body=_lic_body(velden, agent_ids, soorten, agent_ids[0] if len(agent_ids) == 1 else None))
-                ok = len(agent_ids)
+                for x in rondes:
+                    E._req(m, pad, body=_lic_body(velden, agent_ids, x, agent_ids[0] if len(agent_ids) == 1 else None))
+                gedaan = len(agent_ids)
             if E._WERKT.get(sleutel) != pad:
                 E._WERKT[sleutel] = pad
                 log.info('Datto EDR licentie %s werkt via %s %s (velden %s)', 'toewijzen' if aan else 'weghalen', m, pad, sorted(velden)[:12])
             E._CACHE.pop('agents', None)
-            return {'ok': ok, 'via': f'{m} {pad}'}
+            return {'ok': _lic_gezien(agent_ids, soorten, aan), 'asked': gedaan, 'via': f'{m} {pad}'}
         except ApiFout as e:
+            if gedaan:   # halverwege gestopt: zeggen hoever het kwam, niet opnieuw beginnen via een ander pad
+                raise ApiFout(f'Gestopt na {gedaan} van de {len(agent_ids)} apparaten: {str(e)[:200]}', e.status) from e
+            if e.status in (401, 403, 429) or (e.status or 0) >= 500:
+                raise
             fouten.append(f'{m} {pad}: {str(e)[:160]}')
             log.info('Datto EDR licentie %s via %s %s: %s', 'toewijzen' if aan else 'weghalen', m, pad, e)
     raise ApiFout('Datto EDR weigerde de licentie-actie: ' + ' | '.join(fouten[:3]))
@@ -177,13 +230,15 @@ def licentie_actie(agent_ids: list[str], soorten: list[str], aan: bool) -> dict:
 def edr_licentie(c: Ctx, b: dict) -> dict:
     """{ids: [agentId], types: ['edr'|'av'], assign: bool}: licenties weghalen (standaard) of toewijzen, ook voor veel apparaten tegelijk."""
     _zet_auth(c)
-    ids = [str(x) for x in b.get('ids') or [] if str(x).strip()][:500]
+    ids = list(dict.fromkeys(str(x) for x in b.get('ids') or [] if str(x).strip()))
+    if len(ids) > 500:
+        raise ApiFout(f'Kies hooguit 500 apparaten per keer (nu {len(ids)}). Er is nog niets gewijzigd.')
     soorten = [x for x in b.get('types') or [] if x in ('edr', 'av')]
     if not ids or not soorten:
         raise ApiFout('Kies minstens één apparaat en welke licentie (EDR en/of AV).')
     aan = bool(b.get('assign'))
     r = licentie_actie(ids, soorten, aan)
-    c.L(f"Datto EDR: {' en '.join(SOORT_NL[s] for s in soorten)}-licentie {'toegewezen aan' if aan else 'weggehaald bij'} {r['ok']} apparaat/apparaten.")
+    c.L(f"Datto EDR: {' en '.join(SOORT_NL[s] for s in soorten)}-licentie {'toewijzen aan' if aan else 'weghalen bij'} {r['asked']} apparaat/apparaten aangevraagd; {r['ok']} al te zien in Datto EDR.")
     return r
 
 
@@ -460,6 +515,8 @@ def edr_beleid(c: Ctx, b: dict) -> dict:
     """{id}: één policy, helemaal (om te bewerken), met de exclusion-lijsten en de soorten exclusions."""
     _zet_auth(c)
     pid = str(b.get('id') or '')
+    if not pid:
+        raise ApiFout('Kies de policy.')
     _, p = _een(pid)
     return {'policy': p, 'type': _soort(p), 'exclusionLists': [{'path': k, 'count': len(v)} for k, v in _excl_lijsten(p)],
             'kinds': EXCL_SOORTEN}
@@ -468,9 +525,13 @@ def edr_beleid(c: Ctx, b: dict) -> dict:
 _VAST = {'id', 'createdOn', 'createdBy', 'updatedOn', 'updatedBy', 'modifiedOn', 'createdAt', 'updatedAt', 'version', 'organizationId'}
 
 
+def _gewijzigd(oud: dict, nieuw: dict) -> dict:
+    return {k: v for k, v in nieuw.items() if k not in _VAST and oud.get(k) != v}
+
+
 def _opslaan(pad: str, pid: str, oud: dict, nieuw: dict) -> dict:
     """Alleen de gewijzigde velden: PATCH {pad}/{id}; weigert de omgeving dat, dan PUT met de hele policy."""
-    gewijzigd = {k: v for k, v in nieuw.items() if k not in _VAST and oud.get(k) != v}
+    gewijzigd = _gewijzigd(oud, nieuw)
     if not gewijzigd:
         return oud
     fouten = []
@@ -497,9 +558,23 @@ def edr_beleid_opslaan(c: Ctx, b: dict) -> dict:
     if not isinstance(nieuw, dict):
         raise ApiFout('Geen policy om op te slaan.')
     pad, oud = _een(pid)
+    if not _gewijzigd(oud, nieuw):
+        return {'policy': oud, 'unchanged': True}
     r = _opslaan(pad, pid, oud, nieuw)
     c.L(f"Datto EDR-policy '{E._v(oud, 'name', standaard=pid)}' gewijzigd.")
     return {'policy': r}
+
+
+def _excl_kies(lijsten: list[tuple[str, list]], soort: str) -> str | None:
+    """De lijst die bij dit soort past (bijv. processExclusions), anders de algemene lijst; None = deze policy heeft er geen."""
+    echt = [k for k, _ in lijsten if re.search(r'exclu|whitelist', k.split('.')[-1], re.I)]
+    pat = {'bestand': r'file|path', 'map': r'folder|path|dir', 'proces': r'proc', 'hash': r'hash|sha'}[soort]
+    return (next((k for k in echt if re.search(pat, k.split('.')[-1], re.I)), None)
+            or next((k for k in echt if not re.search(r'file|path|folder|dir|proc|hash|sha|exten|cert|domain|ip', k.split('.')[-1], re.I)), None))
+
+
+def _excl_heeft(lijst: list, waarde: str) -> bool:
+    return any(waarde.lower() == str(w).strip().lower() for x in lijst for w in (x.values() if isinstance(x, dict) else [x]))
 
 
 def _excl_item(lijst: list, soort: str, waarde: str, notitie: str):
@@ -543,52 +618,112 @@ def _excl_waarde(soort: str, w: str) -> str:
         raise ApiFout('Vul het pad, het proces of de hash in.')
     if soort == 'hash':
         if not re.fullmatch(r'[0-9a-fA-F]{64}', w):
-            raise ApiFout('Een hash-exclusion is een SHA-256 (64 tekens 0-9/a-f).')
+            raise ApiFout('Vul de vingerafdruk (SHA-256) van het bestand volledig in: 64 tekens, alleen cijfers en de letters a t/m f.')
         return w.lower()
     if re.match(r'^(\\\\|%)', w) or re.match(r'^\*:', w):
         raise ApiFout('Geen netwerkpad, omgevingsvariabele of * als stationsletter (dat ondersteunt Datto AV niet).')
-    if soort == 'map' and not w.endswith('\\'):
-        w += '\\'   # een map heeft een \ aan het eind (en geldt dan ook voor alles eronder)
-    if soort in ('bestand', 'proces') and w.endswith('\\'):
-        raise ApiFout('Een bestand of proces eindigt niet op \\ (kies Map voor een map).')
+    if soort == 'map':
+        streep = '/' if w.startswith('/') else '\\'   # Mac en Linux: /map/
+        w = w if w.endswith(streep) else w.rstrip('/\\') + streep   # een map heeft een streep aan het eind (en geldt dan ook voor alles eronder)
+    if soort in ('bestand', 'proces') and w.endswith(('\\', '/')):
+        raise ApiFout('Een bestand of proces eindigt niet op \\ of / (kies Map voor een map).')
     return w
+
+
+def _te_ruim(soort: str, w: str) -> str:
+    """Waarom een automatische uitzondering te gevaarlijk is ('' = in orde): zo'n plek of programma kan een aanvaller ook gebruiken."""
+    if soort == 'hash':
+        return ''
+    if re.search(r'\\(powershell(_ise)?|pwsh|cmd|wscript|cscript|mshta|rundll32|regsvr32|wmic|certutil|msbuild|explorer|svchost)\.exe$', w, re.I):
+        return 'Dit programma hoort bij Windows en kan alles uitvoeren. Een uitzondering hiervoor zet de beveiliging feitelijk uit.'
+    basis = re.sub(r'[^\\/]*\*.*$', '', w)   # alles voor het eerste sterretje
+    if soort == 'map' or '*' in w:
+        if re.match(r'^[a-z]:\\(|windows\\.*|users\\([^\\]+\\)?([^\\]+\\)?|program files( \(x86\))?\\|programdata\\)$', basis, re.I) or re.search(r'\\(temp|tmp|downloads|startup|inetcache)\\', basis, re.I):
+            return 'Deze map is te ruim: er kan ook iets kwaadaardigs in terechtkomen. Kies alleen het bestand zelf.'
+    return ''
+
+
+def _auto_beleid(c: Ctx, b: dict) -> dict:
+    """{hostname, agentId?} of {locationId}: het beleid dat voor deze computer (klant) geldt, zonder dat iemand hoeft te kiezen.
+    {ids, names, customers: [naam], shared, reason}. Het meest eigen beleid wint: van de klant zelf, anders van de organisatie, anders het algemene.
+    Nooit gokken: is het niet zeker, dan ids leeg met de reden in gewone taal."""
+    leeg = {'ids': [], 'names': [], 'customers': [], 'shared': False}
+    loc = str(b.get('locationId') or '')
+    if not loc:
+        g, _reden = E.Agenten(E._agents()).strikt(b.get('hostname'), b.get('agentId'))
+        loc = str((g or {}).get('locationId') or (g or {}).get('targetGroupId') or '')
+        if not loc:
+            return {**leeg, 'reason': 'De app kan niet met zekerheid zien bij welke klant deze computer hoort in Datto EDR.'}
+    lijst = edr_beleid_lijst(c, {}).get('policies') or []
+    ruw = {str(x.get('id')): x for x in _ruw_beleid()}
+    locs = {str(x['id']): x for x in _locaties_ruw() if x.get('id') is not None}
+    org = str((locs.get(loc) or {}).get('organizationId') or '')
+    past = [p for p in lijst if p['enabled'] and p['type'] == 'Datto AV' and _excl_kies(_excl_lijsten(ruw.get(p['id']) or {}), 'bestand')]
+    van_klant = [p for p in past if loc in p['locationIds']]
+    van_org = [p for p in past if not p['locationIds'] and org and org in p['orgIds']]
+    gekozen = van_klant or van_org or [p for p in past if p['global'] and not p['locationIds']]
+    if not gekozen:
+        return {**leeg, 'reason': 'Voor deze klant staat er geen Datto AV-beleid aan waar een uitzondering in past.'}
+    raakt = set().union(*(set(p['locationIds']) for p in gekozen)) if van_klant else {i for i, x in locs.items() if not van_org or str(x.get('organizationId') or '') == org}
+    namen = sorted({str((locs.get(i) or {}).get('name') or 'onbekende klant') for i in raakt | {loc}}, key=str.lower)
+    return {'ids': [p['id'] for p in gekozen], 'names': [p['name'] for p in gekozen], 'customers': namen, 'shared': len(namen) > 1, 'reason': ''}
 
 
 @api('edr.exclusie')
 def edr_exclusie(c: Ctx, b: dict) -> dict:
-    """{policyIds: [id], kind: bestand|map|proces|hash, value, note?, list?}: exclusion toevoegen aan een of meer policies
-    (snel, ook vanuit een melding). Bestaat hij al, dan niets dubbel."""
+    """{auto: true, hostname, agentId? | locationId, kind: bestand|map|proces|hash, value, note?}: de app kiest zelf het beleid (v2.170; een medewerker
+    hoeft niet te weten wat een policy is). Of {policyIds: [id], ..., list?}: zelf gekozen policies. Bestaat de exclusion al, dan niets dubbel."""
     _zet_auth(c)
     soort = b.get('kind')
     if soort not in EXCL_SOORTEN:
         raise ApiFout('Kies het soort exclusion: bestand, map, proces of hash.')
     waarde = _excl_waarde(soort, b.get('value'))
     ids = [str(x) for x in (b.get('policyIds') or ([b['policyId']] if b.get('policyId') else []))][:50]
+    if b.get('auto'):
+        if (fout := _te_ruim(soort, waarde)):
+            raise ApiFout(fout)
+        auto = _auto_beleid(c, b)
+        if not auto['ids']:
+            raise ApiFout(auto['reason'] + ' Er is niets gewijzigd. Vraag de tweede lijn om de uitzondering te maken.')
+        if auto['shared'] and soort == 'map':
+            raise ApiFout(f"Dit beleid geldt voor {len(auto['customers'])} klanten. Een hele map overslaan voor al die klanten is te ruim. Kies alleen het bestand zelf, of vraag de tweede lijn.")
+        ids = auto['ids']
     if not ids:
         raise ApiFout('Kies de policy (meestal de Datto AV-policy van de klant).')
     klaar, fouten = [], []
+    try:
+        alle = _ruw_beleid()
+    except ApiFout:
+        alle = []
     for pid in ids:
+        naam = next((str(E._v(x, 'name', 'title', standaard='')) for x in alle if str(x.get('id')) == pid), '') or 'deze policy'
         try:
             pad, oud = _een(pid)
+            naam = str(E._v(oud, 'name', 'title', standaard=naam))
             nieuw = copy.deepcopy(oud)
             lijsten = _excl_lijsten(nieuw)
-            lp = b.get('list') if b.get('list') in [k for k, _ in lijsten] else None
-            if not lp:   # de lijst die bij dit soort past (bijv. processExclusions), anders de eerste, anders een nieuwe 'exclusions'
-                pat = {'bestand': r'file|path', 'map': r'folder|path|dir', 'proces': r'proc', 'hash': r'hash'}[soort]
-                lp = next((k for k, _ in lijsten if re.search(pat, k.split('.')[-1], re.I)), lijsten[0][0] if lijsten else 'exclusions')
+            lp = b.get('list') if b.get('list') in [k for k, _ in lijsten] else _excl_kies(lijsten, soort)
+            if not lp:   # zelf een lijst verzinnen lijkt te lukken, maar Datto doet er dan niets mee
+                raise ApiFout(f"deze policy heeft geen lijst met exclusions waar een {EXCL_SOORTEN[soort].lower()} in past. Kies de Datto AV-policy van de klant, of voeg hem toe in Datto EDR zelf.")
             lijst = list(_haal_diep(nieuw, lp) or [])
-            tekst = json.dumps(lijst).lower()
-            if json.dumps(waarde).lower()[1:-1] in tekst:
-                klaar.append({'id': pid, 'name': E._v(oud, 'name', standaard=pid), 'already': True})
+            if _excl_heeft(lijst, waarde):
+                klaar.append({'id': pid, 'name': naam, 'already': True})
                 continue
-            lijst.append(_excl_item(lijst, soort, waarde, str(b.get('note') or '')[:200]))
+            # een lege lijst laat niet zien welke vorm Datto verwacht: dan de vorm uit een andere policy
+            vorm = lijst or next((w for w in (_haal_diep(x, lp) for x in alle) if isinstance(w, list) and w), None)
+            if not vorm:
+                raise ApiFout('er staat nog nergens een exclusion, dus de app weet niet in welke vorm Datto EDR hem wil. Voeg de eerste toe in Datto EDR zelf; daarna kan het hier.')
+            lijst.append(_excl_item(vorm, soort, waarde, str(b.get('note') or '')[:200]))
             _zet_diep(nieuw, lp, lijst)
             _opslaan(pad, pid, oud, nieuw)
-            klaar.append({'id': pid, 'name': E._v(oud, 'name', standaard=pid), 'list': lp})
+            if not _excl_heeft(_haal_diep(_een(pid)[1], lp) or [], waarde):   # nalezen
+                raise ApiFout('Datto EDR nam de wijziging aan, maar de exclusion staat er niet in. Voeg hem toe in Datto EDR zelf.')
+            klaar.append({'id': pid, 'name': naam, 'list': lp})
         except ApiFout as e:
-            fouten.append(f'{pid}: {str(e)[:200]}')
-    if klaar:
-        c.L(f"Datto EDR: exclusion ({EXCL_SOORTEN[soort]}) {waarde} toegevoegd aan {', '.join(str(k['name']) for k in klaar)}.")
+            fouten.append(f'{naam}: {str(e)[:260]}')
+    nieuw_bij = [str(k['name']) for k in klaar if not k.get('already')]
+    if nieuw_bij:
+        c.L(f"Datto EDR: exclusion ({EXCL_SOORTEN[soort]}) {waarde} toegevoegd aan {', '.join(nieuw_bij)}.")
     if fouten and not klaar:
         raise ApiFout('; '.join(fouten))
     return {'done': klaar, 'errors': fouten, 'value': waarde}
@@ -596,33 +731,43 @@ def edr_exclusie(c: Ctx, b: dict) -> dict:
 
 @api('edr.exclusie.weg')
 def edr_exclusie_weg(c: Ctx, b: dict) -> dict:
-    """{policyId, list, index}: één exclusion uit een policy halen."""
+    """{policyId, list, index, item}: één exclusion uit een policy halen. item = de regel zoals die op het scherm stond: heeft een collega de lijst
+    intussen gewijzigd, dan wijst de index een andere aan."""
     _zet_auth(c)
-    pid, lp, i = str(b.get('policyId') or ''), str(b.get('list') or ''), int(b.get('index', -1))
+    pid, lp, i = str(b.get('policyId') or ''), str(b.get('list') or ''), b.get('index')
+    if not pid or not lp or not isinstance(i, int):
+        raise ApiFout('Kies de exclusion die weg moet.')
     pad, oud = _een(pid)
     nieuw = copy.deepcopy(oud)
     lijst = list(_haal_diep(nieuw, lp) or [])
     if not 0 <= i < len(lijst):
         raise ApiFout('Deze exclusion bestaat niet (meer); vernieuw de policy.')
+    if 'item' in b and lijst[i] != b['item']:
+        raise ApiFout('De exclusions van deze policy zijn intussen gewijzigd. Er is niets weggehaald; open de policy opnieuw.')
     weg = lijst.pop(i)
     _zet_diep(nieuw, lp, lijst)
     _opslaan(pad, pid, oud, nieuw)
+    if (_haal_diep(_een(pid)[1], lp) or []).count(weg) > lijst.count(weg):   # nalezen
+        raise ApiFout('Datto EDR nam de wijziging aan, maar de exclusion staat er nog in. Haal hem weg in Datto EDR zelf.')
     c.L(f"Datto EDR: exclusion {json.dumps(weg)[:120]} uit '{E._v(oud, 'name', standaard=pid)}' gehaald.")
     return {'ok': True}
 
 
 @api('edr.beleid.voor')
 def edr_beleid_voor(c: Ctx, b: dict) -> dict:
-    """{hostname}: de policies die op dit apparaat van toepassing zijn (via zijn locatie/organisatie), AV-policies eerst; voor
+    """{hostname, agentId? | locationId}: 'auto' = het beleid dat de app zelf kiest en voor welke klanten het geldt; 'customers' = keuzelijst als er
+    geen computer bekend is; 'policies' = de policies die op dit apparaat van toepassing zijn (via zijn locatie/organisatie), AV-policies eerst; voor
     'Exclusion maken' vanuit een melding."""
     _zet_auth(c)
-    host = E._host(b.get('hostname'))
-    g = next((x for x in E._agents() if E._host(x['hostname']) == host), None)
     lijst = edr_beleid_lijst(c, {}).get('policies') or []
-    loc = str((g or {}).get('locationId') or (g or {}).get('targetGroupId') or '')
+    klanten = sorted(({'id': str(x['id']), 'name': str(x.get('name') or x['id'])} for x in _locaties_ruw() if x.get('id') is not None), key=lambda x: x['name'].lower())
+    if not b.get('hostname') and not b.get('locationId'):
+        return {'policies': lijst, 'all': True, 'auto': None, 'customers': klanten}
+    g = E.Agenten(E._agents()).toon(b.get('hostname'), b.get('agentId')) if b.get('hostname') else None
+    loc = str(b.get('locationId') or (g or {}).get('locationId') or (g or {}).get('targetGroupId') or '')
     org = next((str(x.get('organizationId')) for x in _locaties_ruw() if str(x.get('id')) == loc and x.get('organizationId') is not None), '')
     passend = [p for p in lijst if (loc and loc in p['locationIds']) or (org and org in p['orgIds']) or p['global']]
     if not passend:
         passend = lijst
     passend.sort(key=lambda p: (p['type'] != 'Datto AV', not p['enabled'], p['name'].lower()))
-    return {'policies': passend, 'all': len(passend) == len(lijst)}
+    return {'policies': passend, 'all': len(passend) == len(lijst), 'auto': _auto_beleid(c, b), 'customers': klanten}

@@ -157,8 +157,11 @@ function AboStand() {
     setRows([{ companyId: k.id, company: k.name, counts: Object.fromEntries(d.items.map((a) => [a.key, 0])) }, ...rows]);
   };
   const opslaan = async () => {
-    const lijst = gewijzigd.map((x) => ({ companyId: x.companyId, company: x.company, counts: Object.fromEntries(Object.entries(x.counts).map(([k, v]) => [k, parseInt(v, 10) || 0])) }));
-    if (!lijst.length) return;
+    // alleen wat hier echt is aangepast: de rest kan intussen via een ticket zijn gewijzigd en mag niet terug naar het oude aantal
+    const oud = (x) => JSON.parse(orig.current[x.companyId] || '{}');
+    const lijst = gewijzigd.map((x) => ({ companyId: x.companyId, company: x.company, counts: Object.fromEntries(Object.entries(x.counts).map(([k, v]) => [k, parseInt(v, 10) || 0]).filter(([k, v]) => v !== (oud(x)[k] || 0))) }))
+      .filter((x) => Object.keys(x.counts).length);
+    if (!lijst.length) { toast('Vul eerst een aantal in.', 'o'); return; }
     if (!await ask(`${lijst.length} klant(en) bijwerken? De aantallen worden op het standaard servicedeskcontract in Autotask gezet (verschil met wat er nu staat). `
       + 'Dit is de historische stand (staat al in Exact): het gaat niet naar Facturatie.', 'Bijwerken')) return;
     const r = await act('abo.stand.set', { rows: lijst }, { msg: 'Op de contracten zetten...' });

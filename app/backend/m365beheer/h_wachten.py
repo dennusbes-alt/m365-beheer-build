@@ -194,7 +194,9 @@ def gewenst() -> dict:
         if o.get('noWait'):
             continue
         wat = f"{o.get('qty') or 1}x {(str(o.get('brand') or '') + ' ' + str(o.get('name') or '')).strip()}"
-        if o.get('status') == 'open':
+        if o.get('status') == 'open' and o.get('approval') == 'wacht':
+            zet(o.get('ticketId'), 'klant', f'{wat}: wacht op akkoord van de klant')
+        elif o.get('status') == 'open':
             zet(o.get('ticketId'), 'collega', f'{wat}: sales moet het nog bestellen')
         elif o.get('status') == 'besteld':
             zet(o.get('ticketId'), 'leverancier', f"{wat}: besteld" + (f" bij {o['supplier']}" if o.get('supplier') else '') + ', onderweg')

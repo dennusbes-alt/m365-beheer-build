@@ -57,8 +57,11 @@ def _token(sl=None, vers: bool = False) -> str:
                 break
         if r is None or r.status_code >= 400:
             raise ApiFout(f'EasyDMARC-aanmelding mislukt ({r.status_code if r is not None else "?"}). Controleer Client-ID en secret.')
-        j = r.json()
-        _TOKEN.update(sl=sl, token=j['access_token'], tot=time.time() + int(j.get('expires_in') or 300))
+        try:
+            j = r.json()
+            _TOKEN.update(sl=sl, token=j['access_token'], tot=time.time() + int(j.get('expires_in') or 300))
+        except (ValueError, KeyError, TypeError):
+            raise ApiFout('EasyDMARC gaf een onleesbaar antwoord bij het aanmelden. Probeer het opnieuw.') from None
         return _TOKEN['token']
 
 
@@ -282,8 +285,17 @@ def _domein(d: dict) -> dict:
     spf, dkim, dmarc = (str(d.get(k) or 'no-record').lower() for k in ('spf', 'dkim', 'dmarc'))
     soort = str(d.get('type') or 'sending').lower()
     dom = d.get('domain', '')
+    erft = d.get('_erft') if isinstance(d.get('_erft'), dict) else None   # subdomein zonder eigen record: beleid van het hoofddomein
+    if erft:
+        policy, dmarc = erft['policy'], 'inherited'
     problemen: list[tuple] = []   # (ernst, tekst, code, wat te doen)
-    if dmarc == 'no-record' or policy == 'missing':
+    if erft and policy == 'none':
+        problemen.append(('warn', f"Dit subdomein volgt het DMARC-record van {erft['domain']}, en dat staat op alleen monitoren (p=none): nepmail wordt nog niet tegengehouden.",
+                          'beleid', f"Scherp het DMARC-record van {erft['domain']} aan naar p=quarantine zodra de falende afzenders daar zijn opgelost; dit subdomein gaat dan mee."))
+    elif erft:
+        problemen.append(('info', f"Geen eigen DMARC-record: het beleid van {erft['domain']} geldt ({POLICY_NL.get(policy, policy)}"
+                          + ('' if erft.get('sp') else ', tenzij daar met sp= iets anders is ingesteld') + ').', 'erft', ''))
+    elif dmarc == 'no-record' or policy == 'missing':
         problemen.append(('err', 'Geen DMARC-record: iedereen kan mail versturen uit naam van dit domein zonder dat ontvangers dat tegenhouden.', 'dmarc',
                           f'Zet in de DNS een TXT-record _dmarc.{dom} met v=DMARC1; p=none en als rua het rapportadres van EasyDMARC (staat bij het domein in EasyDMARC). '
                           'Begin met monitoren; staat er na 2-4 weken geen falende eigen mail meer, zet het dan op p=quarantine.'))
@@ -323,7 +335,7 @@ def _domein(d: dict) -> dict:
     status = 'err' if any(p[0] == 'err' for p in problemen) else 'warn' if any(p[0] == 'warn' for p in problemen) else 'ok'
     groep = d.get('domain_group')
     groep = (groep.get('name') if isinstance(groep, dict) else groep if isinstance(groep, str) else '') or ''
-    return {'domain': d.get('domain', ''), 'group': groep, 'policy': policy, 'policyText': POLICY_NL.get(policy, policy), 'spf': spf, 'dkim': dkim, 'dmarc': dmarc,
+    return {'domain': d.get('domain', ''), 'group': groep, 'policy': policy, 'policyText': POLICY_NL.get(policy, policy), 'inherited': erft['domain'] if erft else '', 'spf': spf, 'dkim': dkim, 'dmarc': dmarc,
             'bimi': str(d.get('bimi') or ''), 'volume': volume, 'compliance': overall, 'spfPass': _pct(d.get('spf_pass_rate')),
             'dkimPass': _pct(d.get('dkim_pass_rate')), 'type': soort, 'status': status,
             'passed': geslaagd or 0, 'failed': gefaald or 0, 'failPct': round(100 - overall, 1) if overall is not None and volume else None,
@@ -399,6 +411,31 @@ def _domeinlijst(ids: dict, sl=None) -> list[dict]:
     return uit
 
 
+def _erven(ruw: list[dict]) -> list[dict]:
+    """Een subdomein zonder eigen DMARC-record volgt het record van het hoofddomein (sp=, anders p=). Staat dat hoofddomein in dezelfde
+    lijst, dan telt dat beleid in plaats van 'Geen DMARC'."""
+    plat = [_slang(d) for d in ruw]
+
+    def naam(d):
+        return str(d.get('domain') or d.get('domain_name') or '').lower().strip('.')
+
+    def zonder(d):
+        return str(d.get('dmarc') or 'no-record').lower() == 'no-record' or str(d.get('policy') or 'missing').lower() == 'missing'
+    per = {naam(d): d for d in plat}
+    uit = []
+    for r, d in zip(ruw, plat):
+        dom = naam(d)
+        hoofd = _hoofddomein(dom)
+        h = per.get(hoofd) if hoofd != dom else None
+        if h and zonder(d) and not zonder(h):
+            sp = next((str(h[k]).lower() for k in ('subdomain_policy', 'subdomain_policy_status', 'sp') if h.get(k)), '')
+            beleid = sp if sp in ('none', 'quarantine', 'reject') else str(h.get('policy')).lower()
+            if beleid in ('none', 'quarantine', 'reject'):
+                r = {**r, '_erft': {'domain': hoofd, 'policy': beleid, 'sp': beleid == sp}}
+        uit.append(r)
+    return uit
+
+
 def _org_domeinen(org: dict, dagen: int) -> dict:
     uit, pagina, basis = [], 1, False
     while pagina <= 20:
@@ -418,7 +455,7 @@ def _org_domeinen(org: dict, dagen: int) -> dict:
         if not meta.get('hasNextPage'):
             break
         pagina += 1
-    domeinen = sorted([_domein(d) for d in uit], key=lambda x: ({'err': 0, 'warn': 1, 'ok': 2}[x['status']], x['domain']))
+    domeinen = sorted([_domein(d) for d in _erven(uit)], key=lambda x: ({'err': 0, 'warn': 1, 'ok': 2}[x['status']], x['domain']))
     return {'id': org['id'], 'org': org.get('org'), 'ws': org.get('ws'), 'name': org.get('name') or '', 'basic': basis, **_samen(domeinen)}
 
 
@@ -445,7 +482,7 @@ def _plat(s) -> str:
 
 
 def _hoofddomein(dom: str) -> str:
-    """mail.korenaar.nl -> korenaar.nl (subdomeinen horen bij dezelfde klant)."""
+    """mail.korenaar.test -> korenaar.test (subdomeinen horen bij dezelfde klant)."""
     delen = dom.split('.')
     n = 3 if len(delen) >= 3 and '.'.join(delen[-2:]) in _TWEEDELIG else 2
     return '.'.join(delen[-n:]) if len(delen) >= n else dom
@@ -551,7 +588,7 @@ def _start(dagen: int) -> None:
 def dm_overzicht(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     if not _sleutels():
-        return {'configured': False, 'admin': is_beheerder(c.staat)}
+        return {'configured': False, 'problem': GEDEELD.fout, 'admin': is_beheerder(c.staat)}
     dagen = int(b.get('days') or 30)
     with _jl:
         bezig, eind, oud = _JOB['bezig'], _JOB['eind'], _JOB['dagen']
@@ -563,9 +600,27 @@ def dm_overzicht(c: Ctx, b: dict) -> dict:
                 'days': _JOB['dagen'], 'error': _JOB['fout'], 'orgs': orgs, 'at': datetime.fromtimestamp(_JOB['eind']).strftime('%H:%M') if _JOB['eind'] else ''}
 
 
+def bekend() -> tuple[str, set]:
+    """Welke domeinen staan al in EasyDMARC? ('uit' = niet gekoppeld, 'bezig' = nog niet opgehaald, 'fout', 'klaar') en de domeinen. Voor INKY > DMARC & DNS."""
+    if not _sleutels():
+        return 'uit', set()
+    with _jl:
+        bezig, eind, fout = _JOB['bezig'], _JOB['eind'], _JOB['fout']
+        doms = {str(d.get('domain') or '').lower() for o in _JOB['orgs'] for d in o.get('domains') or []} - {''}
+    if not eind:
+        if not bezig:
+            _start(30)
+        return 'bezig', set()
+    return ('klaar' if doms else 'fout' if fout else 'klaar'), doms
+
+
 # ---------------------------------------------------------------- Afzenders per domein (wie faalt en waarom)
 def _datumvormen(dagen: int) -> list[dict]:
     return [dict(zip(('from', 'to'), _datum(dagen, v))) for v in ('iso', 'us', 'dag')]
+
+
+AFZ_PAGINA = 2000
+AFZ_MAX = 10   # bovengrens: 20.000 rapportregels per domein
 
 
 @api('dm.afzenders')
@@ -576,22 +631,34 @@ def dm_afzenders(c: Ctx, b: dict) -> dict:
     with _jl:
         eigen = next((o for o in _JOB['orgs'] if any(d['domain'] == dom for d in o.get('domains') or [])), None)
     ids = _ids(eigen) if eigen else {}
-    rijen, fout = None, ''
+    rijen, fout, afgekapt = None, '', False
     vormen = _datumvormen(int(b.get('days') or 30))
     varianten = [(i, plek) for plek in ('body', 'query') for i in range(len(vormen))]
     if 'rua' in _DATUMVORM:
         varianten = [_DATUMVORM['rua']]
     for i, plek in varianten:
         dr = vormen[i]   # schema niet eenduidig: varianten proberen, de werkende onthouden
-        body = {'domainNames': [dom], 'reportType': 'non-compliant', 'dateRange': dr, 'filters': {}, 'page': 1, 'pageSize': 2000}
+        body = {'domainNames': [dom], 'reportType': 'non-compliant', 'dateRange': dr, 'filters': {}, 'page': 1, 'pageSize': AFZ_PAGINA}
         if plek == 'body':
             body.update(ids)
         try:
             j = _req('POST', '/v1/dmarc/rua/reports', body, params=ids if plek == 'query' and ids else None)
-            rijen = j.get('data') or []
+            rijen = list(j.get('data') or [])
             if 'rua' not in _DATUMVORM:
                 log.info('EasyDMARC: rapportregels werken met %s, ids in %s', dr, plek)
                 _DATUMVORM['rua'] = (i, plek)
+            while (j.get('meta') or {}).get('hasNextPage'):
+                if body['page'] >= AFZ_MAX:
+                    afgekapt = True
+                    break
+                body['page'] += 1
+                try:
+                    j = _req('POST', '/v1/dmarc/rua/reports', body, params=ids if plek == 'query' and ids else None)
+                except ApiFout as e:   # wat al binnen is tonen, met de melding dat het niet alles is
+                    log.info('EasyDMARC: rapportregels pagina %d: %s', body['page'], e)
+                    afgekapt = True
+                    break
+                rijen += j.get('data') or []
             break
         except ApiFout as e:
             fout = str(e)
@@ -626,7 +693,7 @@ def dm_afzenders(c: Ctx, b: dict) -> dict:
                     'ips': sorted(g['ips'])[:5], 'from': sorted(g['from'])[:3], 'countries': sorted(g['countries'])[:5],
                     'advice': 'Is dit een eigen dienst (bijv. nieuwsbrief, CRM, scanner, website)? Voeg hem toe aan SPF en zet DKIM aan bij die dienst. '
                               'Herken je hem niet, dan is het waarschijnlijk spoofing en wordt het tegengehouden zodra DMARC op quarantine/reject staat.'})
-    return {'domain': dom, 'senders': uit, 'total': sum(g['count'] for g in groepen.values())}
+    return {'domain': dom, 'senders': uit, 'total': sum(g['count'] for g in groepen.values()), 'partial': afgekapt}
 
 
 # ---------------------------------------------------------------- Koppeling (alleen app-beheerder)
@@ -681,7 +748,7 @@ def dm_rapport(c: Ctx, b: dict) -> dict:
         raise ApiFout('Klant niet gevonden in het overzicht; vernieuw eerst.')
     afz = {}
     for d in org['domains'][:15]:
-        if d['volume'] and (d['compliance'] or 100) < 98:
+        if d['volume'] and d['compliance'] is not None and d['compliance'] < 98:   # 0% telt ook: juist dan wil je zien wie er faalt
             try:
                 afz[d['domain']] = dm_afzenders(c, {'domain': d['domain'], 'days': _JOB['dagen']})['senders'][:6]
             except ApiFout:
@@ -696,7 +763,8 @@ def dm_rapport(c: Ctx, b: dict) -> dict:
 @api('dm.status')
 def dm_status(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
-    return {'configured': _sleutels() is not None, 'admin': is_beheerder(c.staat)}
+    gekoppeld = _sleutels() is not None
+    return {'configured': gekoppeld, 'problem': '' if gekoppeld else GEDEELD.fout, 'admin': is_beheerder(c.staat)}
 
 
 

@@ -203,6 +203,11 @@ def handleiding_pdf(p: dict, waarden: dict) -> tuple[str, bytes] | None:
     return f'Handleiding - {naam}.pdf', maak_pdf(h, t, str(waarden.get('klant') or ''))
 
 
+def _stap(x: str) -> str:
+    """Een stap als HTML: **vet** en regeleinden mogen, de rest wordt veilig gemaakt."""
+    return re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', html.escape(x)).replace('\n', '<br>')
+
+
 def html_van(t: dict, klant: str, afzender: str) -> str:
     """Pure functie: nette HTML-mail (tabellen en inline stijl, leest goed in Outlook). {voornaam} wordt per ontvanger ingevuld."""
     from .h_mail import DONKER, KLEUR, LEI
@@ -211,7 +216,7 @@ def html_van(t: dict, klant: str, afzender: str) -> str:
     def blok(kop, tekst):
         return (f'<tr><td style="padding:14px 0 0"><div style="font-size:13px;font-weight:bold;color:{KLEUR};text-transform:uppercase;letter-spacing:.4px">{e(kop)}</div>'
                 f'<div style="margin-top:4px;color:{LEI};font-size:14px;line-height:1.55">{tekst}</div></td></tr>')
-    doe = ''.join(f'<li style="margin:0 0 6px">{e(x)}</li>' for x in t['doe'])
+    doe = ''.join(f'<li style="margin:0 0 6px">{_stap(x)}</li>' for x in t['doe'])
     extra = (f'<tr><td style="padding:14px 0 0"><div style="padding:12px 14px;background:#f2f6f9;border-left:3px solid {KLEUR};color:{LEI};font-size:14px;line-height:1.5">'
              f"{'<br>'.join(e(x) for x in t['extra'].splitlines())}</div></td></tr>") if t.get('extra') else ''
     bijl = (f'<tr><td style="padding:16px 0 0"><div style="padding:12px 14px;background:#e6f5ec;border-left:3px solid #2e9e5b;color:{LEI};font-size:14px;line-height:1.5">'
@@ -250,7 +255,7 @@ def samen_html(ts: list[dict], klant: str, afzender: str, onderwerp: str, extra:
     inhoud = ''.join(f'<li style="margin:0 0 4px">{e(t["onderwerp"])}</li>' for t in ts)
     delen = ''
     for i, t in enumerate(ts, 1):
-        doe = ''.join(f'<li style="margin:0 0 6px">{e(x)}</li>' for x in t['doe'])
+        doe = ''.join(f'<li style="margin:0 0 6px">{_stap(x)}</li>' for x in t['doe'])
         links = ''.join(f'<div style="margin:4px 0"><a href="{e(x["url"])}" style="color:{KLEUR};font-weight:bold;text-decoration:underline">{e(x["label"])}</a></div>' for x in t.get('links') or [])
         delen += (f'<tr><td style="padding:22px 0 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>'
                   f'<td width="34" valign="top"><div style="width:28px;height:28px;border-radius:14px;background:{KLEUR};color:#fff;font-weight:bold;font-size:14px;line-height:28px;text-align:center">{i}</div></td>'
@@ -331,17 +336,28 @@ def _lees(vers: bool = False) -> dict:
         return {}
 
 
-def _zet(ak_id: str, waarde: dict | None) -> None:
-    from .h_backup import GEDEELD
-    alles = json.loads(GEDEELD.lees_raw(SLEUTEL, 0) or '{}')   # vers lezen vóór schrijven
-    if waarde is None:
-        alles.pop(ak_id, None)
-    else:
-        alles[ak_id] = waarde
-    # alleen het laatste jaar bewaren
-    grens = time.time() - 365 * 86400
-    alles = {k: v for k, v in alles.items() if float(v.get('when') or v.get('at') or 0) > grens or v.get('status') == 'gepland'}
-    GEDEELD.schrijf_raw(SLEUTEL, json.dumps(alles, ensure_ascii=False))
+def _zet(ak_id: str, waarde: dict | None, van_status: str = '') -> bool:
+    """Vers lezen en met versiecontrole schrijven. van_status: alleen wijzigen als de aankondiging die status nog heeft (annuleren of
+    oppakken); anders False, want een collega was eerder."""
+    from .h_backup import GEDEELD, Botsing
+    for poging in range(6):
+        w, tag = GEDEELD.lees_vers_tag(SLEUTEL)
+        alles = json.loads(w or '{}')
+        if van_status and (alles.get(ak_id) or {}).get('status') != van_status:
+            return False
+        if waarde is None:
+            alles.pop(ak_id, None)
+        else:
+            alles[ak_id] = waarde
+        # alleen het laatste jaar bewaren
+        grens = time.time() - 365 * 86400
+        alles = {k: v for k, v in alles.items() if float(v.get('when') or v.get('at') or 0) > grens or v.get('status') == 'gepland'}
+        try:
+            GEDEELD.schrijf_als(SLEUTEL, json.dumps(alles, ensure_ascii=False), tag)
+            return True
+        except Botsing:
+            time.sleep(0.4 * (poging + 1))
+    raise ApiFout('Een collega wijzigde dit tegelijk; probeer het opnieuw.')
 
 
 def _inhoud_zet(ak_id: str, inhoud: dict | None) -> None:
@@ -369,7 +385,14 @@ def _klant(c: Ctx, b: dict):
         if k.get('access') is False:
             raise ApiFout(f"Geen toegang tot Microsoft 365 van {k.get('name') or b.get('company')} (GDAP). Regel eerst de toegang in het klantenoverzicht.")
         t = _klant_openen(c.staat, k['id'], k.get('name') or b.get('company') or '')
-        return _Ctx(c.staat, 'ak', t.id), str(b.get('company') or k.get('name') or ''), b.get('companyId')
+        cid = b.get('companyId')
+        if cid in (None, ''):
+            try:   # alleen de Microsoft 365-klant bekend: het Autotask-bedrijf erbij zoeken, voor de kopie aan de contactpersoon
+                from .h_koppel import klant
+                cid = klant(c.staat, tid=t.id).get('companyId')
+            except Exception:  # noqa: BLE001
+                cid = None
+        return _Ctx(c.staat, 'ak', t.id), str(b.get('company') or k.get('name') or ''), cid
     t = c.t
     cid = None
     try:
@@ -534,13 +557,21 @@ def ak_handleiding(c: Ctx, b: dict) -> dict:
     if b.get('preview'):
         return {'files': [{'name': n, 'data': base64.b64encode(d).decode()} for n, d in pdfs]}
     map_ = Path.home() / 'Downloads'
-    map_.mkdir(exist_ok=True)
+    namen = []
     for n, d in pdfs:
         pad = map_ / n
-        pad.write_bytes(d)
+        for i in range(1, 10):   # staat hetzelfde bestand nog open in Adobe, dan is het op slot: opslaan onder een volgnummer
+            try:
+                map_.mkdir(parents=True, exist_ok=True)
+                pad.write_bytes(d)
+                break
+            except OSError as e:
+                if i == 9:
+                    raise ApiFout(f"Opslaan in {map_} lukt niet. Sluit '{n}' als die nog openstaat en probeer het opnieuw.") from e
+                pad = map_ / f'{Path(n).stem} ({i}){Path(n).suffix}'
+        namen.append(pad.name)
         if b.get('open'):
             _openen(pad)
-    namen = [n for n, _ in pdfs]
     return {'names': namen, 'name': namen[0], 'folder': str(map_)}
 
 
@@ -610,8 +641,12 @@ def ak_annuleren(c: Ctx, b: dict) -> dict:
     x = alles.get(str(b['id']))
     if not x or x.get('status') != 'gepland':
         raise ApiFout('Deze aankondiging is niet (meer) gepland.')
-    _zet(x['id'], {**x, 'status': 'geannuleerd', 'cancelledBy': _ik_naam(c)[0]})
-    _inhoud_zet(x['id'], None)
+    if not _zet(x['id'], {**x, 'status': 'geannuleerd', 'cancelledBy': _ik_naam(c)[0]}, 'gepland'):
+        raise ApiFout('Deze aankondiging wordt net verstuurd en is niet meer te annuleren.')
+    try:
+        _inhoud_zet(x['id'], None)
+    except ApiFout as e:   # de aankondiging zelf staat al op geannuleerd
+        log.info('Inhoud van geannuleerde aankondiging niet opgeruimd: %s', str(e)[:160])
     c.L(f"Geplande aankondiging '{x.get('title')}' voor {x.get('klant')} geannuleerd.")
     return {}
 
@@ -629,7 +664,8 @@ def _ronde(staat) -> None:
         x = alles.get(ak_id)
         if not x or x.get('status') != 'gepland':
             continue
-        _zet(ak_id, {**x, 'status': 'bezig', 'claimedBy': ik, 'claimedAt': time.time()})   # claimen: niemand anders pakt hem nog
+        if not _zet(ak_id, {**x, 'status': 'bezig', 'claimedBy': ik, 'claimedAt': time.time()}, 'gepland'):   # claimen: niemand anders pakt hem nog
+            continue
         try:
             inhoud = _inhoud(ak_id)
             if not inhoud.get('html'):

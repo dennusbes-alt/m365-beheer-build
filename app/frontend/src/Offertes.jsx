@@ -2,7 +2,7 @@
 // stuurt hem naar de klant, de klant geeft akkoord en daarna gaat elke regel zijn eigen, factuurveilige weg (zie h_offerteaanvraag.py).
 // Eén overzicht voor iedereen (Servicedesk > Offertes en Sales > Offerteaanvragen) met per aanvraag wie aan zet is.
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Ban, Check, CheckCircle2, ClipboardList, FileText, FolderPlus, Hourglass, MessageSquare, PackagePlus, Phone, Plus, RefreshCw, Send, ThumbsUp, Ticket, UserCheck, X, KeyRound, Package, ScrollText, Truck } from 'lucide-react';
+import { ArrowRight, Ban, Check, CheckCircle2, ClipboardList, FileText, FolderPlus, Hourglass, MessageSquare, PackagePlus, Phone, Plus, RefreshCw, Send, ThumbsUp, Ticket, UserCheck, X, KeyRound, Package, PackageCheck, PackageX, ScrollText, Truck, Undo2 } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Leeg, Loading, SearchBox, Vernieuw } from './ui.jsx';
@@ -12,6 +12,8 @@ import { Verzendingen, loopt, offerteVersturen } from './OfferteVerzend.jsx';
 import { Levering } from './Pakbonnen.jsx';
 import { historieTonen } from './BestelHistorie.jsx';
 import { Filterbalk, KpiStrook, StatusPill } from './Rijk.jsx';
+import { Meer } from './SalesWerk.jsx';
+import { akkoordMelden, bestellingLoopt, bestellingStoppen, geleverdMelden } from './BestelActies.jsx';
 
 // audit C10: 'wordt uitgevoerd' na 10 minuten nog niet klaar = vastgelopen (app gesloten of onverwachte fout); dan met de hand afronden
 const blijftHangen = (o) => !!(o.execution?.busy && Date.now() - new Date(String(o.execution.at || '').replace(' ', 'T')).getTime() > 600000);
@@ -73,23 +75,27 @@ export function Stappen({ o }) {
 // ---------------------------------------------------------------- per ticket of project: alles wat de klant afneemt
 export function AfnameKaart({ t, project, onActie, verbergLeeg }) {
   const [d, setD] = useState(null);
-  const laad = () => api('oa.afname', project ? { projectId: project.id } : { ticketId: t.id }, { quiet: true }).then(setD).catch(() => setD({ offers: [], orders: [], licenses: [] }));
+  const laad = () => api('oa.afname', project ? { projectId: project.id } : { ticketId: t.id }, { quiet: true }).then(setD).catch((e) => setD({ offers: [], orders: [], licenses: [], error: e.message }));
   useEffect(() => { laad(); }, [t?.id, project?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const bron = project ? { projectId: project.id, projectName: project.name, companyId: project.companyId, company: project.company, taskId: project.taskId, taskTitle: project.taskTitle } : t;
   const aanvragen = async () => { if (await offerteAanvragen(bron)) { laad(); if (onActie) onActie(); } };
-  const leeg = d && !d.offers.length && !d.orders.length && !d.licenses.length;
-  const lopend = d ? d.orders.filter((x) => x.status !== 'binnen').length + d.licenses.filter((x) => x.status !== 'afgerond').length
+  const leeg = d && !d.error && !d.offers.length && !d.orders.length && !d.licenses.length;
+  const klaarMet = (gelukt) => { if (gelukt) { laad(); if (onActie) onActie(); } };
+  const teLeveren = d ? d.orders.filter((x) => x.toDeliver) : [];
+  const bij = { ticketId: project ? null : t?.id };   // vanuit een ticket: de app zet het in de registratie van dat ticket
+  const lopend = d ? d.orders.filter(bestellingLoopt).length + d.licenses.filter((x) => x.status !== 'afgerond').length
     + d.offers.filter((o) => !['afgerond', 'afgewezen', 'ingetrokken'].includes(o.status)).length : 0;
   // v2.156: in het ticketvenster staat 'nog niets' al in de strook bovenaan en de knoppen onder Acties > Klant wil iets afnemen
   if (verbergLeeg && (!d || leeg)) return null;
   return (
     <Card title={leeg || !d ? 'Klant wil iets afnemen' : `Loopt buiten dit ${project ? 'project' : 'ticket'}: bestellingen, offertes en licenties`} icon={PackagePlus}
       className={lopend ? 'oa-lopend' : ''}
-      right={<div className="btns">{lopend > 0 && <Chip k="o">{lopend} lopend</Chip>}<Btn s icon={ClipboardList} onClick={aanvragen}>Offerte aanvragen</Btn></div>}>
+      right={<div className="btns">{lopend > 0 && <Chip k="o">{lopend} lopend</Chip>}
+        {teLeveren.length > 1 && <Btn s v="p" icon={PackageCheck} onClick={async () => klaarMet(await geleverdMelden(teLeveren.map((x) => x.id), bij))} title={teLeveren.map((x) => x.what).join(', ')}>Alles geleverd aan klant ({teLeveren.length})</Btn>}<Btn s icon={ClipboardList} onClick={aanvragen}>Offerte aanvragen</Btn></div>}>
       {lopend > 0 ? <div className="hint" style={{ marginTop: 0 }}>Dit loopt nog buiten {project ? 'het project' : 'het ticket'} om; hieronder de stand en wie aan zet is.</div> :
       <div className="hint" style={{ marginTop: 0 }}>Prijs nog afspreken of een grotere klus? <b>Offerte aanvragen</b>: sales maakt de offerte, stuurt hem naar de klant en na akkoord
         van de klant regelt de app bestellen, contract en facturatie. Prijs bekend en klant akkoord? {project ? 'Zet producten via Voorraad op het project' : 'Gebruik Voorraad / bestellen, Licentie of Telefonie bij Acties'}.</div>}
-      {!d ? <Loading text="Ophalen..." /> : leeg ? <div className="hint">Nog niets aangevraagd of besteld voor {project ? 'dit project' : 'dit ticket'}.</div> : (
+      {!d ? <Loading text="Ophalen..." /> : d.error ? <Msg kind="warn">Dit kon niet worden opgehaald: {d.error} <button type="button" className="linkknop" onClick={laad}>Opnieuw</button></Msg> : leeg ? <div className="hint">Nog niets aangevraagd of besteld voor {project ? 'dit project' : 'dit ticket'}.</div> : (
         <div className="oa-afname">
           {d.offers.map((o) => (
             <button key={o.id} type="button" className="oa-regel" onClick={() => naarOfferte(o.id)} title="Openen in het overzicht">
@@ -101,14 +107,28 @@ export function AfnameKaart({ t, project, onActie, verbergLeeg }) {
                 x.orderedAt && `besteld ${x.orderedAt}${x.orderedBy ? ` door ${x.orderedBy}` : ''}${x.supplier ? ` bij ${x.supplier}` : ''}`,
                 x.po && `inkooporder ${x.po}`, x.supplierRef && `kenmerk ${x.supplierRef}`,
                 x.status === 'besteld' && x.expected && `verwacht ${x.expected}`,
-                x.receivedAt && `binnen ${x.receivedAt}${x.receivedBy ? ` (${x.receivedBy})` : ''}`].filter(Boolean).join(' · ')}</small>
+                x.receivedAt && `binnen ${x.receivedAt}${x.receivedBy ? ` (${x.receivedBy})` : ''}`,
+                x.deliveredAt && `geleverd aan de klant ${x.deliveredAt}${x.deliveredBy ? ` (${x.deliveredBy})` : ''}`,
+                x.wanted && !x.deliveredAt && `klant wil het op ${x.wanted}`, x.responsible && `verantwoordelijk: ${x.responsible}`].filter(Boolean).join(' · ')}</small>
+              {x.late && <small style={{ color: 'var(--rd)' }}>Te laat: {x.late}</small>}
+              {x.deviations?.map((a) => <small key={a} style={{ color: 'var(--rd)' }}>Afwijking: {a}</small>)}
+              {x.reason && <small>Reden: {x.reason}</small>}
               {x.status === 'besteld' && (x.delivery || !project) && <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 2 }}>
                 {x.delivery && <Levering d={x.delivery} />}
                 {!x.delivery?.code && <Btn s icon={Truck} onClick={async () => { if (await ttInvullen(x)) { laad(); if (onActie) onActie(); } }}>{x.delivery ? 'Track & trace aanvullen' : 'Track & trace invullen'}</Btn>}</span>}
               {x.note && <small>Opmerking: {x.note}</small>}
-              <small>{x.next ? `Volgende stap: ${x.next}` : x.status === 'binnen' ? (x.charged ? 'Staat op het ' + (project ? 'project' : 'ticket') + ' en wordt gefactureerd na afronden' : 'Op voorraad') : ''}{x.price != null ? ` · offerteprijs ${eur(x.price)}` : ''}
+              <small>{x.next ? `Volgende stap: ${x.next}` : x.status === 'binnen' ? (x.charged ? 'Staat op het ' + (project ? 'project' : 'ticket') + ' en wordt gefactureerd' : 'Op voorraad') : ''}{x.price != null ? ` · offerteprijs ${eur(x.price)}` : ''}
                 {x.history?.length > 0 && <>{' · '}<button type="button" className="linkknop" onClick={() => historieTonen(x.what, x.history)} title="Wat er met deze bestelling gebeurde, wanneer en door wie">Historie</button></>}</small></span>
-              <Chip k={x.color || (x.status === 'binnen' ? 'g' : x.status === 'open' ? 'o' : '')}>{x.statusLabel}</Chip></div>))}
+              {x.approval === 'wacht' && x.status === 'open' && <Btn s icon={ThumbsUp} onClick={async () => klaarMet(await akkoordMelden(x, bij))}>Klant akkoord?</Btn>}
+              {x.toDeliver && <Btn s v="p" icon={PackageCheck} onClick={async () => klaarMet(await geleverdMelden([x.id], bij))}>Geleverd aan klant</Btn>}
+              <Chip k={x.color || (x.status === 'binnen' ? 'g' : x.status === 'open' ? 'o' : '')}>{x.statusLabel}</Chip>
+              <Meer s label="" items={[
+                x.canDeliver && !x.toDeliver && ['Geleverd aan klant', PackageCheck, async () => klaarMet(await geleverdMelden([x.id], bij))],
+                x.status === 'binnen' && x.deliveredAt && ['Toch nog niet geleverd', Undo2, async () => klaarMet(await geleverdMelden([x.id], { ...bij, undo: true })), { uitleg: 'Kan zolang het niet gefactureerd is' }],
+                ['binnen', 'beschadigd'].includes(x.status) && ['Retour', Undo2, async () => klaarMet(await bestellingStoppen(x, 'retour', bij)), { uitleg: 'Naar de leverancier of terug op onze voorraad' }],
+                ['besteld', 'binnen'].includes(x.status) && ['Beschadigd', PackageX, async () => klaarMet(await bestellingStoppen(x, 'beschadigd', bij))],
+                ['open', 'besteld'].includes(x.status) && ['Bestelling annuleren', Ban, async () => klaarMet(await bestellingStoppen(x, 'geannuleerd', bij)), { gevaar: true }],
+              ]} /></div>))}
           {d.licenses.map((x) => (
             <div key={x.id} className="oa-regel">{/telefonie/i.test(x.what) ? <Phone size={15} /> : <KeyRound size={15} />}<span className="oa-wat"><b>{x.what}</b>{x.offer ? ` · offerte ${x.offer}` : ''}
               <small>{x.status === 'afgerond' ? 'Op het contract en bij de abonnementswijzigingen voor Exact' : 'De directie bestelt en zet het op het contract'}</small></span>
@@ -125,7 +145,7 @@ export function AfnameStrip({ t, gen }) {
   const lic = d.licenses.filter((x) => !/telefonie/i.test(x.what));
   const tel = d.licenses.filter((x) => /telefonie/i.test(x.what));
   const licTekst = (l) => l.map((x) => `${x.what.replace(/^[^:]*:\s*/, '')} (${x.status === 'afgerond' ? 'op het contract, maandelijks' : x.status === 'opgepakt' ? 'opgepakt' : 'aangevraagd'})`).join(', ');
-  const lopendeOrders = d.orders.filter((x) => x.status !== 'binnen');
+  const lopendeOrders = d.orders.filter(bestellingLoopt);
   const offertes = d.offers.filter((o) => !['afgewezen', 'ingetrokken'].includes(o.status));
   const c = d.contract;
   const regels = [
@@ -133,7 +153,7 @@ export function AfnameStrip({ t, gen }) {
     [Package, 'Producten', d.charges?.length ? d.charges.map((x) => x.what + (x.billed ? ' (gefactureerd)' : '')).join(', ') : d.charges ? 'geen' : '', d.charges?.length ? 'g' : ''],
     [Truck, 'Bestelling', lopendeOrders.length ? lopendeOrders.map((x) => `${x.what} (${x.statusLabel.toLowerCase()}${x.status === 'besteld'
       ? (x.delivery?.code || x.delivery?.url ? ` · ${[x.delivery.carrier, x.delivery.code].filter(Boolean).join(' ') || 'track & trace'}` : ' · nog geen track & trace') : ''})`).join(', ')
-      : d.orders.length ? 'alles binnen' : 'geen', lopendeOrders.length ? 'o' : d.orders.length ? 'g' : '', lopendeOrders.find((x) => x.delivery?.url)?.delivery.url],
+      : d.orders.length ? (d.orders.some((x) => x.status === 'binnen') ? 'alles binnen en geleverd' : 'loopt niet meer') : 'geen', lopendeOrders.length ? 'o' : d.orders.length ? 'g' : '', lopendeOrders.find((x) => x.delivery?.url)?.delivery.url],
     [KeyRound, 'Licentie / abonnement', lic.length ? licTekst(lic) : 'geen', lic.some((x) => x.status !== 'afgerond') ? 'o' : lic.length ? 'g' : ''],
     ...(tel.length ? [[Phone, 'Telefonie', licTekst(tel), tel.some((x) => x.status !== 'afgerond') ? 'o' : 'g']] : []),
     [FileText, 'Offerte', offertes.length ? offertes.map((o) => `${o.nr} (${o.statusLabel.toLowerCase()})`).join(', ') : 'geen', offertes.length ? 'b' : ''],
@@ -236,7 +256,7 @@ export default function Offertes({ sales = false }) {
             : (
               <div className="kt-wrap">
                 <table className="kt oa-tabel" aria-label="Offerteaanvragen">
-                  <colgroup><col style={{ width: 88 }} /><col /><col style={{ width: '18%' }} /><col style={{ width: '13%' }} /><col style={{ width: 150 }} /><col style={{ width: 120 }} /></colgroup>
+                  <colgroup><col style={{ width: 108 }} /><col /><col style={{ width: '18%' }} /><col style={{ width: '12%' }} /><col style={{ width: 190 }} /><col style={{ width: 120 }} /></colgroup>
                   <thead><tr><th>Nummer</th><th>Aanvraag</th><th>Klant</th><th>Aanvrager</th><th>Status</th><th className="kt-num">Bedrag</th></tr></thead>
                   <tbody>{lijst.map((o) => {
                     const bedrag = [o.totals.eenmalig > 0 && eur(o.totals.eenmalig), o.totals.maand > 0 && `${eur(o.totals.maand)} p/m`].filter(Boolean).join(' + ');
@@ -278,7 +298,7 @@ function SalesWie({ o, d, doe }) {
   const [open, setOpen] = useState(false);
   const [mensen, setMensen] = useState(null);
   const kan = d.canSales && ['aangevraagd', 'in_behandeling', 'verstuurd'].includes(o.status);
-  useEffect(() => { if (open && !mensen) api('oa.sales.mensen', {}, { quiet: true }).then((x) => setMensen(x.people || [])).catch(() => setMensen([])); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (open && !mensen) api('oa.sales.mensen', {}, { quiet: true }).then((x) => setMensen(x.people || [])).catch((e) => { setOpen(false); toast(e.message, 'e'); }); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const naar = async (to, ok) => { if (await doe('oa.overdragen', { to }, to === 'open' ? 'Terugzetten...' : 'Overdragen...', ok)) setOpen(false); };
   if (!open) return <span className="oa-wie"><b>{o.salesBy || (o.status === 'aangevraagd' ? 'Nog niemand' : '-')}</b>
     {kan && <button type="button" className="linkknop" onClick={() => setOpen(true)}>{o.salesBy ? 'Wijzigen' : 'Toewijzen'}</button>}</span>;

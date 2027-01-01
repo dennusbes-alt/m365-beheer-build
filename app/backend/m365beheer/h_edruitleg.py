@@ -137,10 +137,44 @@ def mitre(tactiek: str, mid: str = '') -> str:
     return f"{t}{f' ({nl})' if nl else ''}{f' · {mid}' if mid else ''}"
 
 
+# 'data' beschrijft vooral wat er GEBEURDE (opdracht, paden, ontcijferde tekst, analyse): daarin staat 'remove' of 'error' zonder dat Datto iets deed.
+# Alleen velden die over een ingreep gaan, tellen mee.
+INGREEP = re.compile(r'^(?!rule)(action|.*(quarantin|remediat|disposition)|respon|result$|status$|(is|was)?(deleted|removed|blocked|killed|terminated|isolated|prevented)$)', re.I)
+
+
+def _gedaan(w, zonder_inhoud: bool = False) -> str:
+    """Tekst over wat er gedaan is. Ja/nee-velden tellen alleen bij ja ({'quarantined': false} is juist niets gedaan)."""
+    if isinstance(w, str) and w[:1] in '{[':
+        try:
+            w = json.loads(w)
+        except ValueError:
+            pass
+    if not isinstance(w, (dict, list)):
+        return '' if zonder_inhoud else _tekst(w)
+    uit: list[str] = []
+
+    def loop(x, sleutel: str, diep: int, telt: bool) -> None:
+        telt = telt or bool(INGREEP.search(sleutel))
+        if diep > 6 or len(uit) > 300 or (not telt and not isinstance(x, (dict, list))):
+            return
+        if isinstance(x, dict):
+            for k, v in x.items():
+                loop(v, str(k), diep + 1, telt)
+        elif isinstance(x, list):
+            for v in x[:40]:
+                loop(v, sleutel, diep + 1, telt)
+        elif x in (None, '', False, 0) or str(x).strip().lower() in ('false', 'no', 'none', 'null'):
+            return
+        else:
+            uit.append(f'{sleutel} {x}'.lower())
+    loop(w, '', 0, not zonder_inhoud)
+    return ' '.join(uit)
+
+
 def uitkomst(ruw: dict) -> dict:
     """Wat Datto zelf al met de melding deed: {code, label, kleur, bron, mislukt}. code '' = niets gedaan (alleen gemeld) of onbekend."""
     rd = ruw.get('responseData')
-    tekst = ' '.join(_tekst(ruw.get(k)) for k in ('responseData', 'data', 'action', 'actionTaken', 'status', 'result', 'disposition'))
+    tekst = ' '.join([_gedaan(rd), _gedaan(ruw.get('data'), True), *(_tekst(ruw.get(k)) for k in ('action', 'actionTaken', 'status', 'result', 'disposition'))])
     ok = ruw.get('extensionSuccess')
     for code, patroon, label, kleur in UITKOMST:
         if re.search(patroon, tekst):
@@ -189,9 +223,8 @@ def advies(a: dict, agent: dict | None, acties: list[dict], quarantaine: list[di
                     'Controleer de uitkomst in de tijdlijn hieronder. Is de dreiging weg (en komt de melding niet terug), handel de melding dan af; '
                     'anders kies je nog een respons-actie.', 'actie': 'respons'})
     else:
-        uit.append({'t': 'Er is nog niets gedaan met deze melding', 'x': 'Beoordeel de melding: is het bestand of programma bekend bij de klant? Kwaadaardig of onbekend: '
-                    'zet het bestand in quarantaine of verwijder het, stop het proces en isoleer het apparaat bij twijfel. Onschuldig: markeer als vals alarm.',
-                    'actie': 'respons'})
+        uit.append({'t': 'Er is nog niets gedaan met deze melding', 'x': 'Weet je niet zeker dat het onschuldig is? Zet de melding door naar de tweede lijn en isoleer het apparaat als het gevaarlijk lijkt. '
+                    'Ga niet zelf op de computer processen stoppen of bestanden weggooien. Zeker onschuldig en bekend bij de klant: markeer als vals alarm.'})
     if d.get('soort') == 'verdacht gedrag (heuristiek)' or d.get('soort') == 'ongewenste software (PUA)':
         uit.append({'t': 'Kans op vals alarm', 'x': 'Dit soort detectie is vaker onterecht. Vraag de gebruiker of klant of het programma bekend en nodig is.'})
     if d.get('soort') in ('ransomware', 'achterdeur (backdoor)', 'worm') or a.get('severity') == 'critical':
@@ -203,6 +236,7 @@ def advies(a: dict, agent: dict | None, acties: list[dict], quarantaine: list[di
     if p.get('naam', '').startswith('webserver') or p.get('naam') == 'websitemap':
         uit.append({'t': 'Webserver: zoek de bron', 'x': 'Zolang de kwaadaardige webpagina op de server staat, maakt IIS het bestand steeds opnieuw aan. Laat L2 de websitemap '
                     'controleren en eventueel de Evidence Collector draaien voor onderzoek.'})
-    uit.append({'t': 'Afronden', 'x': 'Klaar? Handel de melding af met een korte toelichting (wat je hebt beoordeeld of gedaan). Bij vals alarm: kies "Vals alarm", '
-                'dan kan het bestand ook terug uit quarantaine en komt er een exclusion.'})
+    uit.append({'t': 'Afronden', 'x': 'Klaar? Handel de melding af met een korte toelichting (wat je hebt beoordeeld of gedaan). Bij vals alarm: kies "Vals alarm"' + (
+                    ', dan kan het bestand ook terug uit quarantaine en kun je een exclusion maken.' if a.get('kind', 'av') == 'av' else
+                    '. Een exclusion helpt bij deze soort melding niet: komt hij vaker terug, dan maakt de tweede lijn een onderdrukkingsregel in Datto EDR.')})
     return uit

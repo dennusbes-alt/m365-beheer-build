@@ -212,4 +212,13 @@ def _datto():
 
 
 _AR._datto = _datto
-_AR._org_van_tenant = lambda tid, naam: ('tmock', naam)
+_AR_ORG = _AR._org_van_tenant
+
+
+def _org_van_tenant(tid, naam):
+    """Alleen voor de hardening-schermen hoort elke klant bij de nep-computers hierboven; elders elke klant zijn eigen organisatie."""
+    import sys
+    return ('tmock', naam) if sys._getframe(1).f_globals.get('__name__', '').endswith('h_hardeningregels') else _AR_ORG(tid, naam)
+
+
+_AR._org_van_tenant = _org_van_tenant

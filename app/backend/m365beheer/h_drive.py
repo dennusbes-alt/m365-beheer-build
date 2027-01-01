@@ -69,9 +69,19 @@ class Google:
     def token(self) -> str:
         if time.time() < self._tot - 120:
             return self._tok
-        r = _S.post('https://oauth2.googleapis.com/token', data={'grant_type': 'urn:ietf:params:oauth:grant-type:jwt-bearer', 'assertion': _jwt(self.sa, self.gebruiker, self.bereik)}, timeout=30)
+        try:
+            bewijs = _jwt(self.sa, self.gebruiker, self.bereik)
+        except (ValueError, TypeError, AttributeError) as e:   # geknipte of beschadigde sleutel
+            raise ApiFout('De sleutel in dit bestand is niet leesbaar. Maak in Google een nieuwe JSON-sleutel voor het serviceaccount en kies dat bestand.') from e
+        try:
+            r = _S.post('https://oauth2.googleapis.com/token', data={'grant_type': 'urn:ietf:params:oauth:grant-type:jwt-bearer', 'assertion': bewijs}, timeout=30)
+        except requests.RequestException as e:
+            raise ApiFout('Google is niet te bereiken. Controleer de internetverbinding en probeer het opnieuw.') from e
         if r.status_code != 200:
-            fout = (r.json() if r.content else {}).get('error_description') or r.text[:200]
+            try:
+                fout = r.json().get('error_description') or r.text[:200]
+            except (ValueError, AttributeError):
+                fout = r.text[:200]
             if 'unauthorized_client' in r.text:
                 raise ApiFout(f'Google weigert het serviceaccount voor {self.gebruiker}: voeg in de Google-beheerconsole (Beveiliging > API-beheer > Domeinbrede delegatie) '
                               f'bij client-ID {self.sa.get("client_id")} het bereik {self.bereik} toe.')
@@ -82,7 +92,14 @@ class Google:
 
     def get(self, url: str, stream: bool = False, **params):
         for poging in range(5):
-            r = _S.get(url, params=params or None, headers={'Authorization': 'Bearer ' + self.token()}, timeout=(20, 300), stream=stream)
+            kop = {'Authorization': 'Bearer ' + self.token()}
+            try:
+                r = _S.get(url, params=params or None, headers=kop, timeout=(20, 300), stream=stream)
+            except requests.RequestException as e:   # verbinding viel weg: opnieuw, anders stopt de hele bron op één hapering
+                if poging == 4:
+                    raise ApiFout('Google is niet te bereiken. Controleer de internetverbinding en probeer het opnieuw.') from e
+                time.sleep(2 ** poging)
+                continue
             if r.status_code in (429, 500, 502, 503) or (r.status_code == 403 and 'rateLimit' in r.text[:500]):
                 time.sleep(min(30, 2 ** poging))
                 continue
@@ -130,7 +147,7 @@ def drive_key(c: Ctx, b: dict) -> dict:
         sa = json.loads(str(b.get('json') or ''))
     except ValueError as e:
         raise ApiFout('Dit is geen JSON-sleutelbestand van Google.') from e
-    if sa.get('type') != 'service_account' or not sa.get('private_key') or not sa.get('client_email'):
+    if not isinstance(sa, dict) or sa.get('type') != 'service_account' or not sa.get('private_key') or not sa.get('client_email'):
         raise ApiFout('Dit is geen sleutel van een Google-serviceaccount (type service_account).')
     admin = str(b.get('admin') or '').strip().lower()
     if '@' not in admin:
@@ -194,7 +211,9 @@ def drive_sites(c: Ctx, b: dict) -> dict:
 
 @api('drive.libraries')
 def drive_libraries(c: Ctx, b: dict) -> dict:
-    l = c.g.all(f"/sites/{b.get('siteId')}/drives?$select=id,name,webUrl")
+    if not b.get('siteId'):
+        raise ApiFout('Kies eerst een site.')
+    l = c.g.all(f"/sites/{b['siteId']}/drives?$select=id,name,webUrl")
     return {'libraries': [{'id': d['id'], 'name': d.get('name') or ''} for d in l]}
 
 
@@ -249,21 +268,38 @@ def _boom(gd: Google, it: dict) -> list[dict]:
             p = 'Gedeeld met mij en losse bestanden'
         f['_pad'] = p
         bestanden.append(f)
+    # Google staat twee bestanden met dezelfde naam in één map toe, OneDrive niet: zonder volgnummer overschreef het tweede het eerste.
+    gezien: dict = {}
+    for f in sorted(bestanden, key=lambda x: str(x.get('id') or '')):   # vaste volgorde: bij opnieuw starten dezelfde nummers
+        stam, punt, ext = _doelnaam(f).rpartition('.')
+        if not punt:
+            stam, ext = ext, ''
+        basis, n = stam, 1
+        while (f['_pad'].lower(), (stam + punt + ext).lower()) in gezien:
+            n += 1
+            stam = f'{basis} ({n})'
+        gezien[(f['_pad'].lower(), (stam + punt + ext).lower())] = True
+        f['_naam'] = stam + punt + ext
     return bestanden
+
+
+def _doelnaam(f: dict) -> str:
+    """Naam in OneDrive: veilige tekens en bij Google-documenten de Office-extensie."""
+    naam = _veilig(f['name'])
+    ext = GOOGLE_EXPORT.get(f['mimeType'], ('', ''))[1]
+    return naam if not ext or naam.lower().endswith(ext) else naam + ext
 
 
 def _een(job: dict, it: dict, gd: Google, drive: str, f: dict) -> None:
     if job['stop']:
         return
-    naam = _veilig(f['name'])
+    naam = f.get('_naam') or _doelnaam(f)
     mt = f['mimeType']
     if mt.startswith('application/vnd.google-apps.'):
         if mt not in GOOGLE_EXPORT:
             _fout(job, it, f, f"kan niet mee ({mt.split('.')[-1]})", overslaan=True)
             return
-        doel_mt, ext = GOOGLE_EXPORT[mt]
-        if not naam.lower().endswith(ext):
-            naam += ext
+        doel_mt = GOOGLE_EXPORT[mt][0]
         bron_url = f"https://www.googleapis.com/drive/v3/files/{f['id']}/export"
         params = {'mimeType': doel_mt}
         grootte = None
@@ -273,13 +309,13 @@ def _een(job: dict, it: dict, gd: Google, drive: str, f: dict) -> None:
         grootte = int(f.get('size') or 0)
     pad = '/'.join(x for x in [it.get('folder', '').strip('/'), f['_pad'], naam] if x)
     enc = urllib.parse.quote(pad)
-    if grootte is not None:   # delta: staat er al met dezelfde grootte? overslaan
-        r = _graph(job, 'GET', f'/drives/{drive}/root:/{enc}?$select=size')
-        if r.status_code == 200 and int(r.json().get('size') or -1) == grootte:
-            with job['lk']:
-                it['skipped'] += 1
-            return
     try:
+        if grootte is not None:   # delta: staat er al met dezelfde grootte? overslaan
+            r = _graph(job, 'GET', f'/drives/{drive}/root:/{enc}?$select=size')
+            if r.status_code == 200 and int(r.json().get('size') or -1) == grootte:
+                with job['lk']:
+                    it['skipped'] += 1
+                return
         r = gd.get(bron_url, stream=True, **params)
         klein = (grootte or 0) < 50 * 1024 * 1024
         n = M.upload(job['tok'], drive, pad, r.content if klein else None, None if klein else r.iter_content(M.STUK), grootte or 0, f.get('modifiedTime'),
@@ -365,7 +401,7 @@ def drive_start(c: Ctx, b: dict) -> dict:
     geheim, key_id = M.geheim_maak(c, app)
     try:
         tok = M.token_klaar(c.t.id, app['appId'], geheim, ('Files.ReadWrite.All', 'Sites.ReadWrite.All'))
-    except ApiFout:
+    except Exception:
         M.geheim_weg(c.g, app, key_id)
         raise
     job = {'tid': c.t.id, 'app': app, 'keyId': key_id, 'tok': tok, 'sa': dict(sa), 'items': items, 'errors': [], 'state': 'bezig', 'stop': False,

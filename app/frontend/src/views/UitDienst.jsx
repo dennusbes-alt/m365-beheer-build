@@ -78,7 +78,7 @@ export default function UitDienst() {
   return (
     <>
       <h2>Medewerker uit dienst</h2>
-      <p className="sub">Kies de medewerker en wat er moet gebeuren. Alles gebeurt in de juiste volgorde: eerst het postvak omzetten, dan pas de licentie eraf.</p>
+      <p className="sub">Kies de medewerker en wat er moet gebeuren. De app blokkeert eerst het aanmelden en doet daarna de rest. De licentie gaat er pas af als het postvak is omgezet.</p>
       {vooraf?.ticket && !klaar && <Msg kind="info">Vanuit ticket {vooraf.ticket.number}{vooraf.name ? ` (${vooraf.name})` : ''}: wat je hier doet komt met tijd op dat ticket.{!sel && vooraf.name ? ' Kies de medewerker in de lijst.' : ''}
         <div className="btns" style={{ marginTop: 6 }}>{terug}</div></Msg>}
       {klaar && <Msg kind={probleem.length ? 'warn' : 'ok'}><b>{klaar}</b> is uit dienst gemeld{probleem.length ? ', maar niet alles is gelukt' : ''}. Bekijk de details in "Activiteit" rechtsboven.
@@ -104,6 +104,7 @@ export default function UitDienst() {
         </div>
         <div>
           <Card title="2. Wat moet er gebeuren?" icon={ClipboardCheck}>
+            {sel?.sync && <Msg kind="warn"><b>{sel.name} komt uit de Active Directory van de klant (eigen server).</b> Blokkeer het account en wijzig de naam daar: Microsoft weigert dat hier, of de eigen server draait het bij de volgende synchronisatie terug. De andere stappen voert de app gewoon uit.</Msg>}
             {vast && <Msg kind="info"><b>Vaste afspraken voor deze klant.</b> Deze keuzes staan vast, zodat het altijd hetzelfde gaat. Kies alleen nog wie toegang krijgt tot het postvak.</Msg>}
             {!vast && (
             <Check checked={o.debtt} onChange={z('debtt')}><b>Is dit een medewerker van Debtt?</b><div className="hint" style={{ margin: 0 }}>Zet _Archief_ voor de naam, maakt er een gedeeld postvak van, haalt de licentie eraf en meldt alle sessies af.</div></Check>

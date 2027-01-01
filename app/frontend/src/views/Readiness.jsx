@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, ClipboardList, FileText, Lightbulb, RefreshCw, XCircle, Zap } from 'lucide-react';
 import { act, api } from '../api.js';
+import { metKlantlogin } from '../klantlogin.js';
 import { Msg, ask, toast } from '../overlays.jsx';
 import { useApp } from '../store.jsx';
 import { Btn, Card, Chip, Loading, csv } from '../ui.jsx';
@@ -39,7 +40,7 @@ export default function Readiness({ naam, titel, intro, scoreLabel, refLabel, pd
 
   const toepassen = async (x) => {
     if (!await ask(`${x.title}\n\nWat de app aanpast: ${x.fix.what}\n\nNegatieve impact: ${x.fix.impact}`, 'Toepassen', true, 'Direct toepassen')) return;
-    if (await act('rd.apply', { key: x.fix.key }, { msg: `${x.title}...` })) laad(true);
+    if (await metKlantlogin('rd.apply', { key: x.fix.key }, { msg: `${x.title}...` })) laad(true);
   };
   const rapport = async () => {
     const open_ = d.checks.filter((x) => x.status !== 'ok').length;

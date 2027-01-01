@@ -7,6 +7,7 @@ import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, csv, dt, Kies, Vernieuw } from './ui.jsx';
 import { Avatar, Hero, TegelKpi } from './Rijk.jsx';
+import BcdrExtra from './BcdrExtra.jsx';
 
 const SaasBeheer = lazy(() => import('./SaasBeheer.jsx'));
 const ST = { ok: ['Goed', 'g'], warn: ['Waarschuwing', 'o'], err: ['Fout', 'r'], unknown: ['Onbekend', 'mu'], paused: ['Pauze', 'mu'], archived: ['Gearchiveerd', 'mu'], unprotected: ['Niet beschermd', 'mu'] };
@@ -14,7 +15,7 @@ const DAGKLEUR = { ok: 'var(--gr)', warn: 'var(--or)', err: 'var(--rd)', '': '#d
 // Afgelopen 7 dagen als blokjes (groen = geslaagd, oranje = gedeeltelijk, rood = mislukt, grijs = geen back-up, gestreept = niet bekend)
 export const Week = ({ w }) => (!w || !w.length ? <span className="hint" style={{ margin: 0 }}>-</span> : (
   <span className="bk-week">{w.map((d) => <i key={d.d} className={d.s === '?' ? 'onb' : ''} style={d.s === '?' ? undefined : { background: DAGKLEUR[d.s] }} title={`${d.d.split('-').reverse().join('-')}: ${d.s === 'ok' ? 'geslaagd' : d.s === 'warn' ? 'gedeeltelijk' : d.s === 'err' ? 'mislukt' : d.s === '?' ? 'niet bekend (Datto geeft alleen de laatste back-ups door)' : 'geen back-up'}${d.n ? ` (${d.n}x)` : ''}`} />)}</span>));
-const openUrl = (url) => act('open.url', { url }, { nobusy: true, quiet: true });
+const openUrl = (url) => act('open.url', { url }, { nobusy: true });
 
 // Restore: terugzetten gebeurt in de Datto-portal (geen API); de app legt het vast op een ticket (actief, bestaand of snel nieuw)
 // en de tijd loopt tot 'Klaar: tijd boeken'.
@@ -66,6 +67,7 @@ function RestoreHulp({ item, x, scope, close }) {
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><History size={18} />Restore: {item.name}</h3>
       <Msg kind="info">De Datto/Unitrends-API kan zelf geen restore starten: dat gaat in de portal. De app heeft {x.ticket ? <>het vastgelegd op <b>{x.ticket.number || 'het ticket'}</b> en de timer gestart</> : 'de portal geopend (zonder ticket)'}.</Msg>
+      {x.noteError && <Msg kind="warn">{x.noteError}</Msg>}
       <ol className="bk-stappen">{stappen.map((s, i) => <li key={i}>{s}</li>)}</ol>
       <div className="btns" style={{ marginTop: 6 }}>
         <Btn s onClick={() => KOPIE(item.address || item.name)}>Naam kopiëren</Btn>
@@ -231,11 +233,19 @@ function SaasSeats({ id, klant }) {
     const per = {};
     lijst2.forEach((s) => { (per[s.type] = per[s.type] || []).push(s.remoteId); });
     const wat = { activeren: 'beschermen (actief; kost per gebruiker een SaaS-licentie)', stoppen: 'uit de back-up halen (geen kosten meer; Datto WIST de bestaande back-ups na 30 dagen)', pauzeren: 'pauzeren (gegevens blijven bewaard, telt nog als licentie)' }[actie];
-    if (!await ask(`${lijst2.length} onderdeel/onderdelen ${wat}?\n\n${lijst2.slice(0, 10).map((s) => s.name).join('\n')}${lijst2.length > 10 ? `\n... en ${lijst2.length - 10} meer` : ''}`, 'Doorgaan', actie === 'stoppen')) return;
+    const gevolg = actie === 'stoppen' ? '\n\nLET OP: na 30 dagen zijn de bestaande back-ups hiervan definitief weg. Terugzetten kan dan niet meer, ook niet via Datto. Wil je de gegevens bewaren, kies dan Pauzeren.' : '';
+    if (!await ask(`${lijst2.length} onderdeel/onderdelen ${wat}?\n\n${lijst2.slice(0, 10).map((s) => s.name).join('\n')}${lijst2.length > 10 ? `\n... en ${lijst2.length - 10} meer` : ''}${gevolg}`, actie === 'stoppen' ? 'Uit back-up halen' : 'Doorgaan', actie === 'stoppen')) return;
+    let gelukt = 0;
+    const fouten = [];
     for (const [type, ids] of Object.entries(per)) {
-      if (!await act('bk.saas.seat', { id, type, ids, actie }, { msg: 'Wijzigen in Datto SaaS Protection...' })) return;
+      try {
+        const x = await api('bk.saas.seat', { id, type, ids, actie }, { msg: 'Wijzigen in Datto SaaS Protection...', quiet: true });
+        gelukt += x.ok;
+        if (x.error) fouten.push(x.error);
+      } catch (e) { fouten.push(e.message || String(e)); }
     }
-    toast(`${lijst2.length} onderdeel/onderdelen bijgewerkt in Datto.`, 'g');
+    if (fouten.length) toast(`${gelukt} van ${lijst2.length} onderdelen bijgewerkt in Datto. Niet gelukt: ${[...new Set(fouten)].join('; ')}`, 'e');
+    else toast(`${gelukt} onderdeel/onderdelen bijgewerkt in Datto.`, 'g');
     setKies([]); laad(true);
   };
   const toon = alles || lijst.length <= 30 ? lijst : [...problemen, ...lijst.filter((s) => !problemen.includes(s))].slice(0, Math.max(30, problemen.length));
@@ -353,7 +363,8 @@ export default function Backup() {
     const nu = new Date().toISOString();
     setChecks((o) => [...namen.map((n) => ({ id: `nieuw-${n}`, customer: n, result: r.result, note: r.note, at: nu, by: 'jij' })), ...(o || [])]);
     setKies([]);
-    await act('bk.afvinken', { customers: namen, ...r }, { msg: 'Afvinken...' });
+    const x = await act('bk.afvinken', { customers: namen, ...r }, { msg: 'Afvinken...' });
+    if (x?.localOnly?.length) toast(`Let op: voor ${x.localOnly.length} klant(en) is de controle alleen op deze computer bewaard, want SharePoint werkte niet mee. Collega's zien die niet.`, 'o');
     laadChecks();
     setSessieTik((n) => n + 1);
   };
@@ -464,6 +475,7 @@ export default function Backup() {
                           <td>{i.restore && i.kind !== 'Appliance' && <Btn s icon={History} onClick={() => restoreStarten({ ...i, customer: k.name })} title="Restore starten (in de Datto-portal, met ticket en tijd)">Restore</Btn>}</td></tr>))}</tbody>
                     </table>
                     {[...new Set(k.items.filter((i) => i.saasId).map((i) => String(i.saasId)))].map((sid) => <SaasSeats key={sid} id={sid} klant={k.name} />)}
+                    {[...new Set(k.items.filter((i) => i.source === 'Datto BCDR' && i.serial).map((i) => i.serial))].map((sn) => <BcdrExtra key={sn} serial={sn} naam={k.items.find((i) => i.serial === sn && i.kind === 'Appliance')?.name || `Datto-toestel ${sn}`} />)}
                     {c && c.note && <div className="hint">Laatste opmerking ({c.by}): {c.note}</div>}
                   </div>
                 )}
@@ -523,7 +535,7 @@ function Instellen({ keys, onKlaar, onTerug }) {
     if (!w.a || !w.b) return toast('Vul beide velden in.', 'e');
     if (await act('bk.keys.set', { source: bron, a: w.a, b: w.b }, { msg: 'Verbinding testen en opslaan...' })) { setWaarden((o) => ({ ...o, [bron]: {} })); onKlaar(); }
   };
-  const weg = async (bron) => { if (await ask('Sleutels voor deze koppeling verwijderen uit de kluis van deze computer?', 'Verwijderen', true)) { await act('bk.keys.delete', { source: bron }); onKlaar(); } };
+  const weg = async (bron) => { if (await ask('Sleutels voor deze koppeling verwijderen? Dit geldt voor alle collega\'s: niemand ziet deze back-ups dan nog in de app.', 'Verwijderen', true)) { await act('bk.keys.delete', { source: bron }); onKlaar(); } };
   return (
     <>
       <div className="headrow"><h2 style={{ margin: 0 }}>Back-up: koppelingen</h2>{onTerug && <Btn s onClick={onTerug}>Terug naar overzicht</Btn>}</div>

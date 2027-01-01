@@ -27,6 +27,22 @@ PLATFORMS = ['pinotage', 'merlot', 'concord', 'vidal', 'zinfandel', 'syrah']
 _TOKEN: dict = {}
 _lock = threading.Lock()
 _S = requests.Session()
+# Datto staat per account 100 wijzigingen per minuut toe (alle collega's en consoles samen). Wie doorgaat krijgt 429 en daarna een tijdelijke
+# blokkade (403). De eerste SCHRIJF_VRIJ in een minuut gaan direct, daarna een per SCHRIJF_TUSSEN seconden: een losse actie merkt daar niets van.
+SCHRIJF_VRIJ, SCHRIJF_TUSSEN = 30, 1.0
+_SCHRIJF: list[float] = []
+_SCHRIJF_LOCK = threading.Lock()
+WEG = 503   # status van ApiFout als Datto RMM zelf niet te bereiken is
+
+
+def _schrijfrem() -> None:
+    with _SCHRIJF_LOCK:
+        nu = time.time()
+        _SCHRIJF[:] = [t for t in _SCHRIJF if nu - 60 < t < nu + 60]
+        plek = nu if len(_SCHRIJF) < SCHRIJF_VRIJ else max(nu, _SCHRIJF[-1] + SCHRIJF_TUSSEN)
+        _SCHRIJF.append(plek)
+    if plek > nu:
+        time.sleep(plek - nu)
 
 
 def _sleutels() -> dict | None:
@@ -51,31 +67,56 @@ def _token(sl: dict, vers: bool = False) -> str:
     with _lock:
         if not vers and _TOKEN.get('key') == sl['key'] and _TOKEN.get('tot', 0) > time.time() + 300:
             return _TOKEN['token']
-        r = _S.post(sl['url'] + '/auth/oauth/token', auth=('public-client', 'public'),
-                    data={'grant_type': 'password', 'username': sl['key'], 'password': sl['secret']}, timeout=30)
+        try:
+            r = _S.post(sl['url'] + '/auth/oauth/token', auth=('public-client', 'public'),
+                        data={'grant_type': 'password', 'username': sl['key'], 'password': sl['secret']}, timeout=30)
+        except requests.RequestException as e:   # nog niets verstuurd
+            log.info('Datto RMM niet bereikbaar bij het aanmelden: %s', type(e).__name__)
+            raise ApiFout('Datto RMM is nu niet bereikbaar. Controleer de internetverbinding en probeer het opnieuw.', WEG) from None
         if r.status_code in (400, 401):
             raise ApiFout('Datto RMM weigert de API key/secret (controleer of API-toegang aan staat en of de sleutels kloppen).', r.status_code)
         if r.status_code >= 400:
             raise ApiFout(f'Datto RMM-aanmelding mislukt ({r.status_code}).', r.status_code)
-        j = r.json()
-        _TOKEN.update(key=sl['key'], token=j['access_token'], tot=time.time() + int(j.get('expires_in') or 360000))
+        try:
+            j = r.json()
+            _TOKEN.update(key=sl['key'], token=j['access_token'], tot=time.time() + int(j.get('expires_in') or 360000))
+        except (ValueError, KeyError, TypeError):
+            raise ApiFout('Datto RMM gaf een onleesbaar antwoord bij het aanmelden. Probeer het opnieuw.', WEG) from None
         return _TOKEN['token']
 
 
 def _req(methode: str, pad: str, sl: dict | None = None, **kw):
     sl = sl or _sleutels()
     if not sl:
-        raise ApiFout('Datto RMM is nog niet gekoppeld (Servicedesk > Instellingen).')
-    for poging in range(2):
-        r = _S.request(methode, sl['url'] + pad, headers={'Authorization': 'Bearer ' + _token(sl, vers=poging > 0), 'Accept': 'application/json'}, timeout=60, **kw)
+        raise ApiFout('Datto RMM is nog niet gekoppeld (Beheer > Instellingen).')
+    lezen, storing = methode == 'GET', 0
+    poging = 0
+    while True:
+        token = _token(sl, vers=poging > 0)
+        if not lezen:
+            _schrijfrem()
+        try:
+            r = _S.request(methode, sl['url'] + pad, headers={'Authorization': 'Bearer ' + token, 'Accept': 'application/json'}, timeout=60, **kw)
+        except requests.RequestException as e:
+            log.info('Datto RMM niet bereikbaar (%s %s): %s', methode, pad.split('?')[0], type(e).__name__)
+            storing += 1
+            if lezen and storing < 2:   # lezen mag nog een keer; een opdracht nooit vanzelf herhalen (die kan al aangekomen zijn)
+                time.sleep(1)
+                continue
+            raise ApiFout('Datto RMM is nu niet bereikbaar. Controleer de internetverbinding en probeer het opnieuw.' if lezen else
+                          'Datto RMM gaf geen antwoord. Kijk eerst in Datto RMM of de opdracht is aangekomen voordat je hem opnieuw geeft.', WEG) from None
         if r.status_code == 401 and poging == 0:
+            poging += 1
             continue
         break
     if r.status_code == 429:
         raise ApiFout('Datto RMM: te veel aanvragen; probeer het over een minuut opnieuw.', 429)
     if r.status_code >= 400:
         raise ApiFout(f'Datto RMM {r.status_code}: {r.text[:200]}', r.status_code)
-    return r.json() if r.content else {}
+    try:
+        return r.json() if r.content else {}
+    except ValueError:
+        raise ApiFout('Datto RMM gaf een onleesbaar antwoord. Probeer het opnieuw.', WEG) from None
 
 
 def _bestaat(naam: str, sl=None) -> dict | None:
@@ -112,6 +153,7 @@ def rmm_keys_set(c: Ctx, b: dict) -> dict:
     _token(sl, vers=True)                      # controleren voordat het wordt opgeslagen
     _req('GET', '/api/v2/account', sl)
     GEDEELD.schrijf_raw('datto-rmm', json.dumps(sl))
+    _APP_CACHE.clear()   # geen apparaten van een vorig account
     c.L('Datto RMM gekoppeld (gedeeld).')
     return {'configured': True}
 
@@ -122,6 +164,7 @@ def rmm_keys_delete(c: Ctx, b: dict) -> dict:
     eis_beheerder(c)
     GEDEELD.schrijf_raw('datto-rmm', None)
     _TOKEN.clear()
+    _APP_CACHE.clear()
     return {'configured': False}
 
 
@@ -140,6 +183,7 @@ def rmm_site_nieuw(c: Ctx, b: dict) -> dict:
     body = {'name': naam[:100], 'description': str(b.get('description') or '')[:500], 'notes': str(b.get('notes') or '')[:500],
             'onDemand': False, 'splashtopAutoInstall': bool(b.get('splashtop', False))}
     s = _req('PUT', '/api/v2/site', json=body)
+    _site_erbij(s, naam)
     c.L(f'Site {naam} aangemaakt in Datto RMM.')
     return {'exists': False, 'site': {'uid': s.get('uid'), 'name': s.get('name') or naam, 'url': s.get('portalUrl') or ''}}
 
@@ -307,6 +351,18 @@ def _sites_ophalen() -> dict:
     return uit
 
 
+def _site_erbij(s: dict, naam: str) -> None:
+    """Een net gemaakte site meteen in de bekende lijst: Datto toont hem soms pas later, en de lijst wordt tot 8 uur onthouden."""
+    item = _APP_CACHE.get('sites')
+    if item and s.get('uid'):
+        item[1][s['uid']] = {**s, 'name': s.get('name') or naam}
+
+
+def site_van(uid: str) -> dict | None:
+    """Een Datto-site uit de bekende lijst; staat hij er niet in, dan de lijst een keer vers ophalen."""
+    return _sites().get(uid) or _sites_ophalen().get(uid)
+
+
 _RUIS = {'bv', 'b', 'v', 'nv', 'vof', 'holding', 'groep', 'group', 'de', 'het', 'the'}
 
 
@@ -432,10 +488,7 @@ def rmm_sessie_start(c: Ctx, b: dict) -> dict:
     import uuid
     from datetime import datetime
     _zet_auth(c)
-    from .rechten import is_directie
-    zonder = bool(b.get('noTicket')) and not b.get('ticketId')
-    if zonder and not is_directie(c.staat):
-        raise ApiFout('Alleen de directie kan meekijken zonder ticket.')
+    zonder = bool(b.get('noTicket')) and not b.get('ticketId')   # v2.170: mag iedereen; staat in het logboek (h_logboek.zonder_ticket)
     if not zonder and not b.get('ticketId'):
         raise ApiFout('Kies eerst het ticket (bestaand of nieuw).')
     d = next((x for x in _apparaten() if x['uid'] == str(b['uid'])), None) or {'uid': str(b['uid']), 'name': str(b.get('name') or 'apparaat')}
@@ -446,7 +499,6 @@ def rmm_sessie_start(c: Ctx, b: dict) -> dict:
     if not zonder:   # liep er al een timer op dit ticket? Dan blijft die altijd staan, ook bij een heel korte sessie
         from .h_ticketlog import klok_sec, _klok_sleutel
         s['klokVooraf'] = klok_sec(_klok_sleutel('ticket', int(b['ticketId']))) is not None
-    _SESSIES[sid] = s
     try:   # altijd de actuele web remote-link van dit apparaat (webRemoteUrl), niet de algemene portal
         vers = _vorm(_req('GET', f"/api/v2/device/{d['uid']}"))
         d = {**d, 'remote': vers.get('remote') or d.get('remote'), 'portal': vers.get('portal') or d.get('portal')}
@@ -467,7 +519,8 @@ def rmm_sessie_start(c: Ctx, b: dict) -> dict:
         _VENSTERS[sid] = VENSTER(url, f"Meekijken: {d.get('name')} ({s['company'] or 'Datto RMM'})", klaar)
     else:
         API['open.url'](c, {'url': url})
-    c.L(f"Meekijken gestart op {d.get('name')}" + (' zonder ticket (directie).' if zonder else f" voor ticket {s['ticketNumber']}."))
+    _SESSIES[sid] = s   # pas als het venster of de browser echt open is: anders telt er een sessie die nooit is begonnen
+    c.L(f"Meekijken gestart op {d.get('name')}" + (' zonder ticket.' if zonder else f" voor ticket {s['ticketNumber']}."))
     return {'session': s, 'url': url}
 
 
@@ -584,7 +637,7 @@ def rmm_sites(c: Ctx, b: dict) -> dict:
 
 def _verplaats(uids: list[str], site_uid: str, site_naam: str = '', mislukt: list | None = None) -> tuple[int, list[str]]:
     """Apparaten naar een andere site. De bekende lijst wordt ter plekke bijgewerkt (geen nieuwe opvraging per portie)."""
-    ok, fouten = 0, []
+    ok, fouten, klaar = 0, [], False
     bekend = {d['uid']: d for d in (_APP_CACHE.get('dev') or (0, []))[1]}
     for u in uids:
         naam = (bekend.get(u) or {}).get('name') or u
@@ -603,7 +656,16 @@ def _verplaats(uids: list[str], site_uid: str, site_naam: str = '', mislukt: lis
                 fouten.append(f'{naam}: {str(e)[:120]}')
                 if mislukt is not None:
                     mislukt.append(u)
+                if getattr(e, 'status', 0) in (403, 429):   # Datto laat niets meer toe: doorgaan maakt de blokkade alleen langer
+                    over = uids[uids.index(u) + 1:]
+                    if over:
+                        fouten.append(f'gestopt, {len(over)} apparaat/apparaten niet verplaatst: Datto RMM laat nu niets meer toe. Probeer die over een paar minuten opnieuw')
+                        if mislukt is not None:
+                            mislukt += over
+                    klaar = True
                 break
+        if klaar:
+            break
     if not bekend or not site_naam:
         _APP_CACHE.pop('dev', None)
     _APP_CACHE.pop('sites', None)
@@ -617,9 +679,11 @@ def rmm_verplaatsen(c: Ctx, b: dict) -> dict:
     uids = [str(u) for u in (b.get('uids') or []) if u]
     if not uids or not b.get('siteUid'):
         raise ApiFout('Kies de apparaten en de klant (site).')
-    site = _sites().get(b['siteUid']) or {}
+    site = site_van(str(b['siteUid']))
+    if not site:
+        raise ApiFout('Deze klant (site) bestaat niet meer in Datto RMM. Open het venster opnieuw en kies de klant.')
     ok, fouten = _verplaats(uids, str(b['siteUid']), site.get('name') or '')
-    c.L(f"{ok} apparaat/apparaten verplaatst naar {site.get('name') or 'de site'} in Datto RMM" + (f'; {len(fouten)} niet' if fouten else '') + '.')
+    c.L(f"{ok} apparaat/apparaten verplaatst naar {site.get('name') or 'de site'} in Datto RMM" + (f'; {len(uids) - ok} niet' if len(uids) > ok else '') + '.')
     return {'ok': ok, 'errors': fouten}
 
 
@@ -664,7 +728,7 @@ def rmm_opruimen(c: Ctx, b: dict) -> dict:
     url = url or str(s.get('portalUrl') or '')
     _WEG.update(url=url, w=None)
     if not b.get('more'):   # bij porties: alleen na de laatste een melding, met het totaal
-        c.L(f'{int(b.get("before") or 0) + len(uids) - len(fouten)} apparaat/apparaten klaar om definitief te verwijderen in Datto RMM.')
+        c.L(f'{int(b.get("before") or 0) + len(uids) - len(mislukt)} apparaat/apparaten klaar om definitief te verwijderen in Datto RMM.')
     return {'ok': ok + len(uids) - len(mee), 'errors': fouten, 'failed': mislukt, 'site': {'uid': s.get('uid'), 'name': s.get('name') or OPRUIM_SITE, 'url': url}, 'window': VENSTER is not None}
 
 
@@ -681,6 +745,13 @@ def rmm_weg_open(c: Ctx, b: dict) -> dict:
         raise ApiFout('Datto gaf geen adres van de pagina terug.')
     if VENSTER is None:
         return {'url': _WEG['url']}
+    if _WEG['w'] is not None:   # het venster staat al open (achter de app of geminimaliseerd): naar voren halen
+        try:
+            _WEG['w'].restore()
+            _WEG['w'].show()
+        except Exception as e:  # noqa: BLE001 - venster al dicht
+            log.info('Datto-venster naar voren halen: %s', e)
+            _WEG['w'] = None
     if _WEG['w'] is None:
         def dicht() -> None:
             _WEG['w'] = None
@@ -705,7 +776,7 @@ def rmm_weg_stand(c: Ctx, b: dict) -> dict:
         except ApiFout as e:
             if e.status == 404:
                 weg.append(u)
-            elif e.status == 429:
+            elif e.status in (403, 429, WEG):   # Datto laat niets meer toe of is weg: doorvragen maakt de blokkade alleen langer
                 break
     if weg:
         _APP_CACHE.pop('dev', None)

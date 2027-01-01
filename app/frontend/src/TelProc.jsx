@@ -51,10 +51,10 @@ export function useProcedure(company) {
 }
 
 // Nieuwe gebruiker / Medewerker uit dienst, waar je ook klikt: bij een klant met de vaste procedure altijd via de procedure
-export async function viaProcedure(t, soort) {
+export async function viaProcedure(t, soort, naam = '') {
   if (!t.id) return null;
   const d = await api('tel.proc.info', { company: t.company || '', kort: true }, { quiet: true }).catch(() => null);
-  return d?.active ? { uit: await telefonieWerkwijze(t, { soort }) } : null;
+  return d?.active ? { uit: await telefonieWerkwijze(t, { soort, naam }) } : null;
 }
 
 // Vanuit 'Nieuwe gebruiker' en 'Medewerker uit dienst': de procedure staat op het ticket; geeft het id terug

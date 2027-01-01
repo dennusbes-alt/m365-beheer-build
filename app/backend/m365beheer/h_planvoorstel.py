@@ -32,7 +32,8 @@ def _d(s) -> date | None:
 
 
 def werkdag(d: date) -> date:
-    while d.weekday() >= 5:
+    from .h_capaciteit import is_werkdag   # geen weekend en geen feestdag, net als de capaciteitsplanner
+    while not is_werkdag(d):
         d += timedelta(days=1)
     return d
 
@@ -170,7 +171,8 @@ def voorstel(taken: list[dict], fasen: list[dict], cap: dict, opties: dict | Non
         vrij = (cap.get(k) or {}).get('free') or {}
         for ma, w in load[p].items():
             d0 = _d(ma)
-            w['free'] = _r(sum(max(0.0, vrij.get((d0 + timedelta(days=i)).isoformat(), dagnorm(k) * 0.7)) for i in range(5)))
+            w['free'] = _r(sum(max(0.0, vrij.get((d0 + timedelta(days=i)).isoformat(), dagnorm(k) * 0.7)) for i in range(5)
+                               if werkdag(d0 + timedelta(days=i)) == d0 + timedelta(days=i)))
     eind = max((t['end'] for t in uit_taken if t.get('end') and not t.get('done')), default='')
     return {'tasks': uit_taken, 'phases': uit_fasen, 'end': eind, 'load': load, 'warnings': list(dict.fromkeys(waarsch))[:30],
             'settings': {'maxPct': pct, 'maxDag': max_dag, 'start': start.isoformat()}}
@@ -234,15 +236,14 @@ def pr_planvoorstel(c: Ctx, b: dict) -> dict:
 
 @api('pr.planvoorstel.bewaar')
 def pr_planvoorstel_bewaar(c: Ctx, b: dict) -> dict:
-    from .h_projectwerk import _bewaar, _lock, lees
+    from .h_backup import _zet_auth
+    from .h_projectwerk import wijzig
+    _zet_auth(c)
     pid = int(b['projectId'])
     pl = b.get('plan') or {}
     concept = {'tasks': [{k: t.get(k) for k in ('id', 'title', 'phaseId', 'person', 'hours', 'start', 'end', 'fixed', 'removed', 'done')} for t in (pl.get('tasks') or [])][:800],
                'maxPct': pl.get('maxPct'), 'maxDag': pl.get('maxDag'), 'at': datetime.now().strftime('%Y-%m-%d %H:%M')}
-    with _lock:
-        st = lees(pid, True)
-        st.setdefault('planning', {})['draft'] = concept
-        _bewaar(pid, st)
+    wijzig(pid, lambda st: st.setdefault('planning', {}).update(draft=concept))
     return {'at': concept['at']}
 
 

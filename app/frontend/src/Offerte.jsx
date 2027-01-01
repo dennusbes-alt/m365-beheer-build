@@ -69,7 +69,7 @@ export function OfferteKaart({ o, s, herlaad }) {
               <Btn s v="p" icon={Receipt} onClick={async () => { const { offerteBestellen } = await import('./Pax8Inkoop.jsx'); offerteBestellen({ companyId: o.companyId, opportunityId: o.id, company: o.company }); }}
                 title="De offerte is goedgekeurd: bestel de licenties uit de offerte in Pax8 voor deze klant">Licenties bestellen in Pax8</Btn></div>}</div>}
           {!['geen', 'concept', ''].includes(st.k) && <div style={{ marginTop: 6 }}>
-            <DocStatus companyId={o.companyId} company={o.company} opportunityId={o.id} staat={s.docState || {}} docs={['offerte']} namen={{ offerte: 'Offerte' }} herlaad={herlaad} compact />
+            <DocStatus companyId={o.companyId} company={o.company} opportunityId={o.id} staat={s.docState || {}} docs={['offerte']} namen={{ offerte: 'Offerte' }} herlaad={herlaad} aanvullen={offerteMaken} compact />
           </div>}
           {st.k === 'akkoord' && !off.contract && <div className="btns" style={{ marginTop: 6 }}><Btn s onClick={() => akkoord(false)} title="Daarna kun je de offerte aanpassen en opnieuw versturen">Akkoord weghalen</Btn></div>}
         </>)}

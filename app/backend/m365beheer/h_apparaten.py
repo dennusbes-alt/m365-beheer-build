@@ -9,13 +9,17 @@ from .clients import GB, ApiFout, parallel
 from .context import Ctx, api, VERS
 
 LEEG_ID = '00000000-0000-0000-0000-000000000000'
+# Alleen in de beta-versie van Graph: de Autopilot-instellingen (synchroniseren), de profielstatus van een registratie en joinType
+BETA = 'https://graph.microsoft.com/beta'
+AP = BETA + '/deviceManagement/windowsAutopilotDeviceIdentities'
+AP_SET = BETA + '/deviceManagement/windowsAutopilotSettings'
 
 
 def _autopilot(c: Ctx, serie: str) -> dict | None:
     if not serie:
         return None
     try:
-        r = c.g.get("/deviceManagement/windowsAutopilotDeviceIdentities?$filter=contains(serialNumber,'" + quote(serie.replace("'", "''")) + "')")
+        r = c.g.get(AP + "?$filter=contains(serialNumber,'" + quote(serie.replace("'", "''")) + "')")
         a = next((x for x in r.get('value', []) if x.get('serialNumber') == serie), None)
         if a:
             return {'id': a['id'], 'tag': a.get('groupTag') or '', 'profile': a.get('deploymentProfileAssignmentStatus') or '',
@@ -109,7 +113,9 @@ def dev_groups(c: Ctx, b: dict) -> dict:
 
 @api('dev.group')
 def dev_group(c: Ctx, b: dict) -> dict:
-    ids = list(b.get('groupIds') or [b.get('groupId')])
+    ids = [g for g in b.get('groupIds') or [b.get('groupId')] if g]
+    if not ids:
+        raise ApiFout('Kies eerst een groep.')
     namen = {g['id']: g['name'] for g in C.groepen(c)}
     erbij = b.get('action') == 'add'
 
@@ -118,9 +124,12 @@ def dev_group(c: Ctx, b: dict) -> dict:
             return c.g.post(f"/groups/{gid}/members/$ref", {'@odata.id': f"{GB}/directoryObjects/{b['entraId']}"})
         return c.g.delete(f"/groups/{gid}/members/{b['entraId']}/$ref")
     r = parallel({gid: (lambda g=gid: een(g)) for gid in ids if gid})
-    for gid, uit in r.items():
+    for gid, uit in list(r.items()):
         naam = namen.get(gid, gid)
-        if isinstance(uit, Exception):
+        if isinstance(uit, ApiFout) and (erbij and 'already exist' in str(uit).lower() or not erbij and uit.status == 404):
+            r[gid] = {}   # stond er al in (of al niet meer): het doel is bereikt
+            c.L(f"Apparaat stond al {'in' if erbij else 'niet meer in'} {naam}.")
+        elif isinstance(uit, Exception):
             tekst = str(uit)
             if 'Insufficient privileges' in tekst or getattr(uit, 'status', 0) == 403:
                 tekst = 'onvoldoende rechten (is het een groep die rollen kan krijgen, of een on-premises groep?)'
@@ -141,8 +150,16 @@ def dev_sync(c: Ctx, b: dict) -> dict:
             ok += 1
         except ApiFout as e:
             c.L(f'FOUT bij synchroniseren ({i}): {e}')
-    c.L(f'Synchronisatie gestart voor {ok} apparaat/apparaten.')
-    return {}
+    return _geteld(c, b, ok, 'Synchronisatie gestart voor {n} apparaat/apparaten.', 'De synchronisatie is bij geen enkel apparaat gestart; zie de melding(en).')
+
+
+def _geteld(c: Ctx, b: dict, ok: int, tekst: str, niets: str) -> dict:
+    """Uitkomst van een actie op meerdere apparaten: lukte er geen een, dan is het een fout en geen 'gelukt voor 0 apparaten'."""
+    n = len(b.get('ids') or [])
+    if n and not ok:
+        raise ApiFout(niets)
+    c.L(tekst.replace('{n}', str(ok)))
+    return {'ok': ok, 'failed': n - ok}
 
 
 @api('dev.delete')
@@ -155,10 +172,10 @@ def dev_delete(c: Ctx, b: dict) -> dict:
         ap = _autopilot(c, serie)
         if ap:
             try:
-                c.g.delete(f"/deviceManagement/windowsAutopilotDeviceIdentities/{ap['id']}")
+                _ap_weg(c, ap['id'])
                 c.L('Autopilot-registratie verwijderd.')
             except ApiFout as e:
-                c.L(f'FOUT Autopilot: {e}')
+                c.L(f'FOUT Autopilot: de registratie van {naam or serie} staat er nog ({e}). Verwijder hem over een paar minuten bij Autopilot.')
         else:
             c.L('Geen Autopilot-registratie gevonden.')
     if b.get('entra'):
@@ -172,6 +189,20 @@ def dev_delete(c: Ctx, b: dict) -> dict:
         except ApiFout as e:
             c.L(f'FOUT Entra ID: {e}')
     return {}
+
+
+def _ap_weg(c: Ctx, i: str) -> None:
+    """Autopilot-registratie verwijderen. Na het verwijderen uit Intune duurt het even voordat Autopilot dat weet: dan nog een keer."""
+    for poging in range(4):
+        try:
+            c.g.delete(f'/deviceManagement/windowsAutopilotDeviceIdentities/{i}')
+            return
+        except ApiFout as e:
+            if e.status == 404:
+                return
+            if poging == 3:
+                raise
+            time.sleep(5)
 
 
 @api('dev.deletemany')
@@ -205,8 +236,7 @@ def dev_restartmany(c: Ctx, b: dict) -> dict:
             ok += 1
         except ApiFout as e:
             c.L(f'FOUT bij herstarten ({i}): {e}')
-    c.L(f'Herstart gestuurd naar {ok} apparaat/apparaten.')
-    return {}
+    return _geteld(c, b, ok, 'Herstart gestuurd naar {n} apparaat/apparaten.', 'De herstart is naar geen enkel apparaat gestuurd; zie de melding(en).')
 
 
 @api('dev.apreset')
@@ -214,7 +244,7 @@ def dev_apreset(c: Ctx, b: dict) -> dict:
     """Autopilot Reset (zoals in Intune): Windows opnieuw inrichten met behoud van de inschrijving in Intune en Entra.
     Persoonlijke bestanden, apps en instellingen gaan weg; het apparaat blijft van de organisatie en richt zich daarna
     zelf weer in. Vereist Windows 10/11 (1709+), Entra-join en de Windows-herstelomgeving op het apparaat."""
-    d = c.g.get(f"/deviceManagement/managedDevices/{b['id']}")
+    d = c.g.get(f"{BETA}/deviceManagement/managedDevices/{b['id']}")   # joinType staat alleen in beta
     if 'windows' not in str(d.get('operatingSystem') or '').lower():
         raise ApiFout('Autopilot Reset kan alleen bij Windows-apparaten.')
     if str(d.get('joinType') or '').lower() == 'hybridazureadjoined':
@@ -240,8 +270,8 @@ def _ap_item(a: dict) -> dict:
 @api('ap.list')
 def ap_list(c: Ctx, b: dict) -> dict:
     def ophalen() -> dict:
-        r = parallel({'items': lambda: c.g.all('/deviceManagement/windowsAutopilotDeviceIdentities?$top=500'),
-                      'set': lambda: c.g.get('/deviceManagement/windowsAutopilotSettings')})
+        r = parallel({'items': lambda: c.g.all(AP + '?$top=500'),
+                      'set': lambda: c.g.get(AP_SET)})
         if isinstance(r['items'], Exception):
             e = r['items']
             if e.status in (401, 403):
@@ -273,18 +303,16 @@ def ap_delete(c: Ctx, b: dict) -> dict:
             except ApiFout as e:
                 if e.status != 404:
                     raise ApiFout(f'{naam}: verwijderen uit Intune lukte niet ({e})')
-        for poging in range(4):   # na het verwijderen uit Intune duurt het even voordat Autopilot dat weet
-            try:
+        try:
+            if beheerd and not ook_intune:   # dan helpt wachten niet: een keer proberen
                 c.g.delete(f'/deviceManagement/windowsAutopilotDeviceIdentities/{i}')
-                return naam
-            except ApiFout as e:
-                if e.status == 404:
-                    return naam
+            else:
+                _ap_weg(c, i)
+        except ApiFout as e:
+            if e.status != 404:
                 if beheerd and not ook_intune:
                     raise ApiFout(f'{naam}: staat nog in Intune. Vink "ook uit Intune verwijderen" aan, of verwijder het apparaat eerst bij Apparaten.')
-                if poging == 3:
-                    raise ApiFout(f'{naam}: {e}')
-                time.sleep(5)
+                raise ApiFout(f'{naam}: {e}')
         return naam
 
     ids = [str(i) for i in b.get('ids') or []]
@@ -309,15 +337,14 @@ def ap_tag(c: Ctx, b: dict) -> dict:
             ok += 1
         except ApiFout as e:
             c.L(f'FOUT bij group tag ({i}): {e}')
-    c.L(f'Group tag aangepast voor {ok} apparaat/apparaten.')
-    return {}
+    return _geteld(c, b, ok, 'Group tag aangepast voor {n} apparaat/apparaten.', 'De group tag is bij geen enkel apparaat aangepast; zie de melding(en).')
 
 
 @api('ap.sync')
 def ap_sync(c: Ctx, b: dict) -> dict:
     """Apparaten die de leverancier heeft geregistreerd (bijv. via de distributeur) ophalen in Intune."""
     try:
-        c.g.post('/deviceManagement/windowsAutopilotSettings/sync')
+        c.g.post(AP_SET + '/sync')
     except ApiFout as e:
         if e.status in (409, 429) or 'too many' in str(e).lower() or 'already' in str(e).lower():
             raise ApiFout('Er is net al gesynchroniseerd. Microsoft staat dat maximaal eens per 10 minuten toe; probeer het straks opnieuw.')
@@ -359,7 +386,7 @@ def ap_import(c: Ctx, b: dict) -> dict:
     for serie in ids.values():
         c.L(f'FOUT: {serie} is na 4 minuten nog niet klaar. Kijk later in de lijst.')
     try:
-        c.g.post('/deviceManagement/windowsAutopilotSettings/sync')
+        c.g.post(AP_SET + '/sync')
     except ApiFout:
         pass
     return {'done': klaar}

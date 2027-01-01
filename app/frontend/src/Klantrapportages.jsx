@@ -107,7 +107,7 @@ export default function Klantrapportages({ tabs }) {
         </div>
       </div>
       {!opties ? <Loading text="Klanten en instellingen ophalen..." />
-        : opties.configured === false ? <div className="mg-kaart"><div className="hint">Autotask is niet gekoppeld.</div></div>
+        : opties.configured === false ? <div className="mg-kaart"><div className="hint">{opties.error ? `De klantenlijst uit Autotask is nu niet op te halen: ${opties.error}` : 'Autotask is niet gekoppeld.'}</div></div>
           : w === 'bundels' ? <Bundels opties={opties} setOpties={setOpties} />
             : w === 'planning' ? <Planning opties={opties} setOpties={setOpties} herlaad={laadOpties} plan={plan} setPlan={setPlan} />
               : <Maken opties={opties} setOpties={setOpties} naarPlan={naarPlan} />}
@@ -309,7 +309,7 @@ function Planning({ opties, setOpties, herlaad, plan, setPlan }) {
 }
 
 function PlanForm({ opties, start, klaar }) {
-  const [v, setV] = useState({ title: '', message: '', cc: '', to: '', contactId: null, contactName: '', ...start,
+  const [v, setV] = useState({ title: '', message: '', contactId: null, contactName: '', ...start,
     to: Array.isArray(start.to) ? start.to.join(', ') : (start.to || ''), cc: Array.isArray(start.cc) ? start.cc.join(', ') : (start.cc || '') });
   const [contacten, setContacten] = useState(null);
   const z = (k) => (e) => setV({ ...v, [k]: e?.target ? (e.target.type === 'checkbox' ? e.target.checked : e.target.value) : e });

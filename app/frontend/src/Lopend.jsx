@@ -5,8 +5,8 @@ import { Chip } from './ui.jsx';
 
 export function BestelChip({ o, mini }) {
   if (!o) return null;
-  const k = o.open ? 'o' : o.ordered ? 'b' : 'g';
-  const titel = [o.open && `${o.open} nog te bestellen door sales`, o.ordered && `${o.ordered} besteld en onderweg`, o.received && `${o.received} binnen`].filter(Boolean).join(', ');
+  const k = o.late ? 'r' : o.open ? 'o' : o.ordered || o.toDeliver ? 'b' : 'g';
+  const titel = [o.open && `${o.open} nog te bestellen door sales`, o.ordered && `${o.ordered} besteld en onderweg`, o.received && `${o.received} binnen`, o.toDeliver && `${o.toDeliver} nog leveren aan de klant`, o.late && `${o.late} te laat`].filter(Boolean).join(', ');
   if (mini) return <span className="mt-mini" title={`Bestelling: ${titel}`}><Package size={11} /> {o.label}</span>;
   return <Chip k={k} title={`Bestelling voor dit ticket: ${titel}`}><Package size={11} /> {o.label}</Chip>;
 }

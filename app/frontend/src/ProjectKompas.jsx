@@ -10,6 +10,7 @@ import { Btn, Chip, Loading } from './ui.jsx';
 import { meten, openLijst } from './ProjectWerk.jsx';
 import { openTaakInfo } from './ProjectKlant.jsx';
 import { LabelKaarten, PlanInstellingen, schoon } from './views/LabelVelden.jsx';
+import { metOrganisatie } from './OrgKiezen.jsx';
 
 const STAAT = { ok: ['g', 'In orde', CheckCircle2], bezig: ['b', 'Bezig', CircleDashed], open: ['o', 'Te doen', CircleDashed], later: ['mu', 'Later', CircleDashed], nvt: ['mu', 'N.v.t.', CircleDashed] };
 const VST = { verstuurd: ['b', 'wacht op akkoord'], akkoord: ['g', 'akkoord'], wijziging: ['o', 'wijziging gevraagd'], vervangen: ['mu', 'vervangen'] };
@@ -381,7 +382,7 @@ export function ProjectKompas({ ctx, d, w, opties, laadOpties, laadWerk, laad })
     if (a.kind === 'taak') { window.dispatchEvent(new CustomEvent('jd-taak', { detail: { projectId: pid, taskId: a.id, label: (d.tasks.find((t) => t.id === a.id) || {}).title } })); return; }
     if (a.kind === 'taakinfo') { const t = d.tasks.find((x) => x.id === a.id); if (t) { await openTaakInfo(pid, t); na(); } return; }
     if (a.kind === 'taak.nieuw') { document.querySelector('.prd-hero-acties')?.scrollIntoView({ behavior: 'smooth' }); toast('Gebruik Fase toevoegen of Taak toevoegen bovenin.', 'b'); return; }
-    if (a.kind === 'doc') { const x = await act('doc.project', { projectId: pid }, { msg: 'Projectdocumentatie opbouwen in IT Glue (kan een minuut duren)...' }); if (x) { toast(`Bijgewerkt in IT Glue: ${x.docs.map((y) => y.soort).join(', ')}.`, 'g'); na(); if (laad) laad(); } }
+    if (a.kind === 'doc') { const x = await metOrganisatie('doc.project', { projectId: pid }, { msg: 'Projectdocumentatie opbouwen in IT Glue (kan een minuut duren)...' }); if (x) { toast(`Bijgewerkt in IT Glue: ${x.docs.map((y) => y.soort).join(', ')}.`, 'g'); na(); if (laad) laad(); } }
   };
   if (!k) return <div className="kp kp-laden"><Compass size={16} /> Kompas bijwerken...</div>;
   if (k.error) return null;

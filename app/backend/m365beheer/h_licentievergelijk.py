@@ -208,8 +208,11 @@ def _vergelijk(c: Ctx) -> list[dict]:
         k['pax8Id'] = s.get('companyId')
         p = product(k, f"p:{s['productId']}", re.sub(r'\s*\((?:nce|new commerce)[^)]*\)', '', re.sub(r'\s*\[[^\]]*\]', '', s['product']), flags=re.I).strip())
         t = s.get('term') or ''
-        p['pax8'][t] = p['pax8'].get(t, 0) + int(s['qty'] or 0)
         p['pax8Total'] += int(s['qty'] or 0)
+        if P.termijn_soort(t) != 'gewoon':   # proef, eenmalig en 2-/3-jarig: wel tonen, nooit gelijkzetten op het contract
+            p.setdefault('anders', {})[t] = p.setdefault('anders', {}).get(t, 0) + int(s['qty'] or 0)
+            continue
+        p['pax8'][t] = p['pax8'].get(t, 0) + int(s['qty'] or 0)
     los_units: dict = {}
     for u in d.get('units') or []:
         m = (d.get('services') or {}).get(u['serviceID']) or {}
@@ -294,9 +297,15 @@ def _vergelijk(c: Ctx) -> list[dict]:
                        'parts': list(((p['at'].get(t) or {}).get('parts') or {}).values()),
                        'contract': (p['at'].get(t) or {}).get('contract') or '', 'pax8Task': open_taken.get((k['id'], p['key'], t))} for t in terms]
             verschil = []
+            lang = any(P.termijn_soort(t) == 'lang' for t in p.get('anders') or {})
             for r in regels:
                 if r['pax8'] != r['at']:
                     verschil.append({'kind': 'pax8-at', 'text': f"{r['short']}: Pax8 {r['pax8']}, Autotask {r['at']}"})
+                    if lang:   # de regel kan bij het meerjarige contract horen: de app weet dat niet, dus nooit vanzelf aanpassen
+                        r['manual'] = True
+            for t, n in (p.get('anders') or {}).items():
+                verschil.append({'kind': 'zelf', 'text': f"{P.termijn_naam(t)}: {n} in Pax8; controleer het contract zelf, de app past dit niet aan"} if P.termijn_soort(t) == 'lang'
+                                else {'kind': 'anders', 'text': f"{P.termijn_naam(t)}: {n} in Pax8, hoort niet op het contract"})
             if p['ms'] is not None and p['key'].startswith('p:') and p['ms']['bought'] != p['pax8Total']:
                 verschil.append({'kind': 'pax8-ms', 'text': f"Microsoft {p['ms']['bought']} ingekocht, Pax8 {p['pax8Total']}"})
             if p['ms'] is not None and p['key'].startswith('ms:'):
@@ -329,7 +338,7 @@ def _vergelijk(c: Ctx) -> list[dict]:
                 verschil.append({'kind': 'proef', 'text': 'Proefabonnement in Microsoft'})
             if ms_.get('warning'):
                 verschil.append({'kind': 'waarschuwing', 'text': 'Microsoft meldt een waarschuwing of blokkade op dit abonnement (betaling/verlenging)'})
-            echt = [v for v in verschil if v['kind'] not in ('vrij', 'ongebruikt', 'verlenging', 'proef')]
+            echt = [v for v in verschil if v['kind'] not in ('vrij', 'ongebruikt', 'verlenging', 'proef', 'anders')]
             namen = sorted(n for n in (p.get('msNames') or set()) | (p.get('atNames') or set()) if LN.sleutel(n) != LN.sleutel(p['name']))
             rijen.append({**{x: p[x] for x in ('key', 'name', 'pax8Total', 'atTotal', 'ms')}, 'terms': regels, 'issues': verschil, 'ok': not echt,
                           'hand': p.get('hand'), 'otherNames': namen,
@@ -347,7 +356,7 @@ def _vergelijk(c: Ctx) -> list[dict]:
                     'pax8Products': [{'id': r['pax8Product'], 'name': r['name']} for r in rijen if r['pax8Product']],
                     'contracts': cons, 'contractProposal': voorstel, 'hasTm': any(x['kind'] == 'tm' for x in cons), 'msState': k.get('msState', 'geen'),
                     'msError': k.get('msError', ''), 'products': rijen, 'issues': sum(1 for r in rijen if not r['ok']),
-                    'atDiff': sum(1 for r in rijen for t in r['terms'] if t['pax8'] != t['at']), 'pax8Diff': sum(1 for r in rijen for i in r['issues'] if i['kind'] == 'pax8-ms'),
+                    'atDiff': sum(1 for r in rijen for t in r['terms'] if t['pax8'] != t['at'] and not t.get('manual')), 'pax8Diff': sum(1 for r in rijen for i in r['issues'] if i['kind'] == 'pax8-ms'),
                     'onlyMs': sum(1 for r in rijen for i in r['issues'] if i['kind'] == 'alleen-ms'),
                     'onlyAt': sum(1 for r in rijen for i in r['issues'] if i['kind'] == 'alleen-at'),
                     'shortage': sum(max(0, (r['ms'] or {}).get('assigned', 0) - (r['ms'] or {}).get('bought', 0)) for r in rijen),
@@ -356,7 +365,7 @@ def _vergelijk(c: Ctx) -> list[dict]:
                     'pax8Licenses': sum(r['pax8Total'] for r in rijen), 'msAssigned': sum((r['ms'] or {}).get('assigned', 0) for r in rijen),
                     'msBought': sum((r['ms'] or {}).get('bought', 0) for r in rijen),
                     'renewSoon': min([r['renewDays'] for r in rijen if r['renewDays'] is not None and 0 <= r['renewDays'] <= 45], default=None),
-                    'needsContract': bool(voorstel is None and any(t['pax8'] != t['at'] and not t['contractId'] for r in rijen for t in r['terms']))})
+                    'needsContract': bool(voorstel is None and any(t['pax8'] != t['at'] and not t['contractId'] and not t.get('manual') for r in rijen for t in r['terms']))})
     uit.sort(key=lambda k: (not k['issues'], k['name'].lower()))
     _STAND['zonderKlant'] = sorted({str(x) for x in zonder_klant})
     return uit
@@ -500,7 +509,15 @@ def mg_lic_corrigeer(c: Ctx, b: dict) -> dict:
         if target < 0:
             continue
         delta = target - int(x.get('at') or 0)
-        naam = f"{x.get('name') or ''} ({TERM_KORT.get(x.get('term') or '', x.get('term') or '')})"
+        term = x.get('term') or ''
+        naam = f"{x.get('name') or ''} ({TERM_KORT.get(term) or P.termijn_naam(term)})"
+        if term and P.termijn_soort(term) != 'gewoon':
+            fouten.append(f'{naam}: niet aangepast, deze termijn zet de app niet op een contract; controleer het zelf')
+            continue
+        if eigen_run and x.get('pax8Product') and _int(x.get('pax8')) != target:   # per licentie, niet alleen voor de laatste
+            taken.append({'id': uuid.uuid4().hex[:10], 'companyId': company, 'company': klantnaam, 'key': x.get('key'), 'name': x.get('name') or '', 'term': term,
+                          'short': TERM_KORT.get(term, ''), 'from': _int(x.get('pax8')), 'to': target, 'by': A._ik(at)['name'],
+                          'at': datetime.now().strftime('%Y-%m-%d %H:%M'), 'done': False})
         if delta > 0 and x.get('key') in mislukt:
             fouten.append(f"{naam}: niet toegevoegd, want het verlagen van dezelfde licentie (andere termijn of contract) lukte niet; anders staat hij dubbel op het contract")
             delta = 0
@@ -515,11 +532,11 @@ def mg_lic_corrigeer(c: Ctx, b: dict) -> dict:
                         sid = x.get('serviceId')
                         if not sid:   # dienst voor dit product en deze termijn: gekoppeld, anders aanmaken
                             k = P._koppeling()
-                            sid = next((int(s) for s, m in k['services'].items() if m.get('productId') == x.get('pax8Product') and m.get('term') == (x.get('term') or 'year')), None)
+                            sid = next((int(s) for s, m in k['services'].items() if m.get('productId') == x.get('pax8Product') and m.get('term') == term), None)
                             if not sid:
                                 if not x.get('pax8Product'):
                                     raise ApiFout('geen Pax8-product: kan geen Autotask-dienst kiezen')
-                                sid = P.dienst_aanmaken(at, str(x['pax8Product']), str(x.get('name') or ''), x.get('term') or 'year')['id']
+                                sid = P.dienst_aanmaken(at, str(x['pax8Product']), str(x.get('name') or ''), term)['id']
                         if x.get('contractId'):   # staat al op een contract: daar het aantal aanpassen
                             kid = x['contractId']
                         else:
@@ -536,15 +553,11 @@ def mg_lic_corrigeer(c: Ctx, b: dict) -> dict:
                 if delta < 0:
                     mislukt.add(x.get('key'))
                 fouten.append(f"{naam}: {str(e)[:160]}")
-    if eigen_run:
-        _bewaar_run(run)
-        if int(x.get('pax8') or 0) != target and x.get('pax8Product'):
-            taken.append({'id': uuid.uuid4().hex[:10], 'companyId': company, 'company': klantnaam, 'key': x.get('key'), 'name': x.get('name') or '', 'term': x.get('term') or '',
-                          'short': TERM_KORT.get(x.get('term') or '', ''), 'from': int(x.get('pax8') or 0), 'to': target, 'by': A._ik(at)['name'],
-                          'at': datetime.now().strftime('%Y-%m-%d %H:%M'), 'done': False})
+    from .h_afwijkingen import muteer
+    if eigen_run and not _bewaar_run(run):   # de contracten zijn al aangepast: melden, niet als fout (anders wordt het nog een keer gedaan)
+        fouten.append('de correctie is uitgevoerd maar niet vastgelegd: terugdraaien via de app kan voor deze keer niet')
     if taken:
-        with _lock:
-            lijst = json.loads(GEDEELD.lees_raw('licentie-pax8-taken', 0) or '[]')
+        def erbij(lijst):
             open_ = {(t['companyId'], t['key'], t['term']): t for t in lijst if not t.get('done')}
             for t in taken:   # zelfde licentie al op de lijst: bijwerken
                 if (t['companyId'], t['key'], t['term']) in open_:
@@ -552,8 +565,13 @@ def mg_lic_corrigeer(c: Ctx, b: dict) -> dict:
                 else:
                     lijst.append(t)
             grens = datetime.now().timestamp() - 120 * 86400
-            lijst = [t for t in lijst if not t.get('done') or (t.get('doneTs') or 0) > grens]
-            GEDEELD.schrijf_raw('licentie-pax8-taken', json.dumps(lijst))
+            lijst[:] = [t for t in lijst if not t.get('done') or (t.get('doneTs') or 0) > grens]
+        try:
+            with _lock:
+                muteer('licentie-pax8-taken', erbij, list)
+        except ApiFout as e:
+            log.info('Pax8-taken vastleggen: %s', str(e)[:160])
+            fouten.append(f"niet op de takenlijst gekomen, doe dit zelf in Pax8: {', '.join(t['name'] + ' ' + t['short'] + ' naar ' + str(t['to']) for t in taken)}")
     if regels:   # vers ophalen bij de volgende vergelijking (Autotask is veranderd)
         _STAND['data'] = None
         P._CACHE.clear()
@@ -616,13 +634,21 @@ def _runs(vers: bool = False) -> list:
     return d if isinstance(d, list) else []
 
 
-def _bewaar_run(run: dict) -> None:
+def _bewaar_run(run: dict) -> bool:
+    """False = niet vastgelegd (geen fout: de contracten zijn dan al aangepast)."""
     if not run.get('changes'):
-        return
-    with _lock:
-        lijst = [r for r in _runs(True) if r.get('id') != run['id']]
-        lijst.append(run)
-        GEDEELD.schrijf_raw(CORRECTIES, json.dumps(lijst[-60:], ensure_ascii=False, separators=(',', ':')))
+        return True
+    from .h_afwijkingen import muteer
+
+    def doe(lijst):
+        lijst[:] = [*(r for r in lijst if r.get('id') != run['id']), run][-60:]
+    try:
+        with _lock:
+            muteer(CORRECTIES, doe, list)
+        return True
+    except ApiFout as e:
+        log.info('Licentiecorrectie %s vastleggen: %s', run['id'], str(e)[:160])
+        return False
 
 
 @api('mg.lic.correcties')
@@ -661,12 +687,20 @@ def mg_lic_terugdraaien(c: Ctx, b: dict) -> dict:
             ok.append(f"{ch.get('company')}: {ch.get('name')} {-int(ch['delta']):+d}")
         except (ApiFout, ValueError, TypeError) as e:
             fouten.append(f"{ch.get('company')}: {ch.get('name')}: {str(e)[:160]}")
-    with _lock:
-        lijst = _runs(True)
-        for i, r in enumerate(lijst):
+    from .h_afwijkingen import muteer
+    terug = {ch['id']: ch for ch in run['changes'] if ch.get('undone')}
+
+    def doe(lijst):
+        for r in lijst:
             if r.get('id') == run['id']:
-                lijst[i] = run
-        GEDEELD.schrijf_raw(CORRECTIES, json.dumps(lijst[-60:], ensure_ascii=False, separators=(',', ':')))
+                r['changes'] = [terug.get(ch.get('id'), ch) for ch in r.get('changes') or []]
+    if ok:
+        try:
+            with _lock:
+                muteer(CORRECTIES, doe, list)
+        except ApiFout as e:   # de contracten zijn al teruggezet: nog een keer terugdraaien zou ze verder verlagen of verhogen
+            log.info('Terugdraaien %s vastleggen: %s', run['id'], str(e)[:160])
+            fouten.append('wel teruggedraaid in Autotask, maar de app kon dat niet vastleggen: draai deze correctie niet nog een keer terug')
     if ok:
         _STAND['data'] = None
         from . import h_pax8 as P
@@ -702,7 +736,7 @@ def mg_lic_alles(c: Ctx, b: dict) -> dict:
             continue
         items = [{'key': p['key'], 'name': p['name'], 'pax8Product': p['pax8Product'], 'term': t['term'], 'target': t['pax8'], 'at': t['at'], 'pax8': t['pax8'],
                   'serviceId': t['serviceId'], 'contractId': t['contractId'], 'parts': t.get('parts') or []}
-                 for p in k['products'] if p['pax8Product'] for t in p['terms'] if t['pax8'] != t['at']]
+                 for p in k['products'] if p['pax8Product'] for t in p['terms'] if t['pax8'] != t['at'] and not t.get('manual')]
         if not items:
             continue
         nieuw = [x for x in items if not x['contractId']]
@@ -715,7 +749,8 @@ def mg_lic_alles(c: Ctx, b: dict) -> dict:
         r = mg_lic_corrigeer(c, {'companyId': k['id'], 'company': k['name'], 'items': items, 'contract': keuze, '_run': run})
         ok += 1 if r['autotask'] else 0
         fouten += [f"{k['name']}: {f}" for f in r['errors']]
-    _bewaar_run(run)
+    if not _bewaar_run(run):
+        fouten.append('de correctie is uitgevoerd maar niet vastgelegd: terugdraaien via de app kan voor deze keer niet')
     return {'ok': ok, 'errors': fouten, 'needsChoice': keuze_nodig, 'runId': run['id']}
 
 
@@ -725,13 +760,17 @@ def mg_lic_taak(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
     _zet_auth(c)
     _eis(c)
-    with _lock:
-        lijst = json.loads(GEDEELD.lees_raw('licentie-pax8-taken', 0) or '[]')
+    from .h_afwijkingen import muteer
+    wie = A._ik(A._at())['name']
+
+    def doe(lijst):
         t = next((x for x in lijst if x['id'] == b.get('id')), None)
         if not t:
             raise ApiFout('Deze taak bestaat niet meer.')
-        t.update(done=bool(b.get('done', True)), doneBy=A._ik(A._at())['name'], doneTs=datetime.now().timestamp())
-        GEDEELD.schrijf_raw('licentie-pax8-taken', json.dumps(lijst))
+        t.update(done=bool(b.get('done', True)), doneBy=wie, doneTs=datetime.now().timestamp())
+        return t
+    with _lock:
+        t = muteer('licentie-pax8-taken', doe, list)
     if t['done']:   # Pax8 is aangepast: bij de volgende vergelijking vers ophalen
         from . import h_pax8 as P
         P._CACHE.pop('abo_alle', None)

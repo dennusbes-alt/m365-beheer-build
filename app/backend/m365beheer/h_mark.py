@@ -124,9 +124,11 @@ def mark_vraag(c: Ctx, b: dict) -> dict:
     waar = str((b.get('context') or {}).get('waar') or '')[:120]
     prompt = (f'{PLATTEGROND}\n\nFuncties van de app (nummer | wat | waar | uitleg):\n{functies or "(geen lijst)"}\n\n'
               + (f'De medewerker zit nu in: {waar}\n\n' if waar else '')
-              + (f'Eerder in dit gesprek:\n' + '\n'.join(eerder) + '\n\n' if eerder else '')
+              + ('Eerder in dit gesprek:\n' + '\n'.join(eerder) + '\n\n' if eerder else '')
               + f'Vraag van de medewerker:\n{q}')
     r = _vraag(prompt, SCHEMA, 'low', 3000, systeem=SYSTEEM)
+    if not isinstance(r, dict):
+        raise ApiFout('Het AI-antwoord was onvolledig. Probeer het opnieuw.')
     nrs = {int(f.get('nr')) for f in (b.get('functions') or []) if isinstance(f, dict) and str(f.get('nr', '')).isdigit()}
     return {'antwoord': r.get('antwoord') or '', 'stappen': (r.get('stappen') or [])[:7],
             'functies': [f for f in (r.get('functies') or []) if f.get('nr') in nrs][:3], 'vervolg': (r.get('vervolg') or [])[:3]}

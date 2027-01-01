@@ -146,6 +146,55 @@ def in_profile_detail(c: Ctx, b: dict) -> dict:
     return {'kind': soort, 'name': p.get('displayName') or '', 'desc': p.get('description') or '', 'admx': uit}
 
 
+GPD = BETA + '/deviceManagement/groupPolicyDefinitions'
+
+
+def _vul_of_weg(c: Ctx, nid: str, fn) -> None:
+    """Kopie van een beheersjabloon vullen; weigert Microsoft dat, dan de lege kopie weer weghalen."""
+    try:
+        _probeer(c, fn)
+    except ApiFout:
+        try:
+            c.g.delete(f"{PADB['gp']}/{nid}")
+        except ApiFout as e:
+            c.L(f'FOUT De lege kopie staat er nog; verwijder hem zelf. {str(e)[:150]}')
+        raise
+
+
+def _gp_mee(did: str, waarden: list) -> list[dict]:
+    """Ingevulde waarden van een instelling (presentationValues) in de vorm die Microsoft bij aanmaken wil."""
+    return [{**{k: v for k, v in w.items() if k in ('@odata.type', 'value', 'values')}, 'presentation@odata.bind': f"{GPD}('{did}')/presentations('{w['presentation']['id']}')"}
+            for w in waarden or [] if (w.get('presentation') or {}).get('id')]
+
+
+def _gp_begin(c: Ctx, did: str) -> list[dict]:
+    """Beginwaarden voor een instelling die net wordt ingeschakeld: de standaard van Microsoft per invulveld. Is een verplicht veld zonder
+    standaard, dan duidelijk zeggen dat het hier niet kan (Microsoft weigert de instelling anders, of hij doet niets)."""
+    uit, mist = [], []
+    for p in c.g.all(f"{GPD}('{did}')/presentations"):
+        t = str(p.get('@odata.type') or '').rsplit('.', 1)[-1]
+        soort, w = '', None
+        if t == 'groupPolicyPresentationCheckBox':
+            soort, w = 'Boolean', bool(p.get('defaultChecked'))
+        elif t in ('groupPolicyPresentationDecimalTextBox', 'groupPolicyPresentationLongDecimalTextBox'):
+            soort, w = 'LongDecimal' if 'Long' in t else 'Decimal', p.get('defaultValue')
+        elif t == 'groupPolicyPresentationDropdownList':
+            soort, w = 'Text', (p.get('defaultItem') or {}).get('value')
+        elif t in ('groupPolicyPresentationTextBox', 'groupPolicyPresentationComboBox'):
+            soort, w = 'Text', p.get('defaultValue') or None
+        elif t not in ('groupPolicyPresentationListBox', 'groupPolicyPresentationMultiTextBox'):
+            continue   # alleen uitlegtekst
+        if w is not None:
+            uit.append({'@odata.type': f'#microsoft.graph.groupPolicyPresentationValue{soort}', 'value': w, 'presentation': {'id': p['id']}})
+        elif p.get('required') or t in ('groupPolicyPresentationListBox', 'groupPolicyPresentationDropdownList'):
+            mist.append(str(p.get('label') or 'een waarde').strip().rstrip(':'))
+    if mist:
+        d = c.g.get(f"{GPD}('{did}')?$select=id,displayName")
+        raise ApiFout(f"Bij de instelling '{d.get('displayName') or did}' moet je zelf iets invullen ({', '.join(mist)}). Dat kan niet in dit scherm: "
+                      'haal hem hier uit de lijst en voeg hem toe in het Intune-beheercentrum. Er is nog niets opgeslagen.')
+    return _gp_mee(did, uit)
+
+
 @api('in.profile.save')
 def in_profile_save(c: Ctx, b: dict) -> dict:
     """{kind, id, name, desc, changes}: opslaan.
@@ -231,7 +280,7 @@ def in_profile_save(c: Ctx, b: dict) -> dict:
         c.L(f"Profiel '{naam}' bijgewerkt ({len(b.get('changes') or [])} gewijzigd, {len(weg)} weg, {len(b.get('add') or [])} erbij).")
         return {}
     if soort == 'gp':
-        body = {'added': [{'definition@odata.bind': f"{BETA}/deviceManagement/groupPolicyDefinitions('{d}')", 'enabled': True} for d in b.get('add') or []],
+        body = {'added': [{'definition@odata.bind': f"{GPD}('{d}')", 'enabled': True, 'presentationValues': _probeer(c, lambda d=d: _gp_begin(c, d))} for d in b.get('add') or []],
                 'updated': [{'id': w['id'], 'enabled': bool(w.get('enabled'))} for w in b.get('changes') or []], 'deletedIds': list(b.get('remove') or [])}
         if body['added'] or body['updated'] or body['deletedIds']:
             _probeer(c, lambda: c.g.post(f'{PADB[soort]}/{pid}/updateDefinitionValues', body))
@@ -354,12 +403,13 @@ def in_profile_new(c: Ctx, b: dict) -> dict:
                 body['templateReference'] = {'templateId': p['templateReference']['templateId']}
             r = _probeer(c, lambda: c.g.post(PADB[soort], body))
         else:
-            vals = _probeer(c, lambda: c.g.all(f'{PADB[soort]}/{pid}/definitionValues?$expand=definition($select=id)'))
+            from .h_klantvervang import gp_waarden
+            vals = _probeer(c, lambda: gp_waarden(c.g, f'{PADB[soort]}/{pid}'))
             r = _probeer(c, lambda: c.g.post(PADB['gp'], {'displayName': naam, 'description': oms}))
             nid = (r or {}).get('id')
             if nid and vals:
-                _probeer(c, lambda: c.g.post(f"{PADB['gp']}/{nid}/updateDefinitionValues", {'added': [
-                    {'definition@odata.bind': f"{BETA}/deviceManagement/groupPolicyDefinitions('{(x.get('definition') or {}).get('id')}')", 'enabled': bool(x.get('enabled'))}
+                _vul_of_weg(c, nid, lambda: c.g.post(f"{PADB['gp']}/{nid}/updateDefinitionValues", {'added': [
+                    {'definition@odata.bind': f"{GPD}('{x['definition']['id']}')", 'enabled': bool(x.get('enabled')), 'presentationValues': _gp_mee(x['definition']['id'], x.get('presentationValues'))}
                     for x in vals if (x.get('definition') or {}).get('id')], 'updated': [], 'deletedIds': []}))
         c.L(f"Configuratieprofiel '{naam}' aangemaakt als kopie.")
         return {'id': (r or {}).get('id'), 'kind': soort}

@@ -39,7 +39,7 @@ export default function DarkWeb() {
     return api('dw.lijst', { days: dagen, fresh: !!fresh }, { quiet: true, achter: !fresh }).then(setD).catch((e) => setD({ error: e.message, leaks: [], customers: [], counts: {} }))
       .finally(() => { tm.current = setTimeout(() => { if (!document.hidden) laad(false); }, 300000); });
   };
-  useEffect(() => { api('dw.status', {}, { quiet: true }).then(setSt).catch(() => setSt({})); }, []);
+  useEffect(() => { api('dw.status', {}, { quiet: true }).then(setSt).catch((e) => setSt({ problem: e.message })); }, []);
   useEffect(() => { setD(null); setSel([]); laad(false); return () => clearTimeout(tm.current); }, [dagen]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <div className="klanten breed"><Loading text="Dark Web ID-lekken ophalen uit Autotask..." /></div>;
   const c = d.counts || {};
@@ -49,7 +49,7 @@ export default function DarkWeb() {
   const lijst = inStand.filter((e) => (!risico || e.risk === risico) && (!klant || String(e.companyId) === klant)
     && (!q || `${e.value} ${e.company} ${e.origin} ${e.breach} ${e.source} ${e.number}`.toLowerCase().includes(q.toLowerCase())));
   const inlezen = async () => { if (await exportsInlezen()) { setD(null); laad(true); } };
-  const gekozen = alle.filter((e) => sel.includes(e.ticketId));
+  const gekozen = alle.filter((e) => sel.includes(e.ticketId) && e.open);   // al afgeronde lekken niet nog eens afhandelen
   const verder = () => { setSel([]); laad(true); };
   const snel = async (e) => {
     const r = await openModal((close) => <SnelAfhandelen e={e} close={close} />, { wide: true });
@@ -57,7 +57,7 @@ export default function DarkWeb() {
   };
   const bulk = async () => {
     const r = await openModal((close) => <Afhandelen items={gekozen} close={close} />, { wide: true });
-    if (r) verder();
+    if (r) { setOpen(null); verder(); }
   };
   const n = (f) => alle.filter(f).length;
   return (
@@ -88,7 +88,8 @@ export default function DarkWeb() {
         <div>
           <div className="sdq-bulk">
             <AllesVink ids={lijst.map((e) => e.ticketId)} value={sel} onChange={setSel} label={`Alles selecteren (${lijst.length})`} />
-            {sel.length > 0 && <><b>{sel.length} gekozen</b><Btn s v="p" icon={CheckCircle2} onClick={bulk}>Afhandelen</Btn></>}
+            {sel.length > 0 && <><b>{sel.length} gekozen</b>{gekozen.length < sel.length && <span className="hint" style={{ margin: 0 }}>{sel.length - gekozen.length} al afgerond (wordt overgeslagen)</span>}
+              <Btn s v="p" icon={CheckCircle2} disabled={!gekozen.length} onClick={bulk}>Afhandelen</Btn></>}
           </div>
           <div className="cd-lijst">
             {!lijst.length && alle.length > 0 && <div className="rk-leeg"><ShieldAlert size={34} /><b>Geen lekken in deze selectie</b><span>Kies een ander filter of wis het zoeken.</span></div>}
@@ -110,7 +111,7 @@ export default function DarkWeb() {
               </div>))}
           </div>
         </div>
-        <div>{open ? <Detail key={open} id={open} snel={snel} onKlaar={verder} />
+        <div>{open ? <Detail key={open} id={open} snel={snel} kies={setOpen} onKlaar={() => { setOpen(null); verder(); }} />
           : <div className="card" style={{ padding: 16 }}>
             <b>Zo werkt het</b>
             <ol className="siem-stappen">
@@ -123,7 +124,7 @@ export default function DarkWeb() {
     </div>);
 }
 
-function Detail({ id, snel, onKlaar }) {
+function Detail({ id, snel, kies, onKlaar }) {
   const [d, setD] = useState(null);
   useEffect(() => { api('dw.detail', { id, m365: true }, { quiet: true }).then(setD).catch((x) => setD({ error: x.message })); }, [id]);
   if (!d) return <div className="card" style={{ padding: 14 }}><Loading text="Lek ophalen en Microsoft 365 controleren..." /></div>;
@@ -162,7 +163,7 @@ function Detail({ id, snel, onKlaar }) {
         {advies && <div className="siem-wie zelf" style={{ marginBottom: 0 }}><AlertTriangle size={16} /><div><b>Advies</b><span>{advies}</span></div></div>}
       </div>}
       {d.same.length > 0 && <div className="edr-blok"><b>Ook gevonden voor dit adres ({d.same.length})</b>
-        {d.same.map((x) => <div key={x.ticketId} className="db-regel" role="button" onClick={() => openTicket(x.ticketId)}><span className="m"><b>{x.origin || x.breach || x.source || 'onbekende bron'}</b><small>{[x.foundText, x.number, x.status].filter(Boolean).join(' · ')}</small></span></div>)}</div>}
+        {d.same.map((x) => <div key={x.ticketId} className="db-regel" role="button" onClick={() => (x.imported ? kies(x.ticketId) : openTicket(x.ticketId))}><span className="m"><b>{x.origin || x.breach || x.source || 'onbekende bron'}</b><small>{[x.foundText, x.imported ? 'uit export' : x.number, x.status].filter(Boolean).join(' · ')}</small></span></div>)}</div>}
       {e.handled && <Msg kind="ok">{e.handled.outcome ? `${UITKOMST.find(([k]) => k === e.handled.outcome)?.[1]} (${e.handled.by}, ${e.handled.at})` : ''}
         {e.handled.mails?.map((x) => <div key={x.at}>E-mail aan {x.to.join(', ')} door {x.by} op {x.at}</div>)}</Msg>}
       <div className="btns" style={{ marginTop: 12 }}>
@@ -181,6 +182,8 @@ function SnelAfhandelen({ e, close }) {
   const [mailen, setMailen] = useState(!!e.email && m.exists !== false);
   const [reset, setReset] = useState(false);
   const [mail, setMail] = useState(null);
+  const [mailFout, setMailFout] = useState('');
+  const [poging, setPoging] = useState(0);
   const [uitkomst, setUitkomst] = useState(m.checked && !m.exists ? 'geen-account' : m.pwAfterLeak ? 'oud' : 'geinformeerd');
   const [note, setNote] = useState('');
   const [sluit, setSluit] = useState(!e.imported);
@@ -189,21 +192,25 @@ function SnelAfhandelen({ e, close }) {
   const [gemaild, setGemaild] = useState(false);   // D10: de mail is al verstuurd (bij opnieuw proberen niet nog eens)
   useEffect(() => {
     if (!e.email) return;
-    api('dw.mailvoorbeeld', { id: e.ticketId, reset, firstName: m.firstName }, { quiet: true }).then((r) => setMail((o) => ({ ...r, to: o?.to || r.to })));
-  }, [reset]); // eslint-disable-line react-hooks/exhaustive-deps
+    setMailFout('');
+    api('dw.mailvoorbeeld', { id: e.ticketId, reset, firstName: m.firstName }, { quiet: true }).then((r) => setMail((o) => ({ ...r, to: o?.to || r.to })))
+      .catch((x) => setMailFout(x.message || 'De voorbeeldtekst kon niet worden opgehaald.'));
+  }, [reset, poging]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (reset) setUitkomst('gereset'); }, [reset]);
   const zet = (k, w) => setMail((o) => ({ ...o, [k]: w }));
   const uitvoeren = async () => {
     setBezig(true);
     try {
       if (mailen && !gemaild) {
-        if (!await act('dw.informeren', { ids: [e.ticketId], to: mail.to, subject: mail.subject, greeting: mail.greeting, text: mail.text }, { msg: 'Gebruiker mailen...' })) return;
+        const i = await act('dw.informeren', { ids: [e.ticketId], to: mail.to, subject: mail.subject, greeting: mail.greeting, text: mail.text }, { msg: 'Gebruiker mailen...' });
+        if (!i) return;
         setGemaild(true);
+        if (i.noteErrors?.length) toast(`De e-mail is verstuurd, maar niet alles is vastgelegd: ${i.noteErrors.join('; ')}`, 'o');
       }
       const r = await act('dw.afhandelen', { ids: [e.ticketId], outcome: uitkomst, note, close: sluit && !e.imported, minutes: min }, { msg: sluit ? 'Ticket afronden...' : 'Vastleggen...' });
       if (r) {
         const mis = (r.failed || []).map((x) => x.error || `ticket ${x.number || x.id}`);
-        toast(`Afgehandeld${mailen ? ', gebruiker gemaild' : ''}${r.closed ? ', ticket afgerond' : ''}.${mis.length ? ` Ticket niet afgerond: ${mis.join('; ')}. Rond het ticket zelf af.` : ''}`, mis.length ? 'o' : 'g');
+        toast(`Afgehandeld${mailen ? ', gebruiker gemaild' : ''}${r.closed ? ', ticket afgerond' : ''}.${mis.length ? ` Ticket niet afgerond: ${mis.join('; ')}. Rond het ticket zelf af.` : ''}${r.noteErrors?.length ? ` Niet gelukt: ${r.noteErrors.join('; ')}` : ''}`, mis.length || r.noteErrors?.length ? 'o' : 'g');
         close(true);
       }
     } finally { setBezig(false); }
@@ -215,7 +222,8 @@ function SnelAfhandelen({ e, close }) {
       {e.password && m.exists && !m.pwAfterLeak && <Msg kind="warn">Het wachtwoord is sinds het lek niet gewijzigd. Reset het eerst via <b>Gebruiker in Microsoft 365</b> (en trek de sessies in), en vink hieronder "wachtwoord gereset" aan.</Msg>}
       <div className="edr-blok">
         <Check checked={mailen} disabled={!e.email || gemaild} onChange={setMailen}><b>1. Gebruiker informeren per e-mail</b> (namens jou; antwoorden komen in het ticket){gemaild ? ' · is verstuurd' : ''}</Check>
-        {mailen && (!mail ? <Loading /> : <>
+        {mailen && mailFout && <Msg kind="warn">De e-mailtekst kon niet worden opgehaald: {mailFout} <button type="button" className="linkknop" onClick={() => setPoging((p) => p + 1)}>Opnieuw proberen</button></Msg>}
+        {mailen && (!mail ? !mailFout && <Loading /> : <>
           <Check checked={reset} onChange={setReset}>Ik heb het Microsoft 365-wachtwoord gereset (zet een zin daarover in de e-mail)</Check>
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
             <div style={{ flex: 1, minWidth: 220 }}><label className="f">Aan</label><input value={mail.to} onChange={(x) => zet('to', x.target.value)} style={{ width: '100%' }} /></div>
@@ -259,7 +267,7 @@ function Afhandelen({ items, close }) {
       {sluit && metTicket && <div className="btns" style={{ alignItems: 'center' }}><span className="hint" style={{ margin: 0 }}>Tijd per ticket</span>
         <select value={min} onChange={(x) => setMin(+x.target.value)} style={{ width: 'auto' }}>{[0, 5, 10, 15, 30].map((n) => <option key={n} value={n}>{n ? `${n} min` : 'geen tijd'}</option>)}</select></div>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" onClick={async () => { const r = await act('dw.afhandelen', { ids: items.map((e) => e.ticketId), outcome: uitkomst, note, close: sluit, minutes: min }, { msg: 'Afhandelen...' }); if (r) { const mis = (r.failed || []).map((x) => x.error || `ticket ${x.number || x.id}`); toast(`${r.ok} afgehandeld${r.closed ? `, ${r.closed} ticket(s) afgerond` : ''}.${mis.length ? ` Niet afgerond: ${mis.join('; ')}` : ''}`, mis.length ? 'o' : 'g'); close(true); } }}>Afhandelen</button></div>
+        <button className="btn p" onClick={async () => { const r = await act('dw.afhandelen', { ids: items.map((e) => e.ticketId), outcome: uitkomst, note, close: sluit, minutes: min }, { msg: 'Afhandelen...' }); if (r) { const mis = (r.failed || []).map((x) => x.error || `ticket ${x.number || x.id}`); toast(`${r.ok} afgehandeld${r.closed ? `, ${r.closed} ticket(s) afgerond` : ''}.${mis.length ? ` Niet afgerond: ${mis.join('; ')}` : ''}${r.noteErrors?.length ? ` Niet gelukt: ${r.noteErrors.join('; ')}` : ''}`, mis.length || r.noteErrors?.length ? 'o' : 'g'); close(true); } }}>Afhandelen</button></div>
     </>);
 }
 
@@ -268,14 +276,14 @@ export function DarkWebKoppeling() {
   const [s, setS] = useState(null);
   const [prefix, setPrefix] = useState('');
   const [test, setTest] = useState(null);
-  useEffect(() => { api('dw.status', {}, { quiet: true }).then((r) => { setS(r); setPrefix(r.prefix); }).catch(() => setS({})); }, []);
+  useEffect(() => { api('dw.status', {}, { quiet: true }).then((r) => { setS(r); setPrefix(r.prefix); }).catch((e) => setS({ problem: e.message })); }, []);
   if (!s) return <Loading />;
   const kopieer = (t) => navigator.clipboard.writeText(t).then(() => toast('Gekopieerd.', 'g'));
   return (
     <div className="card" style={{ padding: 18, marginBottom: 12 }}>
       <h3 style={{ marginTop: 0 }}><Eye size={18} /> Dark Web ID</h3>
       <div className="hint" style={{ marginTop: 0 }}>De app leest de lekken uit de tickets die Dark Web ID zelf in Autotask maakt (de officiele API werkt alleen vanaf vaste, bij Kaseya aangemelde IP-adressen). Stel daarvoor eenmalig de Autotask-koppeling in Dark Web ID zo in:</div>
-      {!s.autotask && <Msg kind="warn">Autotask is nog niet gekoppeld in deze app.</Msg>}
+      {!s.autotask && <Msg kind="warn">{s.problem || 'Autotask is nog niet gekoppeld in deze app.'}</Msg>}
       <ol className="siem-stappen">
         <li>Autotask: Admin &gt; Resources (Users) &gt; New API User, Security Level "API User", Integration Vendor "ID Agent - Identity Management". Genereer Key en Secret.</li>
         <li>Dark Web ID: Integrations &gt; PSA &gt; New integration &gt; Autotask. Vul Key (Username) en Secret (Password) in.</li>

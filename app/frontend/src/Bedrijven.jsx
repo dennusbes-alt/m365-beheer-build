@@ -6,6 +6,7 @@ import { ContactBewerken } from './Contact.jsx';
 import { Network, Copy, AppWindow, Clock, UserCheck, Activity, Moon, Sparkles, MapPin, Phone, Globe, ChevronRight, SearchX } from 'lucide-react';
 import { Archive, LayoutDashboard, Building2, RotateCcw, Tags, Download, CheckCircle2, ExternalLink, FileText, Lock, Minus, Pencil, Plus, RefreshCw, Save, Search, Server, Ticket, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { act, api, nieuwVenster, lees } from './api.js';
+import { WaarschuwingKaart } from './TicketExtra.jsx';
 
 // Bij 'op inactief': open tickets en actieve contracten noemen (zelfde controle als bij opruimen, audit B12). Leeg = niets open.
 async function openWerkTekst(bedrijven) {
@@ -379,6 +380,7 @@ function Gegevens({ d, laad }) {
           <Btn s v="d" icon={Trash2} onClick={async () => { if (await bedrijfVerwijderen(b.id, b.companyName, !!d.site?.uid)) laad(); }}>Bedrijf verwijderen</Btn></div>}
       </Card>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+        <WaarschuwingKaart companyId={d.company.id} />
         <DattoKaart d={d} laad={laad} />
         <Pax8Kaart companyId={d.company.id} naam={d.company.companyName} />
       </div>
@@ -514,7 +516,7 @@ function ContractVenster({ id, close }) {
   const bewaar = async () => {
     const r = await act('bd.contract.opslaan', { id, fields: { contractName: v.contractName, description: v.description, startDate: v.startDate, endDate: v.endDate, contractNumber: v.contractNumber,
       purchaseOrderNumber: v.purchaseOrderNumber, setupFee: v.setupFee, estimatedRevenue: v.estimatedRevenue, estimatedHours: v.estimatedHours }, status: v.statusId, default: v.default }, { msg: 'Contract opslaan...' });
-    if (r) { toast(r.changed ? 'Contract bijgewerkt.' : 'Niets gewijzigd.', 'g'); laad(); }
+    if (r) { toast((r.changed ? 'Contract bijgewerkt.' : 'Niets gewijzigd.') + (r.errors?.length ? ` Let op: ${r.errors.join('; ')}` : ''), r.errors?.length ? 'e' : 'g'); laad(); }
   };
   const aantal = async (s, delta) => {
     if (!await ask(`${delta > 0 ? '+' : ''}${delta} ${s.name} op dit contract (vanaf vandaag)?`)) return;

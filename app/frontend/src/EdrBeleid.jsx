@@ -35,11 +35,26 @@ function LicKeuze({ n, aan, close }) {
 
 // Licenties toevoegen (aan) of weghalen voor een of meer apparaten (agent-id's); geeft true als het gelukt is
 export async function licentiesWijzigen(ids, aan) {
+  if (ids.length > 500) { toast(`Kies hooguit 500 apparaten per keer (nu ${ids.length}).`, 'o'); return false; }
   const soort = await openModal((close) => <LicKeuze n={ids.length} aan={aan} close={close} />);
   if (!soort) return false;
   const r = await act('edr.licentie', { ids, types: soort, assign: aan }, { msg: `${aan ? 'Licenties toevoegen' : 'Licenties weghalen'} in Datto EDR...` });
-  if (r) toast(`${soort.map((s) => s.toUpperCase()).join(' en ')}-licentie ${aan ? 'toegevoegd aan' : 'weggehaald bij'} ${r.ok} apparaat/apparaten.`, 'g');
+  if (r) {
+    const wat = `${soort.map((s) => s.toUpperCase()).join(' en ')}-licentie ${aan ? 'toevoegen aan' : 'weghalen bij'} ${r.asked} apparaat/apparaten aangevraagd`;
+    toast(r.ok >= r.asked ? `${wat}: bij alle te zien in Datto EDR.` : `${wat}; bij ${r.ok} al te zien in Datto EDR. Vernieuw over een paar minuten${aan ? '; blijft het weg, dan is de licentiepool waarschijnlijk vol' : ''}.`, r.ok >= r.asked ? 'g' : 'o');
+  }
   return !!r;
+}
+
+// De knoppen, of vooraf de uitleg als deze Datto EDR-omgeving het niet via de API kan (stand: edr.apparaten / edr.apparaat > licentie)
+export function LicKnoppen({ stand, ids, klaar }) {
+  if (!stand) return null;
+  const zet = async (aan) => { if (await licentiesWijzigen(ids, aan)) klaar(); };
+  return (<>
+    {stand.aan && <Btn s icon={ShieldCheck} onClick={() => zet(true)}>Licentie toevoegen</Btn>}
+    {stand.uit && <Btn s icon={ShieldOff} onClick={() => zet(false)}>Licentie weghalen</Btn>}
+    {!(stand.aan && stand.uit) && <span className="hint" style={{ margin: 0 }}>{stand.tekst}</span>}
+  </>);
 }
 
 // ---------------------------------------------------------------- exclusions
@@ -52,48 +67,75 @@ const UITLEG = {
 };
 
 // Snel een exclusion maken: vanuit een melding (voorgevuld) of los; kies de policy/policies (de AV-policy van de klant staat bovenaan)
-export function ExclusieMaken({ hostname, alert, policyId, close }) {
+const RUIM = /\\(temp|tmp|downloads|desktop|appdata|public|inetcache)\\/i;   // plekken waar iedereen iets neer kan zetten: dan liever precies dit ene bestand
+
+// Uitzondering (exclusion) maken. De app kiest zelf het beleid: een medewerker hoeft niet te weten wat een policy is. Alleen de app-beheerder kan
+// afwijken, of vanuit een policy werken (policyId).
+export function ExclusieMaken({ hostname, agentId, alert, policyId, close }) {
+  const pad = alert?.path || '';
   const sha = alert?.sha256 || (alert?.sha1 && alert.sha1.length === 64 ? alert.sha1 : '');
-  const start = alert?.process && /\.exe/i.test(alert.process) && !alert?.path ? 'proces' : alert?.path ? 'bestand' : sha ? 'hash' : 'map';
+  const start = sha && (!pad || RUIM.test(pad)) ? 'hash' : pad ? 'bestand' : alert?.process && /\.exe/i.test(alert.process) ? 'proces' : 'bestand';
   const [soort, setSoort] = useState(start);
-  const voor = (s) => (s === 'hash' ? sha : s === 'proces' ? (alert?.process || '').split(' ')[0] : s === 'map' ? (alert?.path || '').replace(/[^\\]+$/, '') : alert?.path || '');
+  const voor = (s) => (s === 'hash' ? sha : s === 'proces' ? (alert?.process || '').split(' ')[0] : s === 'map' ? pad.replace(/[^\\]+$/, '') : pad);
   const [waarde, setWaarde] = useState(voor(start));
   const [notitie, setNotitie] = useState(alert ? `Uit melding: ${alert.name}`.slice(0, 200) : '');
   const [d, setD] = useState(null);
+  const [klant, setKlant] = useState('');
   const [kies, setKies] = useState(policyId ? [policyId] : []);
+  const [zelf, setZelf] = useState(!!policyId);
+  const [meer, setMeer] = useState(!voor(start));
+  const [beheer, setBeheer] = useState(false);
+  useEffect(() => { api('app.rol', {}, { quiet: true }).then((x) => setBeheer(!!x?.admin)).catch(() => {}); }, []);
   useEffect(() => {
-    (hostname ? api('edr.beleid.voor', { hostname }, { quiet: true }) : api('edr.beleid.lijst', {}, { quiet: true })).then((r) => {
-      setD(r);
-      if (!policyId) { const av = (r.policies || []).find((p) => p.type === 'Datto AV' && p.enabled); if (av) setKies([av.id]); }
-    }).catch((e) => setD({ error: e.message, policies: [] }));
-  }, [hostname]); // eslint-disable-line react-hooks/exhaustive-deps
-  const wissel = (s) => { setSoort(s); setWaarde(voor(s) || waarde); };
+    let weg = false;
+    setD((x) => (x && !hostname ? { ...x, auto: null, laadt: true } : null));
+    api('edr.beleid.voor', hostname ? { hostname, agentId } : klant ? { locationId: klant } : {}, { quiet: true })
+      .then((r) => { if (!weg) setD(r); }).catch((e) => { if (!weg) setD({ error: e.message, policies: [] }); });
+    return () => { weg = true; };
+  }, [hostname, agentId, klant]);
+  const wissel = (s) => { setSoort(s); setWaarde(voor(s) || (s === 'hash' ? '' : waarde)); };
+  const auto = d?.auto;
+  const kan = waarde.trim() && (zelf ? kies.length > 0 : auto?.ids?.length > 0);
   const opslaan = async () => {
-    const r = await act('edr.exclusie', { policyIds: kies, kind: soort, value: waarde, note: notitie }, { msg: 'Exclusion toevoegen in Datto EDR...' });
+    const r = await act('edr.exclusie', { ...(zelf ? { policyIds: kies } : { auto: true, ...(hostname ? { hostname, agentId } : { locationId: klant }) }), kind: soort, value: waarde, note: notitie }, { msg: 'Uitzondering toevoegen in Datto EDR...' });
     if (!r) return;
-    const al = r.done.filter((x) => x.already).length;
-    toast(`Exclusion ${r.value} toegevoegd aan ${r.done.length - al} policy/policies${al ? ` (${al} had hem al)` : ''}${r.errors.length ? `; niet gelukt: ${r.errors.join('; ')}` : ''}.`, r.errors.length ? 'e' : 'g');
+    const nieuw = r.done.filter((x) => !x.already).length;
+    toast(`${nieuw ? 'Uitzondering toegevoegd. Datto AV slaat dit voortaan over' : 'Deze uitzondering stond er al in'}${r.errors.length ? `; niet gelukt: ${r.errors.join('; ')}` : ''}.`, r.errors.length ? 'e' : 'g');
     close(true);
   };
+  const KEUZE = [...(sha ? [['hash', 'Alleen precies dit bestand', 'Het veiligst. Na een update van het programma is een nieuwe uitzondering nodig.']] : []),
+    ...(pad ? [['bestand', 'Dit programma op deze plek', 'Blijft ook gelden na een update van het programma.']] : [])];
   return (
     <>
-      <h3><ShieldOff size={18} style={{ verticalAlign: -3 }} /> Exclusion maken{hostname ? ` · ${hostname}` : ''}</h3>
-      <div className="hint" style={{ marginTop: 0 }}>Datto AV slaat dit voortaan over. Maak een exclusion zo smal mogelijk (liever een bestand of proces dan een hele map).</div>
-      <div className="btns" style={{ marginTop: 6 }}>{SOORT.map(([k, l]) => <Kies key={k} on={soort === k} onClick={() => wissel(k)}>{l}</Kies>)}</div>
-      <label className="f">{soort === 'hash' ? 'Hash' : soort === 'proces' ? 'Proces (volledig pad)' : 'Pad'}</label>
-      <input value={waarde} onChange={(e) => setWaarde(e.target.value)} style={{ width: '100%', fontFamily: 'Consolas, monospace' }} autoFocus />
-      <div className="hint" style={{ margin: '2px 0 0' }}>{UITLEG[soort]} * mag (niet in de stationsletter, een netwerkpad of een omgevingsvariabele).</div>
-      <label className="f">Opmerking (optioneel)</label>
-      <input value={notitie} onChange={(e) => setNotitie(e.target.value)} style={{ width: '100%' }} placeholder="Waarom, bijv.: boekhoudpakket, vals alarm" />
-      <label className="f">In welke policy?</label>
-      {!d ? <Loading text="Policies ophalen..." /> : d.error ? <Msg kind="warn">{d.error}</Msg> : (
-        <div className="edrp-kies">{(d.policies || []).map((p) => (
+      <h3><ShieldOff size={18} style={{ verticalAlign: -3 }} /> Uitzondering (exclusion) maken{hostname ? ` · ${hostname}` : ''}</h3>
+      <div className="hint" style={{ marginTop: 0 }}>Datto AV slaat dit voortaan over. Doe dit alleen als je zeker weet dat het onschuldig is.</div>
+      {pad && <div className="mk-rij" style={{ marginTop: 8 }}><span>Bestand</span><b style={{ wordBreak: 'break-all' }}>{pad}</b></div>}
+      {KEUZE.length > 0 && !meer && <><label className="f">Wat mag Datto AV overslaan?</label>
+        <div className="edr-keuze">{KEUZE.map(([k, l, x]) => <label key={k} className={soort === k ? 'on' : ''}><input type="radio" name="exclsoort" checked={soort === k} onChange={() => wissel(k)} /><span><b>{l}</b><small>{x}</small></span></label>)}</div>
+        <button type="button" className="linkknop" onClick={() => setMeer(true)}>Iets anders invullen</button></>}
+      {meer && <>
+        <div className="btns" style={{ marginTop: 6 }}>{SOORT.map(([k, l]) => <Kies key={k} on={soort === k} onClick={() => wissel(k)}>{l}</Kies>)}</div>
+        <label className="f">{soort === 'hash' ? 'Hash' : soort === 'proces' ? 'Programma (volledig pad)' : 'Pad'}</label>
+        <input value={waarde} onChange={(e) => setWaarde(e.target.value)} style={{ width: '100%', fontFamily: 'Consolas, monospace' }} autoFocus />
+        <div className="hint" style={{ margin: '2px 0 0' }}>{UITLEG[soort]}</div></>}
+      <label className="f">Waarom is dit onschuldig?</label>
+      <input value={notitie} onChange={(e) => setNotitie(e.target.value)} style={{ width: '100%' }} placeholder="Bijv. boekhoudpakket van de klant" />
+      {!hostname && !zelf && <><label className="f">Voor welke klant?</label>
+        <select value={klant} onChange={(e) => setKlant(e.target.value)}><option value="">Kies de klant</option>{(d?.customers || []).map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}</select></>}
+      {!zelf && (!d || d.laadt ? <Loading text="De app zoekt het juiste beleid..." /> : d.error ? <Msg kind="warn">{d.error}</Msg>
+        : !auto ? null
+          : auto.ids.length ? <Msg kind={auto.shared ? 'warn' : 'ok'}>{auto.shared ? <><b>Deze uitzondering geldt voor {auto.customers.length} klanten</b>, want die delen hetzelfde beleid: {auto.customers.slice(0, 6).join(', ')}{auto.customers.length > 6 ? ` en nog ${auto.customers.length - 6}` : ''}.</>
+            : <>De uitzondering geldt alleen voor <b>{auto.customers[0]}</b>. De app kiest zelf het juiste beleid.</>}</Msg>
+            : <Msg kind="warn">{auto.reason} Vraag de tweede lijn om de uitzondering te maken.</Msg>)}
+      {zelf && !policyId && <><label className="f">In welk beleid?</label>
+        <div className="edrp-kies">{(d?.policies || []).map((p) => (
           <label key={p.id} className="chk"><input type="checkbox" checked={kies.includes(p.id)} onChange={(e) => setKies((s) => (e.target.checked ? [...s, p.id] : s.filter((x) => x !== p.id)))} />
             <span><b>{p.name}</b> <Chip k={p.type === 'Datto AV' ? 'b' : 'mu'}>{p.type}</Chip>{!p.enabled && <Chip k="mu">uit</Chip>}
               <small className="hint" style={{ margin: 0, display: 'block' }}>{p.assignedTo.join(', ') || (p.global ? 'alle organisaties' : 'niet toegewezen')}{p.exclusions ? ` · ${p.exclusions} exclusion(s)` : ''}</small></span></label>))}
-          {!(d.policies || []).length && <div className="hint">Geen policies gevonden.</div>}</div>)}
+          {d && !(d.policies || []).length && <div className="hint">Geen beleid gevonden.</div>}</div></>}
+      {beheer && !policyId && <button type="button" className="linkknop" style={{ marginTop: 8 }} onClick={() => { setZelf(!zelf); setKies(auto?.ids || []); }}>{zelf ? 'De app het beleid laten kiezen' : 'Zelf een ander beleid kiezen (app-beheerder)'}</button>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!kies.length || !waarde.trim()} onClick={opslaan}>Exclusion toevoegen{kies.length > 1 ? ` (${kies.length} policies)` : ''}</button></div>
+        <button className="btn p" disabled={!kan} onClick={opslaan}>Uitzondering toevoegen</button></div>
     </>);
 }
 
@@ -128,11 +170,12 @@ function PolicyBewerken({ id, close }) {
     let nieuw = p;
     if (ruw) { try { nieuw = JSON.parse(json); } catch { toast('De JSON klopt niet (controleer komma\'s en aanhalingstekens).', 'e'); return; } }
     const r = await act('edr.beleid.opslaan', { id, policy: nieuw }, { msg: 'Policy opslaan in Datto EDR...' });
-    if (r) { toast('Policy opgeslagen in Datto EDR.', 'g'); close(true); }
+    if (r?.unchanged) toast('Er is niets gewijzigd, dus er is niets opgeslagen.', 'o');
+    else if (r) { toast('Policy opgeslagen in Datto EDR.', 'g'); close(true); }
   };
   const lijsten = d.exclusionLists || [];
-  const exclWeg = async (lp, i) => {
-    const r = await act('edr.exclusie.weg', { policyId: id, list: lp, index: i }, { msg: 'Exclusion weghalen...' });
+  const exclWeg = async (lp, i, item) => {
+    const r = await act('edr.exclusie.weg', { policyId: id, list: lp, index: i, item }, { msg: 'Exclusion weghalen...' });
     if (r) { toast('Exclusion weggehaald.', 'g'); laad(); }
   };
   const nieuwe = () => close('excl');   // de app toont een venster tegelijk: Policies opent het exclusion-venster en daarna dit weer
@@ -145,14 +188,14 @@ function PolicyBewerken({ id, close }) {
       {naamK && <><label className="f">Naam</label><input value={p[naamK] || ''} onChange={(e) => setP({ ...p, [naamK]: e.target.value })} style={{ width: '100%' }} /></>}
       {aanK && <label className="chk" style={{ marginTop: 8 }}><input type="checkbox" checked={!!p[aanK]} onChange={(e) => setP({ ...p, [aanK]: e.target.checked })} /><span>Policy staat aan</span></label>}
       <div className="edrp-blok">
-        <div className="headrow" style={{ margin: 0 }}><b><ShieldOff size={15} style={{ verticalAlign: -2 }} /> Exclusions</b><Btn s v="p" icon={Plus} onClick={nieuwe}>Exclusion toevoegen</Btn></div>
+        <div className="headrow" style={{ margin: 0 }}><b><ShieldOff size={15} style={{ verticalAlign: -2 }} /> Exclusions</b><Btn s v="p" icon={Plus} disabled={!lijsten.length} title={lijsten.length ? undefined : 'Deze policy heeft geen lijst met exclusions'} onClick={nieuwe}>Exclusion toevoegen</Btn></div>
         {lijsten.length ? lijsten.map((l) => (
           <div key={l.path} style={{ marginTop: 6 }}>{lijsten.length > 1 && <div className="hint" style={{ margin: '0 0 2px' }}>{label(l.path)}</div>}
             {(haal(d.policy, l.path) || []).map((x, i) => (
-              <div key={i} className="edrp-excl"><code>{tekstVan(x)}</code><button type="button" className="linkknop" title="Weghalen" onClick={() => exclWeg(l.path, i)}><Trash2 size={14} /></button></div>))}
+              <div key={i} className="edrp-excl"><code>{tekstVan(x)}</code><button type="button" className="linkknop" title="Weghalen" onClick={() => exclWeg(l.path, i, x)}><Trash2 size={14} /></button></div>))}
             {!(haal(d.policy, l.path) || []).length && <div className="hint" style={{ margin: 0 }}>Nog geen exclusions.</div>}
           </div>))
-          : <div className="hint" style={{ margin: '4px 0 0' }}>Deze policy heeft (nog) geen exclusion-lijst. Toevoegen maakt er een aan.</div>}
+          : <div className="hint" style={{ margin: '4px 0 0' }}>Deze policy heeft geen lijst met exclusions. Die horen in de Datto AV-policy, of voeg ze toe in Datto EDR zelf.</div>}
       </div>
       <div className="edrp-blok">
         <b>Instellingen</b>

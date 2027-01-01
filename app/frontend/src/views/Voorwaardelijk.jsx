@@ -9,6 +9,7 @@ import { Btn, Card, Check, Chip, Kies as KiesKnop, Loading, Picker, SearchBox, T
 const STATUS = { enabled: ['Aan', 'g'], disabled: ['Uit', ''], enabledForReportingButNotEnforced: ['Alleen rapporteren', 'o'] };
 const CONTROLES = [['mfa', 'MFA vereisen'], ['compliantDevice', 'Apparaat moet compliant zijn (Intune)'], ['domainJoinedDevice', 'Hybride Entra-apparaat'],
   ['approvedApplication', 'Goedgekeurde client-app'], ['compliantApplication', 'App-beveiligingsbeleid (MAM)'], ['passwordChange', 'Wachtwoord wijzigen']];
+const VERVALLEN = 'approvedApplication';   // Microsoft is hiermee gestopt: alleen nog te zien (en uit te vinken) bij beleid dat het al heeft
 const PLATFORMS = [['windows', 'Windows'], ['macOS', 'macOS'], ['iOS', 'iOS/iPadOS'], ['android', 'Android'], ['linux', 'Linux'], ['windowsPhone', 'Windows Phone']];
 const CLIENTS = [['browser', 'Browser'], ['mobileAppsAndDesktopClients', 'Mobiele apps en desktop-apps'], ['exchangeActiveSync', 'Exchange ActiveSync (oud)'], ['other', 'Andere clients (oud: POP, IMAP, SMTP)']];
 const RISICO = [['low', 'Laag'], ['medium', 'Gemiddeld'], ['high', 'Hoog']];
@@ -182,6 +183,7 @@ function Editor({ d, start, close }) {
   const u = m.users;
   const g = m.grant;
   const s = m.session;
+  const oudeEis = !g.block && g.controls.includes(VERVALLEN);
   const allesBlok = g.block && u.include === 'all' && m.apps.include === 'all';
   const opslaan = async () => {
     if (m.state === 'enabled' && allesBlok && !(await ask('Dit beleid blokkeert ALLE gebruikers voor ALLE apps. Daarmee kan iedereen buitengesloten worden. Toch aanzetten?', 'Ja, opslaan', true))) return;
@@ -248,7 +250,7 @@ function Editor({ d, start, close }) {
         <Keuze opties={[['blok', 'Toegang blokkeren'], ['ok', 'Toegang verlenen met vereisten']]} value={g.block ? 'blok' : 'ok'} onChange={(k) => z('grant', 'block')(k === 'blok')} />
         {!g.block && <>
           <label className="f">Vereisten</label>
-          {CONTROLES.map(([k, l]) => <Check key={k} checked={g.controls.includes(k)} disabled={k === 'mfa' && !!g.strength}
+          {CONTROLES.filter(([k]) => k !== VERVALLEN || start.grant.controls.includes(k)).map(([k, l]) => <Check key={k} checked={g.controls.includes(k)} disabled={k === 'mfa' && !!g.strength}
             onChange={(on) => z('grant', 'controls')(on ? [...g.controls, k] : g.controls.filter((x) => x !== k))}>{l}</Check>)}
           <label className="f">Authenticatiesterkte (in plaats van gewone MFA)</label>
           <select value={g.strength} onChange={(e) => z('grant', 'strength')(e.target.value)}>
@@ -278,9 +280,10 @@ function Editor({ d, start, close }) {
         <Check checked={s.appEnforced} onChange={z('session', 'appEnforced')}>Door de app afgedwongen beperkingen (bijv. SharePoint/Exchange beperkt op onbeheerde apparaten)</Check>
       </>}
 
+      {oudeEis && <Msg kind="warn">Dit beleid gebruikt de eis <b>Goedgekeurde client-app</b>. Microsoft is daarmee gestopt en neemt wijzigingen aan dit beleid niet meer aan. Haal bij Toegang dat vinkje weg en kies <b>App-beveiligingsbeleid (MAM)</b>, of zet het beleid in de lijst uit. De app past het niet zelf aan.</Msg>}
       <div className="foot">
         <Btn onClick={() => close(false)}>Annuleren</Btn>
-        <Btn v="p" icon={ShieldCheck} onClick={opslaan}>{m.id ? 'Opslaan' : 'Aanmaken'}</Btn>
+        <Btn v="p" icon={ShieldCheck} disabled={oudeEis} onClick={opslaan}>{m.id ? 'Opslaan' : 'Aanmaken'}</Btn>
       </div>
     </>
   );

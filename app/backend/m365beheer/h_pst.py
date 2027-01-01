@@ -24,6 +24,8 @@ from datetime import datetime, timezone
 from email.message import EmailMessage
 from email.parser import HeaderParser
 
+import requests
+
 from . import h_migapp as M
 from .clients import ApiFout
 from .context import Ctx, api
@@ -492,7 +494,8 @@ def afspraak(msg) -> dict | None:
         ev['recurrence'] = herh
     elif (_getal(p, 0x1080) or 0) in (0x401, 0x403):   # wel terugkerend, maar het patroon is onleesbaar
         return None
-    return {'graph': ev, 'key': f"{ev['subject'].lower()}|{ev['start']['dateTime'][:16]}"}
+    # Graph geeft de begintijd in UTC terug: ook de sleutel van een terugkerende afspraak in UTC, anders komt die bij opnieuw starten dubbel in de agenda
+    return {'graph': ev, 'key': f"{ev['subject'].lower()}|{ev['start']['dateTime'][:16] if hele_dag else begin.strftime('%Y-%m-%dT%H:%M')}"}
 
 
 def contact(msg) -> dict:
@@ -604,6 +607,7 @@ def _zet_bericht(job: dict, it: dict, basis: str, fid: str, mpad: str, b: dict) 
         if bijl:
             g['attachments'] = [_bijlage_json(a) for a in bijl]
         bijl = []
+    m = {}
     try:
         r = M.graph(tok, 'POST', f'{basis}/mailFolders/{fid}/messages', json=g)
         m = _json(r, 'Bericht maken')
@@ -623,8 +627,16 @@ def _zet_bericht(job: dict, it: dict, basis: str, fid: str, mpad: str, b: dict) 
         with job['lk']:
             it['done'] += 1
             it['bytes'] += len(str(g.get('body', {}).get('content', ''))) + sum(len(a['data']) for a in b['attachments'])
-    except ApiFout as e:
-        _fout(job, it, mpad, g.get('subject') or '', str(e))
+    except (ApiFout, requests.RequestException, KeyError) as e:
+        tekst = str(e) if isinstance(e, ApiFout) else 'de verbinding viel weg'
+        if m.get('id'):   # bericht stond er al, maar zonder (alle) bijlagen: weghalen, anders slaat opnieuw starten hem over en blijven ze weg
+            try:
+                r = M.graph(tok, 'DELETE', f"{basis}/messages/{m['id']}")
+                if r.status_code >= 400:
+                    tekst += ' (het bericht staat er zonder alle bijlagen)'
+            except ApiFout:
+                tekst += ' (het bericht staat er zonder alle bijlagen)'
+        _fout(job, it, mpad, g.get('subject') or '', tekst)
 
 
 def _bijlage_json(a: dict) -> dict:
@@ -658,6 +670,7 @@ def _pst(job: dict, it: dict) -> None:
             with job['lk']:
                 it['folder'] = m['path']
             soort = m['kind']
+            ouder = doel.get(m['parentPath'])   # None: bovenste map, of het maken van de bovenliggende map is mislukt
             try:
                 if soort == 'agenda':
                     if m['depth'] == 0 and m['target'] == 'calendar':
@@ -670,13 +683,15 @@ def _pst(job: dict, it: dict) -> None:
                         if m['target'] != 'contacts':
                             fid = _kindmap(tok, basis, '', m['name'], 'contacten')
                     else:
-                        fid = _kindmap(tok, basis, doel[m['parentPath']][1], m['name'], 'contacten')
+                        fid = _kindmap(tok, basis, ouder[1] if ouder and ouder[0] == 'contacten' else '', m['name'], 'contacten')   # contactmap onder een mailmap: onder Contactpersonen
                 else:
                     if m['depth'] == 0:
                         fid = _json(M.graph(tok, 'GET', f"{basis}/mailFolders/{m['target']}?$select=id"), m['name'])['id'] if m['target'] else \
                             _kindmap(tok, basis, _json(M.graph(tok, 'GET', f'{basis}/mailFolders/msgfolderroot?$select=id'), 'Postvak')['id'], m['name'], 'mail')
                     else:
-                        fid = _kindmap(tok, basis, doel[m['parentPath']][1], m['name'], 'mail')
+                        if not ouder:
+                            raise ApiFout('de bovenliggende map kon niet worden gemaakt, daarom is deze map overgeslagen')
+                        fid = _kindmap(tok, basis, ouder[1], m['name'], 'mail')
                 doel[m['path']] = (soort, fid)
                 al = _bestaand(tok, basis, soort, fid) if m['count'] else set()
             except ApiFout as e:
@@ -795,7 +810,7 @@ def pst_start(c: Ctx, b: dict) -> dict:
     geheim, key = M.geheim_maak(c, app)
     try:
         tok = M.token_klaar(c.t.id, app['appId'], geheim, ('Mail.ReadWrite',))
-    except ApiFout:
+    except Exception:
         M.geheim_weg(c.g, app, key)
         raise
     job = {'tok': tok, 'app': app, 'keyId': key, 'g': c.g, 'items': items, 'errors': [], 'state': 'bezig', 'stop': False,

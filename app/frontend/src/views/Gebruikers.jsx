@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { startTab } from '../store.jsx';
 import { inAutotask } from '../KoppelVensters.jsx';
-import { UserCheck, UserX, Globe2, AtSign, Ban, Cloud, ExternalLink, FileText, Fingerprint, IdCard, KeyRound, LockKeyhole, LogIn, LogOut, Mailbox, Plus, RefreshCw, Save, Trash2, Unlock, UserPlus, Users, X, SearchX } from 'lucide-react';
+import { ArchiveRestore, History, ListFilter, UserCheck, UserX, Globe2, AtSign, Ban, Cloud, ExternalLink, FileText, Fingerprint, IdCard, KeyRound, LockKeyhole, LogIn, LogOut, Mailbox, Plus, RefreshCw, Save, Trash2, Unlock, UserPlus, Users, X, SearchX } from 'lucide-react';
 import { act, api } from '../api.js';
+import Mislukt from '../Mislukt.jsx';
 import { Msg, ask, askType, openModal, toast } from '../overlays.jsx';
 import { toonKlus } from '../Klus.jsx';
 import MedewerkersRapport from './MedewerkersRapport.jsx';
+import { Aanmeldingen, Leidinggevende, PostvakExtra, gastUitnodigen, toegangspas, verwijderdeGebruikers } from './M365Extra.jsx';
 import { clearCache, doorgeven, getShared, getSkus, getUsers, useApp, useVers } from '../store.jsx';
 import { Kpi, KopTegels } from '../Rijk.jsx';
 import { AllesVink, Avatar, Btn, Card, Check, Chip, Field, Loading, Picker, SearchBox, Tabs, useFilter, MAX_RIJEN, Meer, Leeg, Vernieuw } from '../ui.jsx';
@@ -44,7 +46,7 @@ export default function Gebruikers() {
   return (
     <>
       <h2 style={{ display: 'flex', alignItems: 'center', gap: 10 }}>Gebruikers beheren
-        <span style={{ marginLeft: 'auto' }}><Btn s icon={FileText} onClick={() => openModal((close) => <MedewerkersRapport close={close} />, { xl: true })}>Rapport actieve medewerkers</Btn></span></h2>
+        <span className="btns" style={{ marginLeft: 'auto' }}><Btn s icon={UserPlus} onClick={async () => { if (await gastUitnodigen()) laad(true); }}>Gast uitnodigen</Btn><Btn s icon={ArchiveRestore} onClick={async () => { if (await verwijderdeGebruikers()) laad(true); }}>Verwijderde gebruikers</Btn><Btn s icon={FileText} onClick={() => openModal((close) => <MedewerkersRapport close={close} />, { xl: true })}>Rapport actieve medewerkers</Btn></span></h2>
       <p className="sub">Kies een gebruiker om gegevens, aliassen, groepen, licenties, OneDrive, gedeelde postvakken en MFA aan te passen. Vink gebruikers aan voor acties op meerdere tegelijk.</p>
       {users && <KopTegels>
         <Kpi icon={Users} n={users.length} l="Alle gebruikers" s={`${users.filter((u) => u.on && !u.guest).length} actieve medewerkers`} k="c" on={toon === 'alle'} onClick={() => setToon('alle')} />
@@ -77,6 +79,7 @@ export default function Gebruikers() {
                 <span className="m"><b>{u.name}</b><small>{u.upn}</small></span>
                 {!u.on && <Chip k="r">geblokkeerd</Chip>}
                 {u.guest && <Chip k="mu">gast</Chip>}
+                {u.sync && <Chip k="mu" title="Komt uit de Active Directory van de klant (eigen server)">AD</Chip>}
               </div>
             ))}
             {users && !lijst.length && <Leeg klein icon={SearchX} titel={q ? `Niemand gevonden voor '${q}'` : 'Niemand in deze selectie'} uitleg="Zoek op voornaam, achternaam, e-mailadres of functie.">
@@ -112,7 +115,12 @@ function Detail({ id, onChanged }) {
     if (u.on && !await ask(`Aanmelden blokkeren voor ${u.name} en alle sessies intrekken?`, 'Blokkeren', true)) return;
     if (await act('user.block', { id, blocked: u.on })) herlaad(true);
   };
-  const T = { gegevens: Gegevens, alias: Aliassen, groepen: Groepen, lic: Lic, onedrive: OneDrive, shared: Gedeeld, rechten: PostvakRechten, mfa: Mfa }[tab];
+  // Een gast heeft hier geen postvak en geen OneDrive: die tabbladen geven alleen fouten
+  const tabs = [['gegevens', 'Gegevens', IdCard], ['alias', 'Aliassen', AtSign], ['groepen', 'Groepen', Users],
+    ['lic', 'Licenties', KeyRound], ['onedrive', 'OneDrive', Cloud], ['shared', 'Gedeelde postvakken', Mailbox], ['rechten', 'Postvakrechten', LockKeyhole], ['postvak', 'Regels en telefoons', ListFilter], ['mfa', 'Beveiliging (MFA)', Fingerprint], ['aanmeld', 'Aanmeldingen', History]]
+    .filter(([k]) => !u.guest || !['alias', 'onedrive', 'shared', 'rechten', 'postvak'].includes(k));
+  const nu = tabs.some(([k]) => k === tab) ? tab : 'gegevens';
+  const T = { gegevens: Gegevens, alias: Aliassen, groepen: Groepen, lic: Lic, onedrive: OneDrive, shared: Gedeeld, rechten: PostvakRechten, mfa: Mfa, postvak: PostvakExtra, aanmeld: Aanmeldingen }[nu];
   return (
     <>
       <div className="card">
@@ -131,8 +139,8 @@ function Detail({ id, onChanged }) {
         </div>
       </div>
       <div className="card">
-        <Tabs value={tab} onChange={setTab} tabs={[['gegevens', 'Gegevens', IdCard], ['alias', 'Aliassen', AtSign], ['groepen', 'Groepen', Users],
-          ['lic', 'Licenties', KeyRound], ['onedrive', 'OneDrive', Cloud], ['shared', 'Gedeelde postvakken', Mailbox], ['rechten', 'Postvakrechten', LockKeyhole], ['mfa', 'Beveiliging (MFA)', Fingerprint]]} />
+        <Tabs value={nu} onChange={setTab} tabs={tabs} />
+        {u.sync && ['gegevens', 'alias'].includes(nu) && <Msg kind="info">{u.name} komt uit de <b>Active Directory van de klant</b> (eigen server). {nu === 'alias' ? 'E-mailadressen wijzig je meestal daar' : 'Naam, functie, telefoon en inlognaam wijzig je daar'}; na de synchronisatie (meestal binnen een half uur) staat het ook in Microsoft 365. Ook blokkeren en een nieuw wachtwoord gaan bij zo&apos;n account meestal via de eigen server.</Msg>}
         <T u={u} info={info} herlaad={herlaad} />
       </div>
     </>
@@ -141,17 +149,19 @@ function Detail({ id, onChanged }) {
 
 function Gegevens({ u, info, herlaad }) {
   const [lp0, dom0] = u.upn.split('@');
-  const [f, setF] = useState({ name: u.name, given: u.given, sur: u.sur, title: u.title, dept: u.dept, office: u.office, mobile: u.mobile, lp: lp0, dom: dom0 });
+  const [f, setF] = useState({ name: u.name, given: u.given, sur: u.sur, title: u.title, dept: u.dept, office: u.office, mobile: u.mobile, phone: u.phone || '', lp: lp0, dom: dom0 });
   const s = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
   const doms = info.domains.some((d) => d.id === dom0) ? info.domains : [...info.domains, { id: dom0 }];
   const opslaan = async () => {
     if (!f.name.trim()) return toast('Weergavenaam mag niet leeg zijn.', 'e');
-    const b = { id: u.id, name: f.name, given: f.given, sur: f.sur, title: f.title, dept: f.dept, office: f.office, mobile: f.mobile };
+    // Alleen wat echt gewijzigd is: bij beheerders en gesynchroniseerde accounts weigert Microsoft anders alles om één veld (bijv. mobiel)
+    const b = { id: u.id, ...Object.fromEntries(['name', 'given', 'sur', 'title', 'dept', 'office', 'mobile', 'phone'].filter((k) => (f[k] || '').trim() !== (u[k] || '').trim()).map((k) => [k, f[k]])) };
     const nu = f.lp.trim() + '@' + f.dom;
     if (nu.toLowerCase() !== u.upn.toLowerCase()) {
       if (!await ask(`Inlognaam wijzigen van ${u.upn} naar ${nu}?\n\nDe gebruiker moet daarna met het nieuwe adres inloggen.`)) return;
       b.upn = nu;
     }
+    if (Object.keys(b).length === 1) return toast('Er is niets gewijzigd.');
     if (await act('user.update', b, { msg: 'Opslaan...' })) herlaad(true);
   };
   return (
@@ -161,9 +171,10 @@ function Gegevens({ u, info, herlaad }) {
       <div className="row"><input type="text" value={f.lp} onChange={(e) => s('lp')(e.target.value)} />
         <select value={f.dom} onChange={(e) => s('dom')(e.target.value)}>{doms.map((d) => <option key={d.id}>{d.id}</option>)}</select></div>
       <div className="row"><Field label="Functie" value={f.title} onChange={s('title')} /><Field label="Afdeling" value={f.dept} onChange={s('dept')} /></div>
-      <div className="row"><Field label="Kantoorlocatie" value={f.office} onChange={s('office')} /><Field label="Mobiel" value={f.mobile} onChange={s('mobile')} /></div>
+      <div className="row"><Field label="Kantoorlocatie" value={f.office} onChange={s('office')} /><Field label="Mobiel" value={f.mobile} onChange={s('mobile')} /><Field label="Vast nummer" value={f.phone} onChange={s('phone')} /></div>
+      <Leidinggevende u={u} />
       <div className="hint">Verandert de inlognaam, dan moet de gebruiker met het nieuwe adres inloggen. Het oude adres wordt in Exchange vaak als alias bewaard.</div>
-      <div style={{ marginTop: 14 }}><Btn v="p" icon={Save} onClick={opslaan}>Opslaan</Btn></div>
+      <div style={{ marginTop: 14 }}><Btn v="p" icon={Save} disabled={u.sync} title={u.sync ? 'Komt uit de Active Directory van de klant: wijzig het daar' : undefined} onClick={opslaan}>Opslaan</Btn></div>
     </>
   );
 }
@@ -228,9 +239,10 @@ function Aliassen({ u, info, herlaad }) {
 
 function Groepen({ u }) {
   const [d, setD] = useState(null);
-  const laad = async () => { const r = await act('user.groups', { id: u.id }, { msg: 'Groepen ophalen...' }); setD(r || { groups: [], all: [] }); };
+  const laad = async () => { const r = await act('user.groups', { id: u.id }, { msg: 'Groepen ophalen...' }); setD(r || { fout: true }); };
   useEffect(() => { laad(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <Loading />;
+  if (d.fout) return <Mislukt wat="De groepen" opnieuw={() => { setD(null); laad(); }} />;
   const mijn = new Set(d.groups.map((g) => g.id));
   const rest = d.all.filter((g) => g.edit && !mijn.has(g.id));
   const run = async (action, groupId) => { if (await act('user.group', { userId: u.id, groupId, action }, { msg: 'Bezig...' })) laad(); };
@@ -309,36 +321,42 @@ function Gedeeld({ u, info }) {
   const [klaar, setKlaar] = useState(0);
   const [keuze, setKeuze] = useState('');
   const [r, setR] = useState({ full: true, send: true, auto: true });
+  const [mis, setMis] = useState(false);
+  const [poging, setPoging] = useState(0);
   useEffect(() => {
     if (info.exo === false) return undefined;
     let stop = false;
     (async () => {
       let lijst;
-      try { lijst = await getShared(); } catch { lijst = []; }
-      if (stop) return;
+      try { lijst = await getShared(); } catch { if (!stop) setMis(true); return undefined; }
+      if (stop) return undefined;
       setAll(lijst);
       // Eén aanvraag: de backend houdt de rechten van alle gedeelde postvakken van deze klant bij,
       // dus na de eerste keer is dit voor elke gebruiker direct klaar.
       const d = await act('user.sharedscan', { upn: u.upn }, { nobusy: true });
-      if (stop) return;
-      if (d) setRes(Object.fromEntries(d.results.map((y) => [y.mail, y])));
-      setKlaar(lijst.length);
+      if (stop) return undefined;
+      if (!d) return setMis(true);
+      setRes(Object.fromEntries(d.results.map((y) => [y.mail, y])));
+      return setKlaar(lijst.length);
     })();
     return () => { stop = true; };
-  }, [u.upn, info.exo]);
+  }, [u.upn, info.exo, poging]);
   if (info.exo === false) return <Msg kind="warn">Exchange Online is niet verbonden.</Msg>;
+  if (mis) return <Mislukt wat="De rechten op gedeelde postvakken" opnieuw={() => { setMis(false); setPoging(poging + 1); }} />;
   if (!all) return <Loading text="Gedeelde postvakken ophalen..." />;
   const scan = async (mail) => {
     const d = await act('user.sharedscan', { upn: u.upn, mailboxes: [mail] }, { nobusy: true });
     if (d) setRes((x) => ({ ...x, [mail]: d.results[0] }));
   };
   const rows = all.filter((s) => res[s.mail] && (res[s.mail].full || res[s.mail].send));
+  const onleesbaar = all.filter((s) => res[s.mail]?.fout);
   return (
     <>
       {klaar < all.length
         ? <><div className="hint">Rechten van alle {all.length} gedeelde postvakken ophalen (eenmalig per klant, daarna direct)...</div>
           <div className="bar indet" style={{ margin: '6px 0 12px' }}><i /></div></>
         : <div className="hint" style={{ marginBottom: 10 }}>{all.length} gedeelde postvakken gecontroleerd.</div>}
+      {onleesbaar.length > 0 && <Msg kind="warn">Van {onleesbaar.length} postvak(ken) konden de rechten niet worden gelezen: {onleesbaar.slice(0, 5).map((s) => s.name).join(', ')}{onleesbaar.length > 5 ? ' en meer' : ''}.</Msg>}
       <table>
         <thead><tr><th>Postvak</th><th>Rechten</th><th /></tr></thead>
         <tbody>
@@ -375,15 +393,19 @@ function Gedeeld({ u, info }) {
 function Mfa({ u }) {
   const [d, setD] = useState(null);
   const [rev, setRev] = useState(true);
-  const laad = async () => { const r = await act('user.mfa', { id: u.id }, { msg: 'MFA-methoden ophalen...' }); setD(r || { methods: [] }); };
+  const [over, setOver] = useState([]);   // methoden die na een reset zijn blijven staan
+  const laad = async () => { const r = await act('user.mfa', { id: u.id }, { msg: 'MFA-methoden ophalen...' }); setD(r || { fout: true }); };
   useEffect(() => { laad(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <Loading />;
+  if (d.fout) return <Mislukt wat="De MFA-methoden" tekst="Hiervoor is minimaal de rol Authentication Administrator nodig." opnieuw={() => { setD(null); laad(); }} />;
   const run = async (ids, t) => {
     if (!await ask(t, 'Resetten', true)) return;
-    if (await act('user.mfareset', { id: u.id, ids, revoke: rev }, { msg: 'MFA resetten...' })) laad();
+    const r = await act('user.mfareset', { id: u.id, ids, revoke: rev }, { msg: 'MFA resetten...' });
+    if (r) { setOver(r.skipped || []); laad(); }
   };
   return (
     <>
+      {over.length > 0 && <Msg kind="warn">{over.length === 1 ? 'Er staat nog 1 methode' : `Er staan nog ${over.length} methoden`} die de app niet kan verwijderen: <b>{over.join(', ')}</b>. Verwijder die in Entra (Gebruikers &gt; {u.name} &gt; Verificatiemethoden).</Msg>}
       <p style={{ marginTop: 0 }}>Zo beveiligt {u.name} zich nu extra (MFA). Na een reset moet de gebruiker bij de volgende keer inloggen opnieuw MFA instellen, bijvoorbeeld bij een nieuwe telefoon of een verloren toestel.</p>
       <table>
         <thead><tr><th>Geregistreerde methode</th><th /></tr></thead>
@@ -395,7 +417,8 @@ function Mfa({ u }) {
         </tbody>
       </table>
       <Check checked={rev} onChange={setRev} className="" >Ook alle aanmeldsessies intrekken (aanbevolen: de gebruiker moet dan opnieuw inloggen)</Check>
-      <Btn v="d" icon={Fingerprint} disabled={!d.methods.length} onClick={() => run(null, `Alle MFA-methoden van ${u.name} verwijderen?\n\nDe gebruiker moet bij de volgende aanmelding MFA opnieuw instellen.`)}>MFA volledig resetten</Btn>
+      <Btn v="d" icon={Fingerprint} disabled={!d.methods.length} onClick={() => run(null, `Alle MFA-methoden van ${u.name} verwijderen?\n\nDe gebruiker moet bij de volgende aanmelding MFA opnieuw instellen.`)}>MFA volledig resetten</Btn>{' '}
+      <Btn icon={KeyRound} disabled={u.guest} onClick={async () => { if (await toegangspas(u)) laad(); }}>Tijdelijke toegangspas</Btn>
       <div className="hint">Hiervoor heb je minimaal de rol Authentication Administrator nodig (voor beheerders: Privileged Authentication Administrator).</div>
     </>
   );
@@ -622,7 +645,7 @@ function PostvakRechten({ u, info }) {
     try {
       const x = await api('group.members', { type: 'Gedeeld postvak', mail: mb, ...(fresh === true ? { fresh: true } : {}) }, { quiet: true });
       setD(x ? x.members.filter((m) => m.key.toLowerCase() !== mb.toLowerCase()) : []);
-    } catch (e) { setFout(/mailbox|couldn.t be found/i.test(e.techniek || "") ? "niet gevonden" : e.message || String(e)); setD([]); }
+    } catch (e) { setFout(/mailbox|couldn.?t (be )?f(i|ou)nd|as a recipient/i.test(e.techniek || "") ? "niet gevonden" : e.message || String(e)); setD([]); }
   };
   useEffect(() => { if (info.exo !== false) { laad(); getUsers().then(setUsers).catch(() => {}); } }, [mb]); // eslint-disable-line react-hooks/exhaustive-deps
   if (info.exo === false) return <Msg kind="err">Exchange Online is niet verbonden bij deze klant.</Msg>;
@@ -643,7 +666,7 @@ function PostvakRechten({ u, info }) {
     <>
       <div className="hint" style={{ marginTop: 0 }}>Wie mag het postvak van {u.name} ({mb}) openen of namens {u.name} mailen. Handig bij afwezigheid, een assistent of overdracht bij uitdiensttreding.
         Agendarechten stel je in onder Samenwerken &gt; Agendarechten.</div>
-      {fout && <Msg kind="warn">{/mailbox|couldn't be found|niet gevonden/i.test(fout) ? `${u.name} heeft geen postvak (geen licentie met Exchange).` : fout}</Msg>}
+      {fout && <Msg kind="warn">{/mailbox|couldn.?t (be )?f(i|ou)nd|as a recipient|niet gevonden/i.test(fout) ? `${u.name} heeft geen postvak (geen licentie met Exchange).` : fout}</Msg>}
       {!fout && (
         <>
           <div className="headrow" style={{ margin: '6px 0' }}>

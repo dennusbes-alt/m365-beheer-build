@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-import threading
+import time
 import uuid
 from datetime import date, datetime
 
@@ -29,20 +29,47 @@ from .h_backup import GEDEELD
 
 log = logging.getLogger('m365beheer')
 GEPLAND = 'pax8-contract-gepland'
-_lock = threading.Lock()
 NIET_OP = re.compile(r'fixed|vaste\s*prijs|block|blok|retainer|per\s*ticket', re.I)
 TM = re.compile(r'time|material|t\s*&\s*m', re.I)
 
 
 def term_van_regel(x: dict) -> str:
-    """Termijn van een bestelregel: 'month', 'year' of 'yearUpfront'."""
-    if x.get('term') in P.TERMEN:
-        return x['term']
-    bt = str(x.get('billingTerm') or '').lower()
+    """Termijn van een bestelregel: 'month', 'year' of 'yearUpfront'. Proef, eenmalig, activatie en 2-/3-jarig houden hun eigen termijn
+    ('trial:', 'one-time:', 'monthly:3-year'): die komen nooit als betaalde maandlicentie op het contract."""
+    if x.get('term'):
+        return str(x['term'])
+    bt = str(x.get('billingTerm') or '').strip().lower()
+    lab = str(x.get('termLabel') or '').strip().lower()
+    jaren = P._jaren(bt) or P._jaren(lab)   # noqa: SLF001
+    if jaren:
+        return f'{bt}:{jaren}-year'
     if bt in ('annual', 'yearly'):
         return 'yearUpfront'
-    lab = str(x.get('termLabel') or '').lower()
-    return 'year' if re.match(r'\s*(1\s*)?jaar', lab) or 'maand-jaar' in lab else 'month'
+    if bt in ('monthly', 'month') or (not bt and lab):
+        return 'year' if re.match(r'(1\s*)?jaar', lab) or 'maand-jaar' in lab else 'month'
+    return f'{bt}:'
+
+
+def _buiten_contract(company, klant: str, regels: list[dict], ticket, door: str, bron: str, datum: str | None) -> tuple[list[dict], list[str]]:
+    """(gewone regels, zinnen over de rest). Een proef hoort nergens op; eenmalige kosten en meerjarige contracten doet een mens zelf
+    (die komen wel bij de maandwijzigingen, zodat de facturatie ze niet mist)."""
+    gewoon, uit = [], []
+    for r in regels:
+        term, n = term_van_regel(r), int(r['delta'])
+        soort, naam = P.termijn_soort(term), str(r.get('productName') or r.get('productId'))
+        if soort == 'gewoon':
+            gewoon.append(r)
+        elif soort == 'proef':
+            uit.append(f'{n:+d} {naam} is een proef en hoort niet op het contract')
+        elif soort == 'eenmalig':
+            uit.append(f'{n:+d} {naam} is eenmalig en hoort niet op het contract' + ('; factureer het zelf' if n > 0 else ''))
+            if n > 0:
+                _toch_melden(company, klant, [r], ticket, door, bron, 'eenmalige kosten, niet op het contract')
+        else:
+            op = f" per {'-'.join(reversed(datum[:10].split('-')))}" if datum else ''
+            uit.append(f'{n:+d} {naam} ({P.termijn_naam(term)}): niet aangepast op het contract, doe dit zelf{op}')
+            _toch_melden(company, klant, [r], ticket, door, bron, f'{P.termijn_naam(term)}, niet op het contract gezet{op}')
+    return gewoon, uit
 
 
 def autotask_bedrijf(pax8_id: str) -> tuple[int | None, str]:
@@ -137,7 +164,7 @@ def _opruimen(at, cid: int, naam: str, sid: int) -> str:
             tekst = 'staat nu op 0 op het contract (Autotask laat de regel niet weghalen)'
     if naam.startswith('Diensten - '):
         try:
-            over = {k: v for k, v in _eenheden(at, cid).items() if v}
+            over = {k: v for k, v in _eenheden(at, cid, True).items() if v}   # niet te lezen = niet op inactief zetten
             if not over:
                 inactief = next((p['value'] for p in at.picklists('Contracts').get('status', []) if re.fullmatch(r'\s*(inactive|inactief)\s*', str(p.get('label') or ''), re.I)), 0)
                 at.req('PATCH', 'Contracts', {'id': cid, 'status': inactief, 'isDefaultContract': False})
@@ -162,8 +189,9 @@ def aanpassen(at, company: int, klant: str, product_id: str, product_naam: str, 
         try:
             contract_aanpassen(at, cid, 'service', sid, delta)
             return f"+{delta} {snaam} op contract '{cnaam}'" + (' (nieuw Time & Materials-contract)' if nieuw else '')
-        except ApiFout:
-            if not is_tm:
+        except ApiFout as e:
+            from .h_autotask import MogelijkVerwerkt
+            if not is_tm or isinstance(e, MogelijkVerwerkt):   # geen antwoord van Autotask: niet daarnaast op een tweede contract zetten
                 raise
             dc = diensten_contract(at, int(company), klant)
             contract_aanpassen(at, dc, 'service', sid, delta)
@@ -202,16 +230,22 @@ def verwerken(pax8_company: str, regels: list[dict], ticket: dict | None = None,
             tekst = 'Contract: niet aangepast, het Pax8-bedrijf is niet aan een Autotask-bedrijf gekoppeld (Pax8 > Klant kiezen > koppelen).'
             _toch_melden(None, klant, regels, ticket, door, bron, 'Pax8-bedrijf niet gekoppeld aan Autotask')
             return tekst
+        regels, buiten = _buiten_contract(company, klant, regels, ticket, door, bron, datum)
+        if not regels:
+            return 'Contract: ' + '; '.join(buiten) + '.'
         if datum and datum[:10] > date.today().isoformat():
-            with _lock:
-                lijst = _gepland(True)
+            from .h_afwijkingen import muteer
+
+            def erbij(lijst: list) -> None:
                 lijst.append({'key': uuid.uuid4().hex[:8], 'pax8': pax8_company, 'company': company, 'klant': klant, 'due': datum[:10], 'by': door,
                               'ticket': ticket or None, 'source': bron, 'lines': [{**{k: r.get(k) for k in ('productId', 'productName', 'delta')}, 'term': term_van_regel(r)} for r in regels],
                               'at': datetime.now().strftime('%Y-%m-%d %H:%M')})
-                GEDEELD.schrijf_raw(GEPLAND, json.dumps(lijst[-400:]))
-            return f"Contract: wordt op {'-'.join(reversed(datum[:10].split('-')))} aangepast in Autotask (de opzegdatum), tot die dag blijft de licentie op het contract."
+                lijst[:] = [x for x in lijst if not x.get('done')] if len(lijst) > 400 else lijst
+            muteer(GEPLAND, erbij, list)
+            return (f"Contract: wordt op {'-'.join(reversed(datum[:10].split('-')))} aangepast in Autotask (de opzegdatum), tot die dag blijft de licentie op het contract."
+                    + (f" {'; '.join(buiten)}." if buiten else ''))
         at = A._at()   # noqa: SLF001
-        uit = []
+        uit = list(buiten)
         t = ticket or {}
         with ticket_context(ticketId=t.get('ticketId'), ticketNumber=t.get('ticketNumber') or '', by=door, source=bron):
             for r in regels:
@@ -245,7 +279,7 @@ def _toch_melden(company, klant: str, regels: list, ticket: dict | None, door: s
         try:
             n = int(r.get('delta') or 0)
             naam = str(r.get('productName') or r.get('productId') or 'Pax8-licentie')
-            tekst = f"Pax8: {n:+d} {naam} ({P.KORT.get(term_van_regel(r), term_van_regel(r))}); LET OP {reden}: contract en Exact zelf controleren."
+            tekst = f"Pax8: {n:+d} {naam} ({P.termijn_naam(term_van_regel(r))}); LET OP {reden}: contract en Exact zelf controleren."
             if company is not None:
                 if at is None:
                     from . import h_autotask as A
@@ -265,19 +299,49 @@ def _gepland(vers: bool = False) -> list:
         return []
 
 
+BEZET_SEC = 3600   # zo lang houdt een app een geplande wijziging vast
+
+
+def pak(titel: str, key: str) -> str:
+    """Een geplande wijziging vasthouden voor deze app. Elke open app voert ze uit; zonder dit haalden twee collega's die tegelijk beginnen
+    dezelfde licenties allebei van het contract. Geeft 'ja', 'nee' (al gedaan of een collega is bezig) of 'onderbroken' (een app begon
+    er eerder aan en maakte het niet af)."""
+    from .h_afwijkingen import muteer
+
+    def doe(lijst: list) -> str:
+        y = next((y for y in lijst if y.get('key') == key), None)
+        if not y or y.get('done'):
+            return 'nee'
+        eerder = float(y.get('busy') or 0)
+        if eerder and time.time() - eerder < BEZET_SEC:
+            return 'nee'
+        y['busy'] = time.time()
+        return 'onderbroken' if eerder else 'ja'
+    return muteer(titel, doe, list)
+
+
 def gepland_uitvoeren() -> int:
     """Contractwijzigingen van opzeggingen per einde termijn uitvoeren zodra de datum er is."""
+    from .h_afwijkingen import muteer
     vandaag = date.today().isoformat()
     open_ = [x for x in _gepland(True) if not x.get('done') and (x.get('due') or '') <= vandaag]
     klaar = 0
     for x in open_:
-        tekst = verwerken(x['pax8'], x.get('lines') or [], x.get('ticket'), None, x.get('by') or '', x.get('source') or 'pax8')
-        with _lock:
-            lijst = _gepland(True)
+        stand = pak(GEPLAND, x['key'])
+        if stand == 'nee':
+            continue
+        if stand == 'ja':
+            tekst = verwerken(x['pax8'], x.get('lines') or [], x.get('ticket'), None, x.get('by') or '', x.get('source') or 'pax8')
+        else:   # niet nog eens eraf: misschien is het contract al aangepast
+            tekst = 'Contract: niet zeker, de app is tijdens het aanpassen afgesloten; controleer het aantal op het contract zelf.'
+            _toch_melden(x.get('company'), x.get('klant') or '', x.get('lines') or [], x.get('ticket'), x.get('by') or '', x.get('source') or 'pax8', 'aanpassen onderbroken')
+
+        def af(lijst: list, key=x['key'], tekst=tekst) -> None:
             for y in lijst:
-                if y.get('key') == x['key']:
+                if y.get('key') == key:
+                    y.pop('busy', None)
                     y.update(done=True, result=tekst, doneAt=datetime.now().strftime('%Y-%m-%d %H:%M'))
-            GEDEELD.schrijf_raw(GEPLAND, json.dumps(lijst[-400:]))
+        muteer(GEPLAND, af, list)
         if (x.get('ticket') or {}).get('ticketId'):
             try:
                 from . import h_autotask as A
@@ -319,7 +383,7 @@ def offerte_licenties(cid: int, kans) -> dict:
 
 def offer_vergunning(staat) -> dict | None:
     v = getattr(staat, 'px_offerte', None)
-    if v and v.get('until', 0) > __import__('time').time():
+    if v and v.get('until', 0) > time.time():
         return v
     return None
 
@@ -328,7 +392,6 @@ def offer_vergunning(staat) -> dict | None:
 def sa_offerte_pax8(c: Ctx, b: dict) -> dict:
     """{companyId (Autotask), opportunityId?}: licenties uit de definitieve offerte en het Pax8-bedrijf van de klant. Geeft sales voor
     deze klant tijdelijk (3 uur) toegang tot bestellen in Pax8 (catalogus, bestelopties, controleren, bestellen)."""
-    import time
     from .h_backup import _zet_auth
     from .h_pax8inkoop import _bedrijven_alle
     from .rechten import is_pax8_inkoop, is_sales

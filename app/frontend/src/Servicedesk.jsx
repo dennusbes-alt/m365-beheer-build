@@ -38,12 +38,15 @@ import { problemMaken, samenvoegen } from './Problem.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
 import { Filterbalk, KpiStrook, WbSchakel } from './Rijk.jsx';
 import { TijdErbij, boekErbij, standaardTijd } from './TijdErbij.jsx';
+import { metOrganisatie } from './OrgKiezen.jsx';
+import InUit, { afvinklijst } from './Afvinklijst.jsx';
+import { GeenTijdReden, afsluiten, geenTijdOk } from './Afsluiten.jsx';
 
 // v2.156: tabbladen van de servicedesk per soort werk (volgorde = belangrijkste eerst).
 // v2.157: Timesheet en Apparaten (Datto RMM) staan in het hoofdmenu (Mijn werk / Klanten); oude links gaan daarheen (App.jsx SD_NAAR_START)
 const SD_GROEPEN = [
   ['Tickets', ['l1', 'l2', 'mijn', 'todo']],
-  ['Aanvragen', ['licenties', 'offertes']],
+  ['Aanvragen', ['inuit', 'licenties', 'offertes']],
   ['Planning', ['tijd', 'capaciteit']],
   ['Overzicht', ['klant', 'changes', 'monitor']],
 ];
@@ -91,7 +94,7 @@ export default function Servicedesk() {
   // Tabbladen per rol: L1 werkt vanuit de servicedeskqueue, L2 vanuit de escalaties; changes en monitoring alleen voor wie dat doet
   const tabs = [['nieuw', 'Nieuw ticket', Plus], ['l1', 'Servicedesk (L1)', Headset],
     ...(rol.niveau === 'l2' || rol.monitor ? [['l2', 'Escalaties (L2)', ArrowUpFromLine]] : []),
-    ['mijn', 'Mijn tickets', ListChecks], ['todo', "To-do's", ListTodo], ['licenties', 'Licenties', KeyRound], ['offertes', 'Offertes', ClipboardList], ...(tg !== false ? [['tijd', tg ? `Tijd goedkeuren (${tg})` : 'Tijd goedkeuren', CalendarCheck]] : []), ['capaciteit', 'Capaciteit', Gauge],
+    ['mijn', 'Mijn tickets', ListChecks], ['todo', "To-do's", ListTodo], ['inuit', 'In en uit dienst', UserPlus], ['licenties', 'Licenties', KeyRound], ['offertes', 'Offertes', ClipboardList], ...(tg !== false ? [['tijd', tg ? `Tijd goedkeuren (${tg})` : 'Tijd goedkeuren', CalendarCheck]] : []), ['capaciteit', 'Capaciteit', Gauge],
     ...(kd ? [['klant', kd, LayoutDashboard]] : []),
     ...(rol.changes ? [['changes', 'Changes', ShieldCheck]] : []),
     ...(rol.monitor ? [['monitor', 'Monitoring', BarChart3]] : [])];
@@ -105,7 +108,7 @@ export default function Servicedesk() {
         <span className="sd-kop-stand">
           <span title={o.me ? `Ingelogd in Autotask als ${o.me.name}` : 'Autotask'}><i className={o.configured ? 'ok' : 'uit'} />{o.me ? `Autotask: ${o.me.name}` : 'Autotask'}</span>
           <span><i className={o.itglue ? 'ok' : 'uit'} />IT Glue {o.itglue ? 'gekoppeld' : 'niet gekoppeld'}</span>
-          {rol.niveau && <span title={`Jij werkt als ${rol.niveau.toUpperCase()}`}>Jij: {rol.niveau.toUpperCase()}</span>}
+          {rol.niveau && <span title="Jouw niveau in de servicedesk (Instellingen > Servicedesk)">{{ l1: 'Level 1', l1lead: 'Level 1, verantwoordelijk', l2: 'Level 2' }[rol.niveau.toLowerCase()] || rol.niveau}</span>}
         </span>
         {o.configured && <Btn v={/* v2.159: een tabblad met een eigen hoofdknop (to-do, capaciteit, klantdashboard) houdt die als enige blauw */ ['nieuw', 'todo', 'capaciteit', 'klant'].includes(actief) ? '' : 'p'} icon={Plus} onClick={() => setTab('nieuw')}>Nieuw ticket</Btn>}
       </div>
@@ -120,6 +123,7 @@ export default function Servicedesk() {
               : actief === 'l2' ? <Queue key="l2" level="l2" rol={rol} me={o.me} onAfronden={afrondenTickets} />
                 : actief === 'mijn' ? <MijnTickets key={gen} itglue={o.itglue} ai={o.ai} queue={rol.niveau === 'l2' ? 'l2' : 'l1'} />
                   : actief === 'todo' ? <Todos key={gen} />
+                  : actief === 'inuit' ? <InUit key={gen} />
                   : actief === 'licenties' ? <Licenties key={gen} />
                   : actief === 'offertes' ? <Offertes key={gen} />
                   : actief === 'klant' ? <KlantDashboards key={gen} />
@@ -239,57 +243,7 @@ function NieuwTicket({ o, itglue }) {
 // ---------------------------------------------------------------- Kennis (IT Glue)
 const SOORTEN = [['incident', 'Incident'], ['service', 'Service Request'], ['change', 'Wijziging']];
 
-export function afvinklijst(t) {
-  return openModal((close) => <Afvinklijst t={t} close={close} />, { wide: true });
-}
-
-function Afvinklijst({ t, close }) {
-  // M7: meerdere medewerkers op een ticket = een afvinklijst per medewerker
-  const [d, setD] = useState(null);
-  const [welke, setWelke] = useState(0);
-  useEffect(() => {
-    api('lijst.ticket', { ticketId: t.id }, { quiet: true })
-      .then((r) => setD(r.lists?.length ? { lists: r.lists } : r.list ? { lists: [r.list] } : { leeg: true }))
-      .catch((e) => setD({ error: e.message }));
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const l = d?.lists ? d.lists[Math.min(welke, d.lists.length - 1)] : null;
-  const vink = async (i, done) => {
-    const key = l.key;
-    const zet = (lijst) => setD((x) => ({ ...x, lists: x.lists.map((y) => (y.key === key ? lijst(y) : y)) }));
-    zet((y) => ({ ...y, items: y.items.map((z, j) => (j === i ? { ...z, done } : z)) }));
-    const r = await act('lijst.vink', { ticketId: t.id, index: i, done, key }, { nobusy: true, quiet: true });
-    if (r) {
-      if (r.lists?.length) setD((x) => ({ ...x, lists: r.lists })); else zet(() => r.list);
-      if (r.errors?.length) toast(`Afgevinkt in Autotask; ${r.errors.join('; ')}`, 'e');
-    }
-  };
-  const klaar = l?.items ? l.items.filter((x) => x.done).length : 0;
-  return (
-    <>
-      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><ListChecks size={18} />Afvinklijst{l?.medewerker ? `: ${l.soort === 'nieuw' ? 'nieuwe medewerker' : 'uit dienst'} ${l.medewerker}` : ''}</h3>
-      <div className="hint" style={{ marginTop: 0 }}>Ticket {t.number} · {t.company}. Afvinken werkt de checklist in Autotask, de lijst in de ticketbeschrijving en IT Glue bij.</div>
-      {!d ? <Loading text="Afvinklijst ophalen..." /> : d.error ? <Msg kind="warn">{d.error}</Msg> : d.leeg ? <div className="hint">Dit ticket heeft geen afvinklijst.</div> : <>
-        {d.lists.length > 1 && (
-          <div className="btns" style={{ margin: '4px 0 8px' }}>
-            {d.lists.map((x, n) => (
-              <Kies key={x.key || n} on={x === l} onClick={() => setWelke(n)}>
-                {x.soort === 'nieuw' ? 'Nieuw' : 'Uit dienst'}: {x.medewerker} ({x.items.filter((y) => y.done).length}/{x.items.length})</Kies>))}
-          </div>)}
-        <div className="pr-balk" style={{ margin: '6px 0 10px' }}><i style={{ width: `${Math.round((klaar / l.items.length) * 100)}%` }} /></div>
-        <div className="hint" style={{ margin: '0 0 6px' }}>{klaar} van {l.items.length} gedaan</div>
-        {l.items.map((x, i) => (
-          <label key={i} className="lv-item"><input type="checkbox" checked={x.done} onChange={(e) => vink(i, e.target.checked)} /><span className={x.done ? 'af' : ''}>{x.tekst}</span></label>))}
-        {l.igUrl && <div style={{ marginTop: 8 }}><button className="linkknop" onClick={() => open(l.igUrl)}><ExternalLink size={12} /> Afvinklijst in IT Glue</button></div>}
-        <div className="btns" style={{ marginTop: 10 }}>
-          {l.soort === 'nieuw' ? <Btn s icon={KeyRound} onClick={() => licentieAanvragen(t, 1)}>Licentie aanvragen (Pax8)</Btn>
-            : <Btn s icon={KeyRound} onClick={() => licentieAanvragen(t, -1)} title="Vraag de directie om de licentie(s) in Pax8 af te zeggen en het contract te minnen">Licentie -1 aanvragen (Pax8)</Btn>}
-          {l.soort === 'nieuw' ? <Btn s icon={Phone} onClick={() => telefonieAanvragen(t, 1)}>Telefonie aanvragen (IPOne)</Btn>
-            : <Btn s icon={Phone} onClick={() => telefonieAanvragen(t, -1)} title="Vraag de directie om vaste telefonie of mobiel bij IPOne op te zeggen">Telefonie opzeggen (IPOne)</Btn>}
-        </div>
-      </>}
-      <div className="foot"><button className="btn p" onClick={() => close()}>Klaar</button></div>
-    </>);
-}
+export { afvinklijst };
 
 export function SoortKeuze({ t, onGewijzigd }) {
   return (
@@ -325,7 +279,7 @@ function KennisUitleg({ k, t, close }) {
     </>);
 }
 
-// Servicedesk > Instellingen: contracturen per collega (timesheet)
+// Beheer > Instellingen: contracturen per collega (timesheet)
 export function UrenInstellingen() {
   const [d, setD] = useState(null);
   const [v, setV] = useState({ mail: '', hours: '' });
@@ -342,7 +296,7 @@ export function UrenInstellingen() {
     </Card>);
 }
 
-// Servicedesk > Instellingen: e-mail (bestelmeldingen aan sales, kopie/antwoordadres bij berichten aan klanten)
+// Beheer > Instellingen: e-mail (bestelmeldingen aan sales, kopie/antwoordadres bij berichten aan klanten)
 export function MailInstellingen() {
   const [d, setD] = useState(null);
   const [v, setV] = useState({ bestelTo: '', klantCc: '', antwoordBox: '', pakbonBox: '' });
@@ -367,7 +321,7 @@ export function MailInstellingen() {
     </Card>);
 }
 
-// Servicedesk > Instellingen: wat de automatische kennisopbouw met afgeronde tickets deed (alles gelogd)
+// Beheer > Instellingen: wat de automatische kennisopbouw met afgeronde tickets deed (alles gelogd)
 export function KennisLog() {
   const [d, setD] = useState(null);
   useEffect(() => { api('kennis.log', {}, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, entries: [] })); }, []);
@@ -414,7 +368,7 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
     const r = await openModal((close) => <Vastleggen t={t} advies={advies && advies !== 'laden' ? advies : null} close={close} />, { wide: true });
     if (!r) return;
     const { min, ...v } = r;
-    const x = await act('ig.vastleggen', { ...v, company: t.company, ticket: `${t.number} ${t.title}`, ticketId: t.id }, { msg: 'Vastleggen in IT Glue...' });
+    const x = await metOrganisatie('ig.vastleggen', { ...v, company: t.company, ticket: `${t.number} ${t.title}`, ticketId: t.id }, { msg: 'Vastleggen in IT Glue...' });
     if (x) toast(`Vastgelegd in IT Glue bij ${x.org}.${(await boekErbij(t, min, `Oplossing vastgelegd in IT Glue: ${v.title}`)) || ''}`, 'g');
   };
   const tijd = async () => {
@@ -668,20 +622,20 @@ export function Vastleggen({ t, advies, close }) {
 export async function afrondenTickets(tickets) {
   const r = await openModal((close) => <Afronden tickets={tickets} close={close} />, { wide: true });
   if (!r) return false;
-  const x = await act('sd.afsluiten', { items: r }, { msg: `${r.length} ticket(s) afronden in Autotask...` });
+  const x = await afsluiten(r, `${r.length} ticket(s) afronden in Autotask...`);
   if (!x) return false;
-  if (x.failed) toast(`${x.ok} afgerond, ${x.failed} niet gelukt: ${x.results.filter((y) => !y.ok).map((y) => y.error).join('; ').slice(0, 300)}`, 'e');
+  if (x.failed) toast(`${x.ok} afgerond, ${x.failed} niet gelukt: ${x.results.filter((y) => !y.ok).map((y) => y.error).join('; ').slice(0, 600)}`, 'e');
   else toast(`${x.ok} ticket(s) afgerond, met oplossing en tijd.`, 'g');
-  x.results.filter((y) => y.ok).forEach((y) => klokGeboekt('ticket', y.id));
+  x.results.filter((y) => y.ok || y.booked).forEach((y) => klokGeboekt('ticket', y.id));
   return x.ok > 0;
 }
 
 function Afronden({ tickets, close }) {
-  const [rijen, setRijen] = useState(() => tickets.map((t) => ({ id: t.id, minutes: klokMinuten('ticket', t.id, !!t.monitoring) || (t.monitoring ? 5 : 15), text: '', end: (t.monthChanges || t.license || /licen|telefon|ipone|simkaart|mobiel abonnement/i.test(`${t.title} ${t.description || ''}`)) ? 'invoice' : 'complete' })));
+  const [rijen, setRijen] = useState(() => tickets.map((t) => ({ id: t.id, number: t.number, minutes: klokMinuten('ticket', t.id, !!t.monitoring) || (t.monitoring ? 5 : 15), text: '', end: (t.monthChanges || t.license || /licen|telefon|ipone|simkaart|mobiel abonnement/i.test(`${t.title} ${t.description || ''}`)) ? 'invoice' : 'complete' })));
   const heeftMon = tickets.some((t) => t.monitoring);
   const zet = (i, k, v) => setRijen((l) => l.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
   const alle = (k, v) => setRijen((l) => l.map((x) => ({ ...x, [k]: v })));
-  const ok = rijen.every((x) => x.minutes >= 0 && x.minutes <= 960 && (x.end !== 'invoice' || wijzigingOk(x.wijz)));
+  const ok = rijen.every((x) => x.minutes >= 0 && x.minutes <= 960 && geenTijdOk(x.minutes, x.reden) && (x.end !== 'invoice' || wijzigingOk(x.wijz)));
   const niv = useNiveau();   // Level 2: per ticket kiezen (standaard Level 2); Level 1: altijd Level 1
   return (
     <>
@@ -706,6 +660,7 @@ function Afronden({ tickets, close }) {
               <Kies on={rijen[i].minutes === 0} onClick={() => zet(i, 'minutes', 0)} title="Bijv. een mededeling of opzegging die alleen doorgegeven hoeft te worden">Geen tijd</Kies>
               {t.monitoring && <span className="hint" style={{ margin: 0 }}>monitoring: tot op de minuut</span>}
               <input type="number" min={0} max={960} value={rijen[i].minutes} onChange={(e) => zet(i, 'minutes', +e.target.value)} style={{ width: 80 }} />
+              <GeenTijdReden min={rijen[i].minutes} value={rijen[i].reden} onChange={(v) => zet(i, 'reden', v)} />
               <Wanneer x={{ eerder: rijen[i].eerder, begin: rijen[i].begin, min: rijen[i].minutes }} zet={(k, v) => zet(i, k, v)} />
               <span style={{ width: 12 }} />
               <EindKeuze value={rijen[i].end} onChange={(v) => zet(i, 'end', v)} />
@@ -718,7 +673,7 @@ function Afronden({ tickets, close }) {
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={!ok} onClick={() => close(rijen.map(({ eerder, begin, wijz, ...x }) => ({ ...x, changes: x.end === 'invoice' ? wijzigingVelden(wijz) : [], text: x.text.trim(), niveau: x.niveau || null, start: eerder && begin ? begin : null })))}>
           {tickets.length === 1 ? 'Afronden' : `${tickets.length} tickets afronden`}</button>
-        {!ok && <span className="hint" style={{ margin: '0 8px 0 0', color: 'var(--or)' }}>Vul bij elke wijziging in welke licentie of telefonie het is.</span>}</div>
+        {!ok && <span className="hint" style={{ margin: '0 8px 0 0', color: 'var(--or)' }}>{rijen.some((x) => !geenTijdOk(x.minutes, x.reden)) ? 'Kies bij Geen tijd waarom er geen tijd bij hoort.' : 'Vul bij elke wijziging in welke licentie of telefonie het is.'}</span>}</div>
     </>);
 }
 

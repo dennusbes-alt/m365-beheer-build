@@ -39,6 +39,14 @@ def _dag(v) -> str:
     return str(v or '')[:10]
 
 
+def _bedrag(v, wat: str) -> float:
+    """Getal uit het scherm (ook '12,50'); iets anders geeft een duidelijke melding."""
+    try:
+        return float(str(v if v not in (None, '') else 0).strip().replace(',', '.'))
+    except ValueError:
+        raise ApiFout(f'{wat}: vul een getal in, bijv. 12,50.') from None
+
+
 @api('bd.lijst')
 def bd_lijst(c: Ctx, b: dict) -> dict:
     """Bedrijven zoeken (naam), standaard de actieve. status: 'actief' (standaard) | 'inactief' | 'alle'; type: companyType-waarde."""
@@ -275,6 +283,8 @@ def bd_opslaan(c: Ctx, b: dict) -> dict:
     at = A._at()
     cid = int(b['id'])
     oud = at.req('GET', f'Companies/{cid}').get('item') or {}
+    if not oud:
+        raise ApiFout('Bedrijf niet gevonden in Autotask.')
     body = {k: str(v).strip() for k, v in (b.get('fields') or {}).items() if k in BEDRIJF_VELDEN and str(v or '').strip() != str(oud.get(k) or '').strip()}
     if 'companyName' in body and len(body['companyName']) < 2:
         raise ApiFout('De bedrijfsnaam mag niet leeg zijn.')
@@ -332,6 +342,8 @@ def bd_contact_opslaan(c: Ctx, b: dict) -> dict:
 
     if b.get('id'):
         oud = at.req('GET', f"Contacts/{int(b['id'])}").get('item') or {}
+        if not oud:
+            raise ApiFout('Contactpersoon niet gevonden in Autotask.')
         body = {k: v for k, v in velden.items() if v != str(oud.get(k) or '').strip()}
         if 'active' in b and bool(b['active']) != bool(int(oud.get('isActive') or 0)):
             body['isActive'] = 1 if b['active'] else 0
@@ -416,8 +428,9 @@ def bd_contract(c: Ctx, b: dict) -> dict:
             'canEdit': is_directie(c.staat)}
 
 
-def _eenheden(at, kid: int) -> dict:
-    """Huidig aantal eenheden per dienst/pakket (ContractServiceUnits / ContractServiceBundleUnits van vandaag). Lukt dat niet: leeg."""
+def _eenheden(at, kid: int, streng: bool = False) -> dict:
+    """Huidig aantal eenheden per dienst/pakket (ContractServiceUnits / ContractServiceBundleUnits van vandaag). Lukt dat niet: leeg,
+    of met streng een fout: wie daarna aantallen aanpast mag 'niet te lezen' nooit voor 0 aanzien (dan kwam alles er dubbel op)."""
     uit, vandaag = {}, date.today().isoformat()
     for ent, veld, s in (('ContractServiceUnits', 'serviceID', 's'), ('ContractServiceBundleUnits', 'serviceBundleID', 'b')):
         try:
@@ -427,6 +440,8 @@ def _eenheden(at, kid: int) -> dict:
                     uit[sleutel] = (uit.get(sleutel) or 0) + int(u.get('units') or 0)
         except ApiFout as e:
             log.info('%s: %s', ent, str(e)[:120])
+            if streng:
+                raise ApiFout(f'De aantallen op het contract zijn nu niet te lezen in Autotask; probeer het opnieuw. ({str(e)[:120]})', e.status) from e
     return uit
 
 
@@ -439,12 +454,14 @@ def bd_contract_opslaan(c: Ctx, b: dict) -> dict:
     at = A._at()
     kid = int(b['id'])
     oud = at.req('GET', f'Contracts/{kid}').get('item') or {}
+    if not oud:
+        raise ApiFout('Contract niet gevonden in Autotask.')
     body = {}
     for k, v in (b.get('fields') or {}).items():
         if k not in CONTRACT_VELDEN:
             continue
         if k in ('setupFee', 'estimatedRevenue', 'estimatedHours'):
-            v = float(v or 0)
+            v = _bedrag(v, {'setupFee': 'Setupkosten', 'estimatedRevenue': 'Verwachte omzet'}.get(k, 'Verwachte uren'))
             if float(oud.get(k) or 0) != v:
                 body[k] = v
         elif k.endswith('Date'):
@@ -459,14 +476,15 @@ def bd_contract_opslaan(c: Ctx, b: dict) -> dict:
     if not body:
         return {'changed': False}
     at.req('PATCH', 'Contracts', {'id': kid, **body})
+    fouten: list = []
     if 'isDefaultContract' in body:
         from . import h_tarieven
         h_tarieven._SC.clear()
         if body['isDefaultContract']:
             from .h_contracten import enig_standaard
-            enig_standaard(at, int(oud['companyID']), kid)
+            enig_standaard(at, int(oud['companyID']), kid, fouten)
     c.L(f"Contract {oud.get('contractName')}: bijgewerkt ({', '.join(body)}).")
-    return {'changed': True}
+    return {'changed': True, 'errors': fouten}
 
 
 @api('bd.contract.aantal')
@@ -555,8 +573,9 @@ def bd_verwijderen(c: Ctx, b: dict) -> dict:
     try:
         from .h_servicedesk import _tickets
         open_t = _tickets(at, [{'op': 'eq', 'field': 'companyID', 'value': cid}], 50)
-    except ApiFout:
-        pass
+    except ApiFout as e:
+        if not b.get('force'):   # niet na te kijken is niet hetzelfde als geen open tickets
+            raise ApiFout(f'De open tickets van {naam} zijn nu niet na te kijken; er is niets gewijzigd. Probeer het opnieuw. ({str(e)[:120]})', e.status) from e
     if open_t and not b.get('force'):
         raise ApiFout(f'{naam} heeft nog {len(open_t)} open ticket(s). Rond die eerst af (of bevestig dat het toch moet).')
     inactief = _contract_inactief(at)
@@ -687,10 +706,11 @@ def bd_contract_toevoegen(c: Ctx, b: dict) -> dict:
     for x in (b.get('items') or [])[:50]:
         naam = str(x.get('name') or x.get('itemId'))
         try:
-            qty = int(x.get('qty') or 1)
+            qty = 1 if x.get('qty') is None else int(_bedrag(x['qty'], 'Aantal'))   # leeggemaakt (0) is niet stilletjes 1
             if qty < 1:
                 raise ApiFout('Aantal moet minstens 1 zijn.')
-            uit = contract_aanpassen(at, cid, 'bundle' if x.get('kind') == 'bundle' else 'service', int(x['itemId']), qty, x.get('price'))
+            prijs = None if x.get('price') in (None, '') else _bedrag(x['price'], 'Prijs')
+            uit = contract_aanpassen(at, cid, 'bundle' if x.get('kind') == 'bundle' else 'service', int(x['itemId']), qty, prijs)
             res.append({'name': naam, 'ok': True, 'text': f'{qty}x {uit}'})
         except (ApiFout, ValueError, KeyError) as e:
             res.append({'name': naam, 'ok': False, 'error': str(e)[:200]})
@@ -719,7 +739,7 @@ KOPIE_KIND = {
 
 def _laatste_eenheden(at, kid: int) -> dict:
     """Aantal per dienst/pakket: wat nu geldt, of (verlopen contract) wat er in de laatste periode op stond."""
-    nu = _eenheden(at, kid)
+    nu = _eenheden(at, kid, True)   # niet te lezen = melding: anders stelde de kopie overal 1 voor
     laatst: dict = {}
     for ent, veld, s in (('ContractServiceUnits', 'serviceID', 's'), ('ContractServiceBundleUnits', 'serviceBundleID', 'b')):
         try:
@@ -734,7 +754,7 @@ def _laatste_eenheden(at, kid: int) -> dict:
     return {**uit, **nu}
 
 
-def _kopie_stand(at, kid: int) -> dict:
+def _kopie_stand(at, kid: int, fouten: list | None = None) -> dict:
     r = {}
 
     def haal(ent):
@@ -742,6 +762,8 @@ def _kopie_stand(at, kid: int) -> dict:
             return ent, at.query(ent, [{'op': 'eq', 'field': 'contractID', 'value': kid}], None, 1000, 2000)
         except ApiFout as e:
             log.info('Contractkopie %s: %s', ent, str(e)[:120])
+            if fouten is not None:
+                fouten.append((ent, str(e)[:120]))
             return ent, []
     with ThreadPoolExecutor(max_workers=3) as ex:
         for ent, l in ex.map(haal, list(KOPIE_KIND) + ['ContractMilestones', 'ContractBlocks']):
@@ -791,7 +813,7 @@ def bd_contract_kopie_info(c: Ctx, b: dict) -> dict:
 def bd_contract_kopie(c: Ctx, b: dict) -> dict:
     """{id, name, start, end, default, setup: bool, closeOld: bool, items: [{kind, itemId, qty, price, text}], others: [entiteit], milestones: [{title, amount}], blocks: [{hours, rate}]}"""
     from . import h_autotask as A
-    from .h_contracten import _actief, _post_kind, enig_standaard, soort
+    from .h_contracten import _actief, _post_kind, enig_standaard
     _zet_auth(c)
     _eis(c)
     at = A._at()
@@ -799,6 +821,9 @@ def bd_contract_kopie(c: Ctx, b: dict) -> dict:
     oud = (at.req('GET', f'Contracts/{kid}') or {}).get('item') or {}
     if not oud:
         raise ApiFout('Contract niet gevonden.')
+    for x in b.get('items') or []:   # eerst alles nakijken, dan pas het contract maken
+        if x.get('price') not in (None, ''):
+            _bedrag(x['price'], f"Prijs van {x.get('name') or x.get('itemId')}")
     naam, start, eind = str(b.get('name') or '').strip(), str(b.get('start') or '')[:10], str(b.get('end') or '')[:10]
     if len(naam) < 2 or not start or not eind or eind <= start:
         raise ApiFout('Vul de naam, de begindatum en een latere einddatum in.')
@@ -847,7 +872,7 @@ def bd_contract_kopie(c: Ctx, b: dict) -> dict:
         bundel = x.get('kind') == 'bundle'
         ent, veld, kind, aanp = (('ContractServiceBundles', 'serviceBundleID', 'ServiceBundles', 'ContractServiceBundleAdjustments') if bundel
                                  else ('ContractServices', 'serviceID', 'Services', 'ContractServiceAdjustments'))
-        prijs = float(x['price']) if x.get('price') not in (None, '') else None
+        prijs = _bedrag(x['price'], f"Prijs van {x.get('name') or x['itemId']}") if x.get('price') not in (None, '') else None
         regel = {'contractID': nid, veld: int(x['itemId']), 'adjustedPrice': prijs, 'invoiceDescription': str(x.get('text') or '')[:1000] or None}
         try:
             _post_kind(at, 'Contracts', nid, kind, ent, {k: w for k, w in regel.items() if w is not None})
@@ -856,7 +881,9 @@ def bd_contract_kopie(c: Ctx, b: dict) -> dict:
             gedaan.append(f"{qty}x {x.get('name') or x['itemId']}")
         except ApiFout as e:
             fouten.append(f"{x.get('name') or x['itemId']}: {str(e)[:160]}")
-    stand = _kopie_stand(at, kid)
+    niet_gelezen: list = []
+    stand = _kopie_stand(at, kid, niet_gelezen)
+    fouten += [f'{KOPIE_KIND[e][1]}: niet overgenomen, niet te lezen ({f})' for e, f in niet_gelezen if e in (b.get('others') or []) and e in KOPIE_KIND]
     for ent in b.get('others') or []:
         if ent not in KOPIE_KIND:
             continue
@@ -929,30 +956,39 @@ def bd_contract_opmaat(c: Ctx, b: dict) -> dict:
     regels = [x for x in b.get('lines') or [] if int(x.get('qty') or 0) > 0 and (x.get('itemId') or (x.get('newService') or {}).get('name'))]
     if not regels:
         raise ApiFout('Voeg minstens één dienst of pakket met een aantal toe.')
+    setup = _bedrag(b.get('setup'), 'Eenmalig / setup')
+    for x in regels:   # eerst alles nakijken, dan pas het contract maken
+        if x.get('price') not in (None, ''):
+            x['price'] = _bedrag(x['price'], f"Prijs van {x.get('name') or 'een regel'}")
     standaard = bool(b.get('default'))
-    cid = _contract(at, company, naam, 'full', start, maanden, False, float(b.get('setup') or 0),
+    cid = _contract(at, company, naam, 'full', start, maanden, False, setup,
                     str(b.get('description') or 'Contract op maat (eigen afspraken en tarieven).'))
-    uit, fouten = [], []
+    uit, fouten, maand = [], [], 0.0   # maand: alleen wat echt op het contract staat (dat bedrag gaat naar Exact)
     with ticket_context(source='contract-opmaat', by=str(A._ik(at).get('name') or '')):
         for x in regels:
             soort = 'bundle' if x.get('kind') == 'bundle' else 'service'
             try:
                 if x.get('newService'):
                     ns = x['newService']
-                    item = _nieuwe_dienst(at, str(ns['name']).strip()[:150], float(ns.get('price') or x.get('price') or 0), float(ns.get('cost') or 0))
+                    item = _nieuwe_dienst(at, str(ns['name']).strip()[:150], _bedrag(ns.get('price') or x.get('price'), 'Prijs'), _bedrag(ns.get('cost'), 'Inkoop'))
                     soort = 'service'
                 else:
                     item = int(x['itemId'])
                 prijs = x.get('price')
                 contract_aanpassen(at, cid, soort, item, int(x['qty']), None if prijs in (None, '') else float(prijs))
+                if prijs in (None, ''):   # leeg = de standaardprijs van de dienst
+                    try:
+                        prijs = (at.req('GET', f"{'ServiceBundles' if soort == 'bundle' else 'Services'}/{item}").get('item') or {}).get('unitPrice')
+                    except ApiFout:
+                        prijs = None
+                maand += float(prijs or 0) * int(x['qty'])
                 uit.append(f"{int(x['qty'])}x {x.get('name') or (x.get('newService') or {}).get('name') or item}"
                            + (f" à € {float(prijs):.2f}" if prijs not in (None, '') else ''))
             except (ApiFout, ValueError, KeyError) as e:
                 fouten.append(f"{x.get('name') or 'regel'}: {str(e)[:160]}")
     if standaard:
         enig_standaard(at, company, cid, fouten)
-    maand = sum(float(x.get('price') or 0) * int(x.get('qty') or 0) for x in regels)
-    los(at, company, klant, 'contract', f"Nieuw contract op maat: {naam}; € {maand:.2f} per maand" + (f", setup € {float(b.get('setup') or 0):.2f}" if b.get('setup') else '')
+    los(at, company, klant, 'contract', f"Nieuw contract op maat: {naam}; € {maand:.2f} per maand" + (f", setup € {setup:.2f}" if setup else '')
         + f". Regels: {'; '.join(uit)}", 0, contract=naam, source='contract')
     c.L(f"Contract op maat voor {klant}: {naam} ({len(uit)} regel(s), € {maand:.2f} per maand)" + (f"; niet gelukt: {'; '.join(fouten)}" if fouten else '') + '.')
     return {'contract': {'id': cid, 'name': naam}, 'lines': uit, 'errors': fouten, 'monthly': round(maand, 2)}

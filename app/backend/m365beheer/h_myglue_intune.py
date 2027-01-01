@@ -127,10 +127,10 @@ def wm_intune_stand(c: Ctx, b: dict) -> dict:
     cx = _cx(c, b)
     try:
         st = _stand(cx)
+        groepen = [{'id': g['id'], 'name': g.get('displayName') or ''} for g in
+                   cx.g.all("/groups?$filter=securityEnabled eq true&$select=id,displayName&$top=999")]
     except ApiFout as e:
         return {'error': f'Intune van deze klant is niet te lezen: {e}', 'groups': []}
-    groepen = [{'id': g['id'], 'name': g.get('displayName') or ''} for g in
-               cx.g.all("/groups?$filter=securityEnabled eq true&$select=id,displayName&$top=999")]
     return {**st, 'groups': sorted(groepen, key=lambda g: g['name'].lower()),
             'links': {'edge': f'https://microsoftedge.microsoft.com/addons/detail/{EDGE_ID}',
                       'chrome': f'https://chromewebstore.google.com/detail/myglue-chrome-extension/{CHROME_ID}', 'ios': IOS_URL}}
@@ -165,6 +165,8 @@ def wm_intune_uitrollen(c: Ctx, b: dict) -> dict:
                     'bundleId': _bundel_id(), 'applicableDeviceType': {'iPad': True, 'iPhoneAndIPod': True},
                     'minimumSupportedOperatingSystem': {'v14_0': True}, 'isFeatured': False}
             aid = cx.g.post(BETA + '/deviceAppManagement/mobileApps', body)['id']
+            from .h_intune import wacht_op_publicatie
+            wacht_op_publicatie(cx, aid)
         intent = 'required' if b.get('iosVerplicht') else 'available'
         cx.g.post(BETA + f'/deviceAppManagement/mobileApps/{aid}/assign', {'mobileAppAssignments': [{
             '@odata.type': '#microsoft.graph.mobileAppAssignment', 'intent': intent,

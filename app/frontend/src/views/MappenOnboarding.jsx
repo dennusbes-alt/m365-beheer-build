@@ -1,7 +1,7 @@
 // Nieuwe medewerker toegang geven per map (bijv. één site 'Data' met per map eigen machtigingen via SharePoint-groepen):
 // alle mappen met eigen machtigingen in één lijst, aanvinken wat de medewerker nodig heeft, de app zet hem in de juiste groepen.
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Copy, Folder, FolderLock, UserPlus, Users } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Copy, Folder, FolderLock, LogIn, RefreshCw, UserPlus, Users } from 'lucide-react';
 import { act, api } from '../api.js';
 import { Msg, ask, toast } from '../overlays.jsx';
 import { getUsers } from '../store.jsx';
@@ -14,7 +14,7 @@ const sleutel = (d) => `${d.listId}|${d.itemId ?? ''}`;
 
 export default function MappenOnboarding({ site, vooraf, onTerug }) {
   const [kaart, setKaart] = useState(null);
-  const [fout, setFout] = useState('');
+  const [fout, setFout] = useState(null);
   const [users, setUsers] = useState(null);
   const [wie, setWie] = useState(null);
   const [collega, setCollega] = useState(null);
@@ -23,8 +23,15 @@ export default function MappenOnboarding({ site, vooraf, onTerug }) {
   const [q, setQ] = useState('');
   const [klaar, setKlaar] = useState(null);
 
+  const laadKaart = () => {
+    setFout(null); setKaart(null);
+    api('spm.toegangskaart', { site: site.url }, { quiet: true }).then(setKaart).catch((e) => { setFout(e); setKaart({ folders: [], groups: [] }); });
+  };
+  const klantLogin = async () => {
+    if (await act('spm.klantlogin', { site: site.url }, { msg: 'Inloggen met het beheeraccount van de klant (browser)...' })) laadKaart();
+  };
   useEffect(() => {
-    api('spm.toegangskaart', { site: site.url }, { quiet: true }).then(setKaart).catch((e) => { setFout(e.message); setKaart({ folders: [], groups: [] }); });
+    laadKaart();
     getUsers().then((u) => {
       setUsers(u);
       if (vooraf) { const x = u.find((y) => y.upn.toLowerCase() === vooraf.toLowerCase() || y.mail?.toLowerCase() === vooraf.toLowerCase()); if (x) setWie(x); }
@@ -83,12 +90,15 @@ export default function MappenOnboarding({ site, vooraf, onTerug }) {
   return (
     <>
       <Kop site={site} onTerug={onTerug} />
-      {fout && <Msg kind="warn">{fout}</Msg>}
+      {fout && <Msg kind="warn">{fout.message}
+        <div className="btns" style={{ marginTop: 8 }}>
+          {fout.klantLogin && <Btn s v="p" icon={LogIn} onClick={klantLogin}>Inloggen met beheeraccount van de klant</Btn>}
+          <Btn s icon={RefreshCw} onClick={laadKaart}>Opnieuw proberen</Btn></div></Msg>}
       {kaart.errors?.length > 0 && <Msg kind="warn">{kaart.errors.map((e) => <div key={e}>{e}</div>)}</Msg>}
       {kaart.truncated && <Msg kind="info">Er zijn meer dan 400 mappen met eigen machtigingen; de 400 minst diepe mappen staan hieronder.</Msg>}
-      {klaar && <Msg kind={klaar.errors.length ? 'warn' : 'ok'}><b>{wie?.name}</b> heeft toegang gekregen via {klaar.done.join(', ') || '-'}.
+      {klaar && <Msg kind={!klaar.done.length ? 'err' : klaar.errors.length ? 'warn' : 'ok'}>{klaar.done.length ? <><b>{wie?.name}</b> heeft toegang gekregen via {klaar.done.join(', ')}.</> : <>Er is geen toegang gegeven aan <b>{wie?.name}</b>.</>}
         {klaar.errors.map((e) => <div key={e}>Niet gelukt: {e}</div>)}
-        <div className="hint" style={{ margin: '4px 0 0' }}>Het kan een paar minuten duren voordat de mappen in OneDrive/Teams verschijnen.</div></Msg>}
+        {klaar.done.length > 0 && <div className="hint" style={{ margin: '4px 0 0' }}>Het kan een paar minuten duren voordat de mappen in OneDrive/Teams verschijnen.</div>}</Msg>}
       <div className="cols">
         <div className="sticky">
           <Card title="1. Wie" icon={UserPlus}>

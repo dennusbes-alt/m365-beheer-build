@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, Eye, Plus, RefreshCw, Share2, Trash2 } from 'lucide-react';
 import { act } from '../api.js';
+import Mislukt from '../Mislukt.jsx';
 import { Msg, ask, toast } from '../overlays.jsx';
 import { getShared, getUsers, useApp } from '../store.jsx';
 import AgendaOverig from './AgendaOverig.jsx';
@@ -96,7 +97,7 @@ export default function Agenda() {
   const laad = async (m) => {
     setHuidig(m); setRechten(null); setWijzig({}); setNieuw(null);
     const d = await act('cal.get', { mailbox: m }, { msg: 'Rechten ophalen...' });
-    setRechten(d ? d.rights : []); setMap(d?.folder || '');
+    setRechten(d ? d.rights : false); setMap(d?.folder || '');   // false = ophalen mislukt
   };
   const meld = (d, wat) => {
     if (d?.errors?.length) toast(`${wat}: ${d.done} gelukt, ${d.errors.length} niet gelukt. ${d.errors.slice(0, 3).join('; ')}`, 'e');
@@ -125,7 +126,7 @@ export default function Agenda() {
     const w = naarAdres(nieuw.wie || '');
     if (!w) return toast('Kies of typ een persoon of groep.', 'e');
     if (w.toLowerCase() === huidig.toLowerCase()) return toast('De eigenaar heeft altijd al volledige toegang tot de eigen agenda.', 'e');
-    if (rechten.some((r) => r.key.toLowerCase() === w.toLowerCase()) && !await ask(`${w} heeft al een recht op deze agenda. Vervangen?`, 'Vervangen')) return;
+    if ((rechten || []).some((r) => r.key.toLowerCase() === w.toLowerCase()) && !await ask(`${w} heeft al een recht op deze agenda. Vervangen?`, 'Vervangen')) return;
     const d = await act('cal.set', { targets: [huidig], who: w, role: nieuw.role, delegate: nieuw.delegate, priv: nieuw.priv, notify: nieuw.notify }, { msg: `Recht voor ${w} toevoegen...` });
     if (d) { setNieuw(null); laad(huidig); }
   };
@@ -156,7 +157,7 @@ export default function Agenda() {
         <div>
           <Card title={huidig ? `Huidige rechten op ${huidig}` : 'Huidige rechten'} icon={Eye}
             right={huidig && <Btn s icon={RefreshCw} onClick={() => laad(huidig)} title="Opnieuw ophalen bij Microsoft" />}>
-            {!huidig ? <div className="hint">Kies links een agenda.</div> : !rechten ? <Loading /> : (
+            {!huidig ? <div className="hint">Kies links een agenda.</div> : rechten === false ? <Mislukt wat="De agendarechten" opnieuw={() => laad(huidig)} /> : !rechten ? <Loading /> : (
               <>
                 {map && <div className="hint" style={{ marginTop: 0 }}>Agendamap: {map} · zo staat het nu in Exchange.</div>}
                 <table>

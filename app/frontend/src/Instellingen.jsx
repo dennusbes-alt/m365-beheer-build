@@ -1,10 +1,11 @@
 // Startscherm > Instellingen (alleen de directie): alle instellingen en API-koppelingen op één plek, per onderdeel.
 import { useEffect, useState } from 'react';
 import { consoleVergeten } from './consoleKnop.js';
-import { ShieldCheck, ArrowRightLeft, Bot, Users, FileSignature, Layers, LayoutDashboard, ShieldAlert, CalendarClock, DatabaseBackup, Headset, Mail, MailCheck, MonitorSmartphone, Pencil, Phone, Plus, Save, Search, Server, Smartphone, Ticket, Trash2 } from 'lucide-react';
+import { Activity, ShieldCheck, ArrowRightLeft, Bot, Users, FileSignature, Layers, LayoutDashboard, ShieldAlert, CalendarClock, DatabaseBackup, Headset, Mail, MailCheck, MonitorSmartphone, Pencil, Phone, Plus, Save, Search, Server, Smartphone, Ticket, Trash2 } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, toast } from './overlays.jsx';
 import { Btn, Card, Check, Chip, Loading } from './ui.jsx';
+import { EdrControleInstellen } from './EdrDuiding.jsx';
 import { Hero } from './Rijk.jsx';
 import { Settings as InstIcoon } from 'lucide-react';
 import AutotaskInstellingen from './Autotask.jsx';
@@ -28,15 +29,19 @@ import { SignifyKoppeling } from './Signify.jsx';
 import { AbonnementenInstellingen } from './Abonnementen.jsx';
 import SlaInstellingen from './Sla.jsx';
 import Klantkoppelingen from './Koppelingen.jsx';
+import WerktAlles from './WerktAlles.jsx';
+import { startTab } from './store.jsx';
 
 const DELEN = [
   ['koppelingen', 'Klantkoppelingen', ArrowRightLeft], ['autotask', 'Autotask', Ticket], ['sla', 'SLA (standaard)', ShieldCheck], ['servicedesk', 'Servicedesk', Headset], ['rmm', 'Datto RMM en klantomgevingen', MonitorSmartphone],
   ['kennis', 'IT Glue, AI en tweede lijn', Bot], ['mail', 'E-mail', Mail], ['agenda', 'Agenda (service calls)', CalendarClock],
   ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['edr', 'Datto EDR', ShieldAlert], ['unifi', 'UniFi (netwerk)', ShieldAlert], ['siem', 'Kaseya SIEM en SaaS Alerts', ShieldAlert], ['darkweb', 'Dark Web ID en BullPhish ID', ShieldAlert], ['pax8', 'Pax8 (licentieprijzen)', ArrowRightLeft], ['signify', 'Signify (ondertekenen)', FileSignature], ['kaseya', 'Kaseya (diensten en factuur)', Layers], ['abonnementen', 'Abonnementen (Intune-beheer, Secudoc)', Smartphone], ['telefonie', 'Telefonie (IPOne)', Phone], ['klantdashboards', 'Klantdashboards', LayoutDashboard],
+  ['werkt', 'Werkt alles?', Activity],   // alleen de app-beheerder
 ];
 
 // Zoeken in Instellingen: op de naam van het onderdeel en op wat erin staat (trefwoorden).
 const TREFWOORDEN = {
+  werkt: 'livetest test testen controleren controle proef werkt fouten collega storing foutmelding',
   koppelingen: 'klant koppelen tenant microsoft 365 autotask pax8 datto site bedrijf gdap',
   autotask: 'api sleutel key gebruiker integratiecode toegang collega ticket status prioriteit queue contactpersoon werksoort billing code medewerkers resource',
   sla: 'reactietijd oplostijd deadline prioriteit service level',
@@ -61,11 +66,14 @@ const TREFWOORDEN = {
 const normaal = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
 export default function Instellingen({ klanten }) {
-  const [deel, setDeel] = useState(() => { try { return localStorage.getItem('inst.deel') || 'autotask'; } catch { return 'autotask'; } });
+  const [deel, setDeel] = useState(() => { let d = 'autotask'; try { d = localStorage.getItem('inst.deel') || d; } catch { /* geen opslag */ } return startTab('instellingen', d); });
+  const [beheer, setBeheer] = useState(null);
+  useEffect(() => { api('app.rol', {}, { quiet: true }).then((x) => setBeheer(!!x?.admin)).catch(() => setBeheer(false)); }, []);
+  const delen = beheer ? DELEN : DELEN.filter(([k]) => k !== 'werkt');
   const kies = (d) => { setDeel(d); try { localStorage.setItem('inst.deel', d); } catch { /* geen opslag */ } };
   const [q, setQ] = useState('');
   const woorden = normaal(q).split(/\s+/).filter(Boolean);
-  const zichtbaar = woorden.length ? DELEN.filter(([k, l]) => { const t = normaal(`${l} ${k} ${TREFWOORDEN[k] || ''}`); return woorden.every((w) => t.includes(w)); }) : DELEN;
+  const zichtbaar = woorden.length ? delen.filter(([k, l]) => { const t = normaal(`${l} ${k} ${TREFWOORDEN[k] || ''}`); return woorden.every((w) => t.includes(w)); }) : delen;
   return (
     <div className="klanten breed">
       <Hero icon={InstIcoon} titel="Instellingen" sub={`Koppelingen en instellingen voor iedereen bij Justdata. Alleen de directie kan dit zien en wijzigen. Nu: ${(DELEN.find(([k]) => k === deel) || [])[1] || ''}`} />
@@ -84,6 +92,7 @@ export default function Instellingen({ klanten }) {
         </div>
         <div style={{ minWidth: 0 }}>
           {deel === 'koppelingen' ? <Klantkoppelingen />
+            : deel === 'werkt' ? (beheer ? <WerktAlles /> : beheer === false ? <Msg>Dit onderdeel is alleen voor de app-beheerder.</Msg> : <Loading />)
             : deel === 'autotask' ? <><ToegangCollegas /><div style={{ height: 14 }} /><AutotaskInstellingen klanten={klanten} /></>
             : deel === 'sla' ? <SlaInstellingen />
             : deel === 'servicedesk' ? <><Inrichting /><div style={{ height: 14 }} /><UrenInstellingen /></>
@@ -178,7 +187,7 @@ function Omgevingen() {
           return mis.length ? <Msg kind="warn">Dit component mist de variabele(n): {mis.join(', ')}.</Msg> : null; })()}
       </Card>
       <div style={{ height: 14 }} />
-      <ConsoleInstellen />
+      <ConsoleInstellen /><EdrControleInstellen Card={Card} />
       <div style={{ height: 14 }} />
       <Card title="Klantomgevingen" icon={MonitorSmartphone} right={<Btn s v="p" icon={Plus} onClick={() => setBewerk({ nieuw: true })}>Klant toevoegen</Btn>}>
         <div className="hint" style={{ marginTop: 0 }}>Per klant: de domeincontroller voor <b>servergebruikers</b> (knop Nieuwe gebruiker bij een ticket) en de
@@ -209,7 +218,7 @@ function ConsoleInstellen() {
         <b> Justdata-console.ps1</b>, timeout <b>7500</b> seconden en de variabelen (String, standaardwaarde -): <b>ConsoleRelay, ConsoleSession, ConsoleToken, ConsoleBoot, ConsoleKey</b>.</Msg>}
       <label className="f">Wie mag de console gebruiken?</label>
       <div>Iedereen van Justdata (servicedesk en directie), behalve de administratie.</div>
-      <div className="hint">De console werkt als SYSTEM: volledige beheerrechten op de computer van de klant. Elke sessie hoort bij een ticket en de opdrachten komen als interne notitie op dat ticket.</div>
+      <div className="hint">De console werkt als SYSTEM: volledige beheerrechten op de computer van de klant. De opdrachten komen als interne notitie op het gekozen ticket. Zonder ticket kan ook; dat staat in het logboek.</div>
       <div className="btns">
         <Btn s v={s.ready ? '' : 'p'} onClick={async () => { const r = await act('con.script', {}); if (r) navigator.clipboard.writeText(r.text).then(() => toast('Script gekopieerd: plak het in het Datto-component.', 'g'), () => toast('Kopiëren is niet gelukt.', 'e')); }}>Script kopiëren</Btn>
         <Btn s onClick={() => laad(true).then(consoleVergeten)}>Opnieuw controleren</Btn></div>
@@ -254,7 +263,7 @@ function KlantBewerken({ x, comps, onKlaar }) {
               <select value={s.deviceUid} onChange={(e) => { const a = apparaten.find((y) => y.uid === e.target.value); setS({ ...s, deviceUid: e.target.value, deviceName: a?.name || '' }); }} style={{ minWidth: 240 }}>
                 <option value="">Geen (geen servergebruikers)</option>
                 {apparaten.map((a) => <option key={a.uid} value={a.uid}>{a.name}{a.os ? ` · ${a.os}` : ''}</option>)}</select>)}</div>
-          <div><label className="f">AD-domein</label><input value={s.domain} onChange={(e) => setS({ ...s, domain: e.target.value })} placeholder="bijv. klant.local" style={{ width: 200 }} /></div>
+          <div><label className="f">AD-domein (optioneel)</label><input value={s.domain} onChange={(e) => setS({ ...s, domain: e.target.value })} placeholder="leeg = zoekt de server zelf" title="Leeg: het script neemt het domein van de server zelf" style={{ width: 200 }} /></div>
           <div><label className="f">Standaard kopie van (optioneel)</label><input value={s.template} onChange={(e) => setS({ ...s, template: e.target.value })} placeholder="bijv. sjabloon.gebruiker" style={{ width: 200 }} /></div>
         </div>
         <Check checked={s.sync} onChange={(v) => setS({ ...s, sync: v })}>Deze klant synchroniseert AD naar Microsoft 365 (Entra Connect): dan geen apart cloudaccount aanmaken</Check>

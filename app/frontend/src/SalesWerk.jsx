@@ -2,7 +2,7 @@
 // In de lijst staan samen: kansen (Autotask), offerteaanvragen van collega's (h_offerteaanvraag) en oude offertes zonder kans.
 // `volgende(o)` en `volgendeAanvraag(r)` bepalen de ene volgende stap; de kanspagina (Sales.jsx) gebruikt dezelfde functie, zodat lijst en pagina
 // nooit iets anders zeggen. De stand van de offerte komt uit process.quote (h_kansstand.py).
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BellRing, ChevronDown, ChevronRight, ClipboardList, Columns3, FilePlus2, FileSignature, FolderPlus, Hourglass, ListChecks, MoreHorizontal, Receipt, RefreshCw, Search, Send, ShoppingCart, ThumbsDown, ThumbsUp, Trash2, Trophy, UserCheck, CheckCircle2, Wrench } from 'lucide-react';
 import { act, api } from './api.js';
@@ -85,6 +85,7 @@ export function Voortgang({ stap, groot }) {
 export function Meer({ items, label = 'Meer', s }) {
   const [plek, setPlek] = useState(null);
   const knop = useRef(null);
+  const menu = useRef(null);
   const lijst = items.filter(Boolean);
   useEffect(() => {
     if (!plek) return undefined;
@@ -93,18 +94,23 @@ export function Meer({ items, label = 'Meer', s }) {
     window.addEventListener('click', dicht); window.addEventListener('keydown', dicht); window.addEventListener('scroll', scroll, true);
     return () => { window.removeEventListener('click', dicht); window.removeEventListener('keydown', dicht); window.removeEventListener('scroll', scroll, true); };
   }, [plek]);
+  // pas na het tekenen is de echte hoogte bekend: onder de knop, anders erboven, en past geen van beide dan helemaal in beeld geschoven
+  useLayoutEffect(() => {
+    if (plek?.visibility !== 'hidden' || !menu.current) return;
+    const h = menu.current.offsetHeight, hoogste = window.innerHeight - 8 - h;
+    setPlek({ right: plek.right, top: plek.top <= hoogste ? plek.top : plek.boven - h >= 8 ? plek.boven - h : Math.max(8, hoogste), maxHeight: window.innerHeight - 16, overflowY: 'auto' });
+  }, [plek]);
   if (!lijst.length) return null;
   const open = (e) => {
     e.stopPropagation();
     if (plek) { setPlek(null); return; }
     const r = knop.current.getBoundingClientRect();
-    const hoog = lijst.length * 52 + 16;
-    setPlek({ right: Math.max(8, window.innerWidth - r.right), ...(r.bottom + hoog > window.innerHeight && r.top > hoog ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 }) });
+    setPlek({ right: Math.max(8, window.innerWidth - r.right), top: r.bottom + 4, boven: r.top - 4, visibility: 'hidden' });
   };
   return (
     <span ref={knop} className="sw-meer">
       <button type="button" className={`btn${s ? ' s' : ''}`} aria-haspopup="menu" aria-expanded={!!plek} onClick={open} title="Meer acties"><MoreHorizontal size={15} />{label}</button>
-      {plek && createPortal(<div className="sw-menu" role="menu" style={plek}>{lijst.map(([l, I, fn, x = {}]) => (
+      {plek && createPortal(<div ref={menu} className="sw-menu" role="menu" style={{ right: plek.right, top: plek.top, visibility: plek.visibility, maxHeight: plek.maxHeight, overflowY: plek.overflowY }}>{lijst.map(([l, I, fn, x = {}]) => (
         <button key={l} type="button" role="menuitem" className={x.gevaar ? 'gevaar' : ''} onClick={() => { setPlek(null); fn(); }}>{I && <I size={16} />}<span><b>{l}</b>{x.uitleg && <small>{x.uitleg}</small>}</span></button>))}</div>, document.body)}
     </span>);
 }
@@ -325,7 +331,7 @@ export default function SalesWerk({ d, aanvragen, los, bestel, beheerder, doe, d
         const rs = lijst.filter((r) => r.v.groep === g).sort(volgorde);
         if (!rs.length && (g !== 'jij' || groep) && groep !== g) return null;
         const isDicht = dicht[g] && !zoek;
-        const toon = alle[g] || zoek ? rs : rs.slice(0, MAX);
+        const toon = alle[g] || zoek ? rs : rs.length <= MAX + 7 ? rs : rs.slice(0, MAX);
         return (
           <section key={g} className={`sw-groep g-${g}`}>
             <button type="button" className="sw-kop" aria-expanded={!isDicht} onClick={() => setDicht({ ...dicht, [g]: !dicht[g] })}><I size={16} /><b>{l}</b><em>{rs.length}</em><small>{u}</small>{isDicht ? <ChevronRight size={16} /> : <ChevronDown size={16} />}</button>

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Search, Users, X } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { toast } from './overlays.jsx';
-import { Btn } from './ui.jsx';
+import { Btn, menuInBeeld } from './ui.jsx';
 import { snelOpties, useOpties } from './SnelActies.jsx';
 
 export async function meewerken(ids, m = null) {
@@ -38,7 +38,7 @@ export function MeewerkenKnop({ t, klaar, compact = false }) {
     <span className="wijs" ref={ref}>
       <Btn s icon={Users} onClick={async () => { const r = ref.current?.getBoundingClientRect(); setLinks(!!r && r.right < 340); if (!o && !await snelOpties(true)) { toast('De lijst met collega\'s kon niet worden opgehaald uit Autotask. Probeer het zo nog eens.', 'e'); return; } setOpen(!open); }} title="Meewerken zonder het ticket over te nemen: jezelf of een collega als tweede behandelaar (secondary resource)">{compact ? 'Meewerken' : 'Meewerken'}<ChevronDown size={12} style={{ marginLeft: 2 }} /></Btn>
       {open && (
-        <div className={`wijs-menu${links ? ' links' : ''}`} role="menu">
+        <div ref={menuInBeeld} className={`wijs-menu${links ? ' links' : ''}`} role="menu">
           {!mijn && <><div className="wijs-groep">Ikzelf</div><button type="button" role="menuitem" onClick={() => kies(null)}><b>Ik werk mee</b> <small>· tweede behandelaar</small></button></>}
           <div className="wijs-zoek"><Search size={13} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Collega als tweede behandelaar..." /></div>
           {groepen.map(([g, l]) => l.length > 0 && (

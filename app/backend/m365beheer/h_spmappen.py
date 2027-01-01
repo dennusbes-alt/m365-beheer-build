@@ -269,14 +269,24 @@ def spm_grant(c: Ctx, b: dict) -> dict:
         raise ApiFout(f'Het niveau {niveau[1]} bestaat niet op deze site.')
     nieuw = _eigen_maken(c, site, obj)
     c.t.weg(f"spmappen:{b['listId']}")
-    namen = []
-    for p in b.get('principals') or []:
-        pid = _principal(c, site, p)
-        _req(c, site, 'POST', obj + f'/roleassignments/addroleassignment(principalid={pid},roledefid={rol})')
-        namen.append(p.get('name') or p.get('upn') or str(pid))
+    namen, fouten = [], []
+    for p in b.get('principals') or []:   # per persoon: een die niet lukt houdt de rest niet tegen
+        wie = p.get('name') or p.get('upn') or 'groep'
+        try:
+            pid = _principal(c, site, p)
+            _req(c, site, 'POST', obj + f'/roleassignments/addroleassignment(principalid={pid},roledefid={rol})')
+            namen.append(wie)
+        except ApiFout as e:
+            if isinstance(e, KlantLoginNodig) and not namen:
+                raise
+            fouten.append(f'{wie}: {e}')
     wat = b.get('label') or 'map'
+    if fouten and not namen:
+        raise ApiFout(f"Er is geen toegang gegeven op {wat}. {' '.join(fouten)}")
     c.L(f"Toegang '{niveau[1]}' gegeven op {wat} aan {', '.join(namen)}" + (' (eigen machtigingen gemaakt, bestaande toegang behouden)' if nieuw else '') + '.')
-    return {}
+    for f in fouten:
+        c.L(f'Niet gelukt: {f}')
+    return {'done': namen, 'errors': fouten}
 
 
 @api('spm.revoke')
@@ -284,7 +294,11 @@ def spm_revoke(c: Ctx, b: dict) -> dict:
     site, obj = b['site'], _object(b['listId'], b.get('itemId'))
     nieuw = _eigen_maken(c, site, obj)
     c.t.weg(f"spmappen:{b['listId']}")
-    _req(c, site, 'POST', obj + f"/roleassignments/getbyprincipalid({int(b['principalId'])})/deleteobject()")
+    try:
+        _req(c, site, 'POST', obj + f"/roleassignments/getbyprincipalid({int(b['principalId'])})/deleteobject()")
+    except ApiFout as e:   # had al geen toegang meer (bijv. na een time-out nog een keer geklikt)
+        if e.status != 404 and not any(t in str(e).lower() for t in ('kan niet worden gevonden', 'can not be found', 'cannot be found')):
+            raise
     c.L(f"Toegang van {b.get('name', b['principalId'])} weggehaald op {b.get('label') or 'map'}" + (' (eigen machtigingen gemaakt)' if nieuw else '') + '.')
     return {}
 
@@ -348,13 +362,24 @@ def spm_zoals(c: Ctx, b: dict) -> dict:
             raise
     with ThreadPoolExecutor(max_workers=8) as ex:
         treffers = [x for x in ex.map(achtergrond_fn(rollen_van), mappen) if x[1]]
-    for m, rollen in treffers:
-        for rol in rollen:
-            _req(c, site, 'POST', _object(lijst, m['id']) + f'/roleassignments/addroleassignment(principalid={naar},roledefid={rol})')
-    c.L(f"{b['toUpn']} heeft dezelfde maptoegang gekregen als {b['fromUpn']}: {len(treffers)} map(pen)"
-        + (': ' + ', '.join(m['path'].rsplit('/', 1)[-1] for m, _ in treffers[:15]) if treffers else '') + '.')
+    gelukt, fouten = [], []
+    for m, rollen in treffers:   # per map: een die niet lukt houdt de rest niet tegen
+        try:
+            for rol in rollen:
+                _req(c, site, 'POST', _object(lijst, m['id']) + f'/roleassignments/addroleassignment(principalid={naar},roledefid={rol})')
+            gelukt.append(m['path'])
+        except ApiFout as e:
+            if isinstance(e, KlantLoginNodig) and not gelukt:
+                raise
+            fouten.append(f"{m['path'].rsplit('/', 1)[-1]}: {e}")
+    if fouten and not gelukt:
+        raise ApiFout(f"{b['toUpn']} heeft geen toegang gekregen: het lukte bij geen van de {len(treffers)} map(pen). {' '.join(fouten[:3])}")
+    c.L(f"{b['toUpn']} heeft dezelfde maptoegang gekregen als {b['fromUpn']}: {len(gelukt)} map(pen)"
+        + (': ' + ', '.join(p.rsplit('/', 1)[-1] for p in gelukt[:15]) if gelukt else '') + '.')
+    for f in fouten[:10]:
+        c.L(f'Niet gelukt: {f}')
     log.info('spm.zoals: %d mappen met eigen machtigingen bekeken in %.1f s', len(mappen), time.time() - begin)
-    return {'folders': [m['path'] for m, _ in treffers], 'checked': len(mappen)}
+    return {'folders': gelukt, 'checked': len(mappen), 'errors': fouten}
 
 
 # ---------------------------------------------------------------- Onboarding: toegang per map via groepen (v2.25)

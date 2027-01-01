@@ -15,7 +15,7 @@ from __future__ import annotations
 import html
 import logging
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from .clients import ApiFout
 from .context import API, Ctx, api
@@ -103,12 +103,9 @@ def pr_afspraak_nieuw(c: Ctx, b: dict) -> dict:
     sid = (r or {}).get('itemId')
     if not sid:
         raise ApiFout('Autotask gaf geen nummer voor de service call terug.')
-    sct = _post_kind(at, f'ServiceCalls/{sid}/Tasks', 'ServiceCallTasks', {'serviceCallID': sid, 'taskID': tid})
-    if sct:
-        try:
-            _post_kind(at, f'ServiceCallTasks/{sct}/Resources', 'ServiceCallTaskResources', {'serviceCallTaskID': sct, 'resourceID': m['resourceId']})
-        except ApiFout as e:
-            log.info('Medewerker aan service call (taak) koppelen: %s', e)
+    let = SC.koppel_werk(at, int(sid), 'Task', 'taskID', tid, m['resourceId'])
+    if let:
+        c.L(f'FOUT: {let}')
     event_id, agenda_fout = '', None
     if m['mail']:
         try:
@@ -117,24 +114,20 @@ def pr_afspraak_nieuw(c: Ctx, b: dict) -> dict:
             agenda_fout = str(e)
     else:
         agenda_fout = f"Geen e-mailadres bekend voor {m['name']} (Instellingen > Agenda)."
-    d = SC._calls(True)
-    d[str(sid)] = {'taskId': tid, 'projectId': pid, 'mail': m['mail'], 'eventId': event_id, 'name': m['name'], 'who': m['key'], 'by': ik['name'],
-                   'invite': invite, 'place': plek, 'address': str(b.get('address') or '')[:200], 'teams': teams, 'at': datetime.now().isoformat(timespec='minutes')}
-    SC._calls_bewaar(d)
+    SC._calls_zet(c, sid, {'taskId': tid, 'projectId': pid, 'mail': m['mail'], 'eventId': event_id, 'name': m['name'], 'who': m['key'], 'by': ik['name'],
+                           'invite': invite, 'place': plek, 'address': str(b.get('address') or '')[:200], 'teams': teams, 'at': datetime.now().isoformat(timespec='minutes')})
     try:   # in de projecthistorie, zodat de communicatie met de klant compleet is
-        from .h_projectwerk import _bewaar, _lock, lees
-        if invite:
-            with _lock:
-                st = lees(pid, True)
-                st['comm'] = (st.get('comm', []) + [{'at': datetime.now().strftime('%Y-%m-%d %H:%M'), 'by': ik['name'], 'from': m['mail'], 'kind': 'afspraak',
-                                                     'to': invite, 'cc': [], 'subject': f"Uitnodiging: {taak['title']} ({start.astimezone():%d-%m-%Y %H:%M})",
-                                                     'message': tekst[:2000], 'report': '', 'phaseId': None, 'pct': None, 'delivery': False}])[-200:]
-                _bewaar(pid, st)
+        from .h_projectwerk import wijzig
+        if invite and event_id:   # niet in de agenda gezet = ook geen uitnodiging verstuurd
+            regel = {'at': datetime.now().strftime('%Y-%m-%d %H:%M'), 'by': ik['name'], 'from': m['mail'], 'kind': 'afspraak',
+                     'to': invite, 'cc': [], 'subject': f"Uitnodiging: {taak['title']} ({start.astimezone():%d-%m-%Y %H:%M})",
+                     'message': tekst[:2000], 'report': '', 'phaseId': None, 'pct': None, 'delivery': False}
+            wijzig(pid, lambda st: st.update(comm=((st.get('comm') or []) + [regel])[-200:]))
     except Exception as e:  # noqa: BLE001 - de afspraak staat er; de historie is extra
         log.info('Afspraak in projecthistorie: %s', e)
     c.L(f"Afspraak voor project {pr['number'] or pid} ingepland: {taak['title']}, {m['name']}, {start.astimezone():%d-%m %H:%M}-{eind.astimezone():%H:%M}"
         + (' (in de agenda' + (f', {len(invite)} uitgenodigd' if invite else '') + ')' if event_id else '') + '.')
-    return {'id': sid, 'calendar': bool(event_id), 'calendarError': agenda_fout, 'invited': len(invite) if event_id else 0}
+    return {'id': sid, 'calendar': bool(event_id), 'calendarError': agenda_fout, 'warning': let, 'invited': len(invite) if event_id else 0}
 
 
 def _sluit(at, sid: int) -> bool:
@@ -219,8 +212,8 @@ def pr_afspraak_wijzig(c: Ctx, b: dict) -> dict:
     start, eind = SC._utc(b['start']), SC._utc(b['end'])
     if eind <= start:
         raise ApiFout('De eindtijd moet na de begintijd liggen.')
+    e = SC._calls(True).get(str(sid)) or {}   # eerst (vers) lezen welke agenda-afspraak erbij hoort; lukt dat niet, dan is er nog niets verplaatst
     at.req('PATCH', 'ServiceCalls', {'id': sid, 'startDateTime': SC._iso(start), 'endDateTime': SC._iso(eind)})
-    e = SC._calls().get(str(sid)) or {}
     if e.get('eventId') and e.get('mail'):
         try:
             SC._graph('PATCH', f"/users/{e['mail']}/events/{e['eventId']}", {
@@ -234,21 +227,8 @@ def pr_afspraak_wijzig(c: Ctx, b: dict) -> dict:
 
 @api('pr.afspraak.weg')
 def pr_afspraak_weg(c: Ctx, b: dict) -> dict:
-    """Afspraak annuleren: weg uit Autotask en uit de agenda (Outlook stuurt de genodigden een annulering)."""
-    from . import h_autotask as A
-    _zet_auth(c)
-    at = A._at()
-    sid = int(b['id'])
-    e = SC._calls().get(str(sid)) or {}
-    if e.get('eventId') and e.get('mail') and e.get('invite'):
-        try:
-            SC._graph('POST', f"/users/{e['mail']}/events/{e['eventId']}/cancel", {'comment': str(b.get('reason') or 'De afspraak is geannuleerd.')[:500]})
-            d = SC._calls(True)
-            d.get(str(sid), {}).pop('eventId', None)
-            SC._calls_bewaar(d)
-        except ApiFout as x:
-            log.info('Afspraak annuleren bij genodigden: %s', x)
-    return API['sc.verwijder'](c, {'id': sid})
+    """Afspraak annuleren: weg uit Autotask en uit de agenda (Outlook stuurt de genodigden een annulering). Zelfde stappen als bij een ticket."""
+    return API['sc.verwijder'](c, {'id': int(b['id']), 'reason': b.get('reason')})
 
 
 def _na_taak(fn):
@@ -258,7 +238,7 @@ def _na_taak(fn):
         if str(b.get('status') or '') == str(KLAAR_TAAK):
             from . import h_autotask as A
             from .clients import achtergrond_fn
-            ids = [i for i in (b.get('ids') or [b.get('id')]) if i is not None]
+            ids = (r or {}).get('done') or [i for i in (b.get('ids') or [b.get('id')]) if i is not None]   # alleen wat gelukt is
             at = A._at()
             threading.Thread(target=achtergrond_fn(lambda: sluit_van_taken(at, ids)), daemon=True).start()
         return r

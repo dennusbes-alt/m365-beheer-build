@@ -118,11 +118,25 @@ def _gedeeld() -> dict:
         return {}
 
 
+def _gedeeld_wijzig(tid: str, fn) -> None:
+    """fn(huidige keuze van deze klant) -> nieuwe keuze (None = niets opslaan). Vers gelezen; schreef een collega net ook iets, dan opnieuw."""
+    from .h_backup import GEDEELD, Botsing
+    for poging in range(6):
+        w, tag = GEDEELD.lees_vers_tag('ai-beheer')
+        alles = json.loads(w or '{}')
+        nieuw = fn(alles.get(tid) or {})
+        if nieuw is None:
+            return
+        alles[tid] = nieuw
+        try:
+            return GEDEELD.schrijf_als('ai-beheer', json.dumps(alles), tag)
+        except Botsing:
+            time.sleep(0.4 * (poging + 1))
+    raise ApiFout('Een collega wijzigde dit tegelijk; probeer het opnieuw.')
+
+
 def _gedeeld_zet(tid: str, waarde: dict) -> None:
-    from .h_backup import GEDEELD
-    alles = json.loads(GEDEELD.lees_raw('ai-beheer', 0) or '{}')   # vers lezen voor schrijven
-    alles[tid] = waarde
-    GEDEELD.schrijf_raw('ai-beheer', json.dumps(alles))
+    _gedeeld_wijzig(tid, lambda oud: waarde)
 
 
 def _apps(c: Ctx) -> list[dict]:
@@ -224,7 +238,11 @@ def _groep(c: Ctx, maken: bool) -> dict | None:
 
 def _lid(c: Ctx, gid: str, oid: str, erbij: bool) -> None:
     if not erbij:
-        c.g.delete(f'/groups/{gid}/members/{oid}/$ref')
+        try:
+            c.g.delete(f'/groups/{gid}/members/{oid}/$ref')
+        except ApiFout as e:
+            if e.status != 404:   # stond er al niet meer in
+                raise
         return
     try:
         c.g.post(f'/groups/{gid}/members/$ref', {'@odata.id': f'https://graph.microsoft.com/v1.0/directoryObjects/{oid}'})
@@ -572,17 +590,25 @@ def ai_uitzondering(c: Ctx, b: dict) -> dict:
     """{add: [userId], remove: [userId]}: medewerkers in/uit de uitzonderingsgroep."""
     g = _groep(c, True)
     for oid in b.get('add') or []:
-        _lid(c, g['id'], str(oid), True)
+        for wacht in ([1, 2, 4, 8, 15] if g.get('new') else []) + [0]:   # een net gemaakte groep kent Entra de eerste seconden nog niet overal
+            try:
+                _lid(c, g['id'], str(oid), True)
+                break
+            except ApiFout as e:
+                if not wacht or not (getattr(e, 'status', 0) == 404 or 'does not exist' in str(e).lower()):
+                    raise
+                time.sleep(wacht)
     for oid in b.get('remove') or []:
         _lid(c, g['id'], str(oid), False)
-    tid = _tid(c)
-    oud = _gedeeld().get(tid) or {}
-    if oud:
-        oud['history'] = (list(oud.get('history') or []) + [{'at': _nu(), 'by': _door(c), 'level': oud.get('level'), 'steps': [f"Uitzonderingsgroep: {len(b.get('add') or [])} erbij, {len(b.get('remove') or [])} eraf"], 'errors': []}])[-50:]
-        try:
-            _gedeeld_zet(tid, oud)
-        except Exception:  # noqa: BLE001
-            pass
+    def erbij(oud: dict) -> dict | None:
+        if not oud:
+            return None
+        regel = {'at': _nu(), 'by': _door(c), 'level': oud.get('level'), 'steps': [f"Uitzonderingsgroep: {len(b.get('add') or [])} erbij, {len(b.get('remove') or [])} eraf"], 'errors': []}
+        return {**oud, 'history': (list(oud.get('history') or []) + [regel])[-50:]}
+    try:
+        _gedeeld_wijzig(_tid(c), erbij)
+    except Exception as e:  # noqa: BLE001 - de groep zelf is al bijgewerkt
+        log.info('AI-beheer: geschiedenis niet opgeslagen: %s', str(e)[:200])
     c.L(f"AI-uitzonderingsgroep: {len(b.get('add') or [])} erbij, {len(b.get('remove') or [])} eraf.")
     return {'group': _groep(c, False)}
 

@@ -293,7 +293,7 @@ def _platform() -> str:
     from .h_rmm import _sleutels
     sl = _sleutels()
     if not sl:
-        raise ApiFout('Datto RMM is nog niet gekoppeld (Servicedesk > Instellingen).')
+        raise ApiFout('Datto RMM is nog niet gekoppeld (Beheer > Instellingen).')
     m = re.match(r'https://([a-z]+)-api\.centrastage\.net', sl['url'])
     if not m:
         raise ApiFout('Het Datto-platform is onbekend (API URL in de instellingen).')
@@ -313,10 +313,10 @@ def links(platform: str, site_uid: str) -> dict:
 
 
 def _site(site_uid: str) -> dict:
-    from .h_rmm import _sites
+    from .h_rmm import site_van
     if not re.fullmatch(r'[0-9a-fA-F-]{8,64}', site_uid or ''):
         raise ApiFout('Kies een klant (Datto-site).')
-    s = _sites().get(site_uid)
+    s = site_van(site_uid)   # net aangemaakt: staat dan nog niet in de onthouden lijst
     if not s:
         raise ApiFout('Deze Datto-site bestaat niet (meer).')
     return s

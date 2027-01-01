@@ -202,7 +202,7 @@ function PlanVenster({ o, plan, f, voor, close }) {
   useEffect(() => {
     clearTimeout(tm.current);
     if (soort !== 'call' || q.trim().length < 3) { setTickets(null); return undefined; }
-    tm.current = setTimeout(() => api('sd.zoek', { q: q.trim() }, { quiet: true }).then((r) => setTickets(r.tickets || [])).catch(() => setTickets([])), 350);
+    tm.current = setTimeout(() => api('sd.zoek', { q: q.trim() }, { quiet: true }).then((r) => setTickets(r.tickets || [])).catch((e) => toast(`Tickets zoeken lukte niet: ${e.message}`, 'e')), 350);
     return () => clearTimeout(tm.current);
   }, [q, soort]);
   const uren = plan.blocks.reduce((s, b) => { const [ah, am] = b.from.split(':').map(Number); const [bh, bm] = b.to.split(':').map(Number); return s + (bh + bm / 60) - (ah + am / 60); }, 0);
@@ -210,8 +210,8 @@ function PlanVenster({ o, plan, f, voor, close }) {
     if (soort === 'taak') {
       const ok = await act('pr.taak', { projectId: voor.projectId, id: voor.taskId, assignedId: o.id, start: plan.start, end: plan.end }, { msg: 'Toewijzen en inplannen...' });
       if (!ok) return;
-      if (agenda && plan.blocks.length) await act('cap.reserveer', { resourceId: o.id, subject: `${voor.title} (${voor.project})`, blocks: plan.blocks }, { msg: 'In de agenda zetten...' });
-      toast(`${voor.title}: ${o.name}, ${nl(plan.start)} t/m ${nl(plan.end)}.`, 'g');
+      const ag = agenda && plan.blocks.length ? await act('cap.reserveer', { resourceId: o.id, subject: `${voor.title} (${voor.project})`, blocks: plan.blocks }, { msg: 'In de agenda zetten...' }) : null;
+      toast(`${voor.title}: ${o.name}, ${nl(plan.start)} t/m ${nl(plan.end)}.${ag?.error ? ` Agenda: ${ag.error}` : ''}`, ag?.error ? 'w' : 'g');
       close(true);
     } else if (soort === 'call') {
       if (!ticket) { toast('Kies het ticket.', 'e'); return; }
@@ -224,7 +224,7 @@ function PlanVenster({ o, plan, f, voor, close }) {
       if (!wat.trim()) { toast('Beschrijf waarvoor de tijd is.', 'e'); return; }
       const r = await act('cap.reserveer', { resourceId: o.id, subject: wat.trim(), blocks: plan.blocks }, { msg: 'In de agenda zetten...' });
       if (!r) return;
-      toast(`${r.blocks} blok(ken) in de agenda van ${o.name} gezet.`, 'g');
+      toast(r.error || `${r.blocks} blok(ken) in de agenda van ${o.name} gezet.`, r.error ? 'w' : 'g');
       close(true);
     }
   };

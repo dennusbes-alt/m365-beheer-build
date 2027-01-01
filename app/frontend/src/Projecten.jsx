@@ -201,7 +201,7 @@ function Project({ id, terug, template = false }) {
   const klaar = d.tasks.filter((t) => t.done).length;
   const statusKlaar = (d.taskStatuses.find((s) => s.value === 5) || {}).value ?? 5;
   const bezig = (d.taskStatuses.find((s) => /in progress|bezig|in behandeling/i.test(s.label)) || {}).value;
-  const wijzig = async (t, body, wat) => { if (await act('pr.taak', { projectId: p.id, id: t.id, ...body }, { msg: `${wat}...` })) { toast(`${wat}: ${t.title}`, 'g'); laad(); } };
+  const wijzig = async (t, body, wat) => { if (await act('pr.taak', { projectId: p.id, id: t.id, ...body }, { msg: `${wat}...` })) { toast(`${wat}: ${t.title}`, 'g'); laad(); } else laad(); };
   const tijd = async (t) => { if (await boekTaakTijd(p.id, t, statusKlaar)) laad(); };
   const nieuweTaak = async (fase) => {
     const r = await openModal((close) => <TaakVenster fase={fase} fasen={d.phases} people={d.people} close={close} />, { wide: true });
@@ -337,7 +337,7 @@ export async function boekTaakTijd(projectId, t, statusKlaar, minuten = null, va
   const timer = vanTimer || !r.begin;   // vanuit de timer altijd terugzetten, ook bij een andere datum (audit B4)
   if (!await act('ts.nieuw', { kind: 'taak', refId: t.id, start: start.toISOString(), end: eind.toISOString(), notes: r.text, klok: timer, outside: r.outside || false }, { msg: 'Tijd boeken...' })) return false;
   if (timer) { const { klokGeboekt } = await import('./Klok.jsx'); klokGeboekt('taak', t.id); }
-  const af = r.klaar ? await act('pr.taak', { projectId, id: t.id, status: statusKlaar }, { quiet: true }) : null;
+  const af = r.klaar ? await act('pr.taak', { projectId, id: t.id, status: statusKlaar }, { nobusy: true }) : null;
   if (r.klaar && !af) {   // audit B8: niet 'afgerond' melden als afronden mislukte
     toast(`${r.minutes} min geboekt op ${t.title}. Afronden van de taak lukte niet; rond de taak opnieuw af.`, 'w');
     return true;

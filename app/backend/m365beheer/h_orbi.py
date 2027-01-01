@@ -31,7 +31,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from .clients import ApiFout
 from .context import Ctx, api
-from .h_backup import GEDEELD, _zet_auth
+from .h_backup import GEDEELD, Botsing, _zet_auth
 from .h_pfsense import _envelop, _fout_uit, _open, _pub_van
 from .rechten import is_directie
 
@@ -68,11 +68,22 @@ def _doc(vers: bool = False) -> dict:
 
 
 def _wijzig(fn):
+    """Vers lezen, fn(alles) past aan, schrijven met versiecontrole (de app van een collega leest op de achtergrond ook uit en schrijft hier)."""
     with _lock:
-        d = _doc(True)
-        uit = fn(d)
-        GEDEELD.schrijf_raw(SLEUTEL, json.dumps(d))
-        return uit
+        for poging in range(6):
+            w, tag = GEDEELD.lees_vers_tag(SLEUTEL)
+            try:
+                d = json.loads(w) if w else {}
+            except ValueError:
+                d = {}
+            d.setdefault('orbis', [])
+            uit = fn(d)
+            try:
+                GEDEELD.schrijf_als(SLEUTEL, json.dumps(d), tag)
+                return uit
+            except Botsing:
+                time.sleep(0.4 * (poging + 1))
+    raise ApiFout('Een collega wijzigde dit tegelijk; probeer het opnieuw.')
 
 
 def _o(oid, vers: bool = False) -> dict:

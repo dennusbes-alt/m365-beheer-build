@@ -19,12 +19,13 @@ import json
 import logging
 import re
 import threading
+import time
 import zlib
 from datetime import datetime
 
 from .clients import ApiFout
 from .context import Ctx, api
-from .h_backup import GEDEELD, _zet_auth
+from .h_backup import GEDEELD, Botsing, _zet_auth
 from .rechten import is_beheerder, is_directie
 
 log = logging.getLogger('m365beheer')
@@ -70,12 +71,37 @@ def alle(soort: str, ttl: int = 300) -> list[dict]:
     return uit
 
 
+KAPOT = 'Wat er eerder is ingelezen, is niet te lezen. Er is niets overschreven; meld dit bij de beheerder van de app.'
+
+
+def _index(soort: str, fn) -> None:
+    """Lijst met ingelezen organisaties vers aanpassen: fn(sleutels) -> nieuwe sleutels. Was een collega net eerder, dan opnieuw."""
+    for poging in range(6):
+        w, tag = GEDEELD.lees_vers_tag(f'{soort}-import')
+        idx = uitpak(w) if w else {}
+        if not isinstance(idx, dict):
+            raise ApiFout(KAPOT)
+        try:
+            GEDEELD.schrijf_als(f'{soort}-import', pak({'keys': fn(list(idx.get('keys') or []))}), tag)
+            return
+        except Botsing:
+            time.sleep(0.3 * (poging + 1))
+    raise ApiFout('Een collega wijzigde dit tegelijk. Probeer het opnieuw.')
+
+
+def _eerder(soort: str, k: str) -> dict:
+    """Wat er van deze organisatie al is ingelezen (vers). Niet leesbaar = stoppen: het wordt aangevuld, nooit overschreven."""
+    w = GEDEELD.lees_raw(f'{soort}-import:{k}', 0)
+    d = uitpak(w) if w else {}
+    if not isinstance(d, dict):
+        raise ApiFout(KAPOT)
+    return d
+
+
 def _bewaar(soort: str, k: str, d: dict) -> None:
     with _lock:
-        idx = uitpak(GEDEELD.lees_raw(f'{soort}-import', 0)) or {}
-        keys = list(dict.fromkeys((idx.get('keys') or []) + [k]))
         GEDEELD.schrijf_raw(f'{soort}-import:{k}', pak(d))
-        GEDEELD.schrijf_raw(f'{soort}-import', pak({'keys': keys}))
+        _index(soort, lambda keys: list(dict.fromkeys(keys + [k])))
 
 
 # ---------------------------------------------------------------- bedrijf op naam
@@ -221,7 +247,8 @@ def import_uitvoeren(c: Ctx, b: dict) -> dict:
         namen = alle_bedrijven(A._at()) if A._sleutel() is not None else {}
     except ApiFout:
         namen = {}
-    wie = getattr(getattr(c.staat, 'auth', None), 'account', None) or ''
+    ik = getattr(getattr(c.staat, 'auth', None), 'account', None) or {}
+    wie = str(ik.get('name') or ik.get('username') or '')
     nu = datetime.now().strftime('%Y-%m-%d %H:%M')
     uit = []
     for (soort, k), files in groepen.items():
@@ -233,7 +260,7 @@ def import_uitvoeren(c: Ctx, b: dict) -> dict:
         cid = int(cid) if cid not in (None, '', 'null') and str(cid).lstrip('-').isdigit() else None
         bedrijf = namen.get(cid, '') if cid is not None else ''
         if soort == 'darkweb':
-            oud = uitpak(GEDEELD.lees_raw(f'darkweb-import:{k}', 0)) or {}
+            oud = _eerder(soort, k)
             rec = {x['id']: x for x in oud.get('records') or []}
             nieuw = 0
             for f in files:
@@ -241,11 +268,11 @@ def import_uitvoeren(c: Ctx, b: dict) -> dict:
                     nieuw += x['id'] not in rec
                     rec[x['id']] = x
             d = {'org': org, 'key': k, 'companyId': cid, 'company': bedrijf, 'records': sorted(rec.values(), key=lambda x: x['added'], reverse=True),
-                 'importedAt': nu, 'by': str(wie)}
+                 'importedAt': nu, 'by': wie}
             _bewaar('darkweb', k, d)
             uit.append({'kind': soort, 'org': org, 'records': len(rec), 'new': nieuw, 'company': bedrijf})
         else:
-            oud = uitpak(GEDEELD.lees_raw(f'bullphish-import:{k}', 0)) or {}
+            oud = _eerder(soort, k)
             rapporten = {r['periodKey']: r for r in oud.get('reports') or []}
             per: dict = {}
             for f in files:
@@ -264,7 +291,7 @@ def import_uitvoeren(c: Ctx, b: dict) -> dict:
                 r['_secties'] = secties
                 rapporten[r['periodKey']] = r
             d = {'org': org, 'key': k, 'companyId': cid, 'company': bedrijf, 'reports': sorted(rapporten.values(), key=lambda r: r['periodKey'], reverse=True),
-                 'importedAt': nu, 'by': str(wie)}
+                 'importedAt': nu, 'by': wie}
             _bewaar('bullphish', k, d)
             uit.append({'kind': soort, 'org': org, 'reports': len(rapporten), 'users': max((len(r['users']) for r in rapporten.values()), default=0),
                         'company': bedrijf})
@@ -297,9 +324,8 @@ def import_weg(c: Ctx, b: dict) -> dict:
     if soort not in ('darkweb', 'bullphish'):
         raise ApiFout('Onbekende soort.')
     with _lock:
-        idx = uitpak(GEDEELD.lees_raw(f'{soort}-import', 0)) or {}
+        _index(soort, lambda keys: [x for x in keys if x != k])
         GEDEELD.schrijf_raw(f'{soort}-import:{k}', None)
-        GEDEELD.schrijf_raw(f'{soort}-import', pak({'keys': [x for x in idx.get('keys') or [] if x != k]}))
     DW._CACHE.clear()
     BP._CACHE.clear()
     return {'ok': True}

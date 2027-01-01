@@ -112,7 +112,7 @@ export default function Maandwijzigingen() {
     else if (r.errors?.length) toast(`Niet gelukt: ${r.errors.join('; ')}`, 'e');
     laad(true);
   };
-  const weg = async (x) => { if (await ask(`'${x.qty ? `${x.qty > 0 ? '+' : ''}${x.qty} ` : ''}${x.item}' weghalen uit de maandwijzigingen? (Het contract verandert niet.)`, 'Weghalen', true) && await act('lic.mw.weg', { id: x.id }, { quiet: true })) laad(true); };
+  const weg = async (x) => { if (await ask(`'${x.qty ? `${x.qty > 0 ? '+' : ''}${x.qty} ` : ''}${x.item}' weghalen uit de maandwijzigingen? (Het contract verandert niet.)`, 'Weghalen', true) && await act('lic.mw.weg', { id: x.id }, { msg: 'Weghalen...' })) laad(true); };
   const naarLicenties = () => window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'servicedesk', sd: 'licenties' } }));
   const zonder = d.readyToInvoice.filter((t) => !t.changes && !t.requestsOpen.length);
   const alleIds = d.customers.flatMap((k) => k.items.filter((x) => !x.exact).map((x) => x.id));

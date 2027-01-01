@@ -189,7 +189,7 @@ def schoon_labels(lijst) -> list[dict]:
 @api('pr.labels.zet')
 def pr_labels_zet(c: Ctx, b: dict) -> dict:
     from .h_projectklant import _ik
-    from .h_projectwerk import _bewaar, _lock, lees
+    from .h_projectwerk import wijzig
     _zet_auth(c)
     pid = int(b['projectId'])
     pl = b.get('plan') or {}
@@ -201,12 +201,12 @@ def pr_labels_zet(c: Ctx, b: dict) -> dict:
               'impact': {k: str((pl.get('impact') or {}).get(k) or '')[:400] for k, _, _ in IMPACT},
               'rollout': {k: str((pl.get('rollout') or {}).get(k) or '')[:300] for k in ('pilot', 'date', 'training', 'communicatie')},
               'status': status, 'by': door.get('name') or '', 'at': datetime.now().strftime('%d-%m-%Y %H:%M')}
-    with _lock:
-        st = lees(pid, True)
+
+    def doe(st):
         if (st.get('labels') or {}).get('applied'):   # v2.145: in Microsoft 365 gezet blijft bewaard
             schoon['applied'] = st['labels']['applied']
         st['labels'] = schoon
-        _bewaar(pid, st)
+    wijzig(pid, doe)
     try:
         from .h_documentatie import plan
         plan(pid, 'labelplan')

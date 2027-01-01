@@ -27,6 +27,7 @@ GEEN_CA = ('Voorwaardelijke toegang is bij deze klant niet beschikbaar of de rec
 STATUS = {'enabled': 'Aan', 'disabled': 'Uit', 'enabledForReportingButNotEnforced': 'Alleen rapporteren'}
 CONTROLES = {'mfa': 'MFA vereisen', 'compliantDevice': 'Apparaat moet compliant zijn', 'domainJoinedDevice': 'Hybride Entra-apparaat',
              'approvedApplication': 'Goedgekeurde client-app', 'compliantApplication': 'App-beveiligingsbeleid', 'passwordChange': 'Wachtwoord wijzigen'}
+VERVALLEN = 'approvedApplication'   # door Microsoft gestopt: bestaand beleid blijft leesbaar, opslaan ermee kan niet meer
 # Leesbare namen voor het overzicht (v2.89)
 PLATFORM_NL = {'windows': 'Windows', 'macOS': 'macOS', 'iOS': 'iOS/iPadOS', 'android': 'Android', 'linux': 'Linux', 'windowsPhone': 'Windows Phone', 'all': 'alle platforms'}
 CLIENT_NL = {'browser': 'browser', 'mobileAppsAndDesktopClients': "apps en desktopprogramma's", 'exchangeActiveSync': 'Exchange ActiveSync (oud)',
@@ -265,12 +266,16 @@ def _naar_graph(m: dict, basis: dict | None = None) -> dict:
     if mg.get('block'):
         gc = {'operator': 'OR', 'builtInControls': ['block']}
     else:
+        oud = p.get('grantControls') or {}
+        # Vereisten die het scherm niet kent (bijv. gebruiksvoorwaarden) blijven staan: anders zou opslaan ze stil uit het beleid halen
         ctrl = [x for x in mg.get('controls') or [] if x in CONTROLES]
-        gc = {'operator': 'AND' if mg.get('operator') == 'AND' else 'OR', 'builtInControls': ctrl}
+        vreemd = [x for x in oud.get('builtInControls') or [] if x not in CONTROLES and x != 'block']
+        gc = {'operator': 'AND' if mg.get('operator') == 'AND' else 'OR', 'builtInControls': ctrl + vreemd}
+        gc.update({k: oud[k] for k in ('termsOfUse', 'customAuthenticationFactors') if oud.get(k)})
         if mg.get('strength'):
             gc['authenticationStrength'] = {'id': str(mg['strength'])}
-            gc['builtInControls'] = [x for x in ctrl if x != 'mfa']   # MFA en een sterkte gaan niet samen
-        if not gc['builtInControls'] and not gc.get('authenticationStrength'):
+            gc['builtInControls'] = [x for x in ctrl + vreemd if x != 'mfa']   # MFA en een sterkte gaan niet samen
+        if not any(gc.get(k) for k in ('builtInControls', 'authenticationStrength', 'termsOfUse', 'customAuthenticationFactors')):
             gc = None
     p['grantControls'] = gc
     # Sessie
@@ -343,6 +348,9 @@ def _samenvatting(p: dict, namen: dict) -> dict:
 def ca_save(c: Ctx, b: dict) -> dict:
     m = b.get('policy') or {}
     pid = str(m.get('id') or '')
+    if VERVALLEN in ((m.get('grant') or {}).get('controls') or []) and not (m.get('grant') or {}).get('block'):
+        raise ApiFout("Microsoft is gestopt met de eis 'Goedgekeurde client-app' en neemt beleid daarmee niet meer aan. Haal bij Toegang dat vinkje weg en "
+                      "kies 'App-beveiligingsbeleid' in plaats daarvan. Uitzetten of verwijderen van het beleid kan wel gewoon.")
     if pid:
         huidig = _ca(c, lambda: c.g.get(f'{CA}/policies/{pid}'))
         body = _naar_graph(m, huidig)
@@ -420,8 +428,11 @@ def ca_loc_delete(c: Ctx, b: dict) -> dict:
     try:
         _ca(c, lambda: c.g.delete(f'{CA}/namedLocations/{lid}'))
     except ApiFout as e:
+        if 'trusted' in str(e).lower():   # Microsoft laat een vertrouwde locatie niet verwijderen
+            raise ApiFout("Deze locatie staat op 'vertrouwd'. Zet dat eerst uit (Bewerken), daarna kun je hem verwijderen.") from None
         if e.status == 400 or 'referenced' in str(e).lower() or 'in use' in str(e).lower():
-            raise ApiFout('Deze locatie wordt nog gebruikt in een beleid. Haal hem daar eerst weg.') from None
-        raise
+            raise ApiFout(f'Deze locatie wordt nog gebruikt in een beleid. Haal hem daar eerst weg. (Microsoft meldt: {str(e)[:200]})') from None
+        if e.status != 404:   # 404 = al weg
+            raise
     c.L(f"Benoemde locatie '{b.get('name') or lid}' verwijderd.")
     return {}

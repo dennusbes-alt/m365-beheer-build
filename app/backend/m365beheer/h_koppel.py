@@ -11,14 +11,13 @@ Draait op de achtergrond na het ophalen van het klantenoverzicht en daarna elke 
 """
 from __future__ import annotations
 
-import json
 import logging
 import threading
 import time
 
 from .clients import ApiFout
 from .context import Ctx, api
-from .h_backup import GEDEELD, _zet_auth
+from .h_backup import GEDEELD, _zet_auth, wijzig_vers
 
 log = logging.getLogger('m365beheer')
 _lock = threading.Lock()
@@ -130,9 +129,11 @@ def koppel_alles(staat, vers: bool = False) -> dict:
         at_per_p = {p: int(a) for a, p in p_per_at.items() if a.lstrip('-').isdigit()}
         pax8 = _pax8_lijst()
         with _lock:
-            alle = _klanten() if not vers else json.loads(GEDEELD.lees_raw('autotask-klanten', 0) or '{}')
+            if vers:
+                GEDEELD.lees_raw('autotask-klanten', 0)
+            alle = _klanten()
+            erbij: dict = {}
             bezet = {int(k['companyId']) for k in alle.values() if isinstance(k, dict) and k.get('companyId') is not None}
-            erbij = 0
             for k in lijst:
                 if isinstance(alle.get(k['id']), dict) and alle[k['id']].get('companyId') is not None:
                     continue
@@ -152,16 +153,20 @@ def koppel_alles(staat, vers: bool = False) -> dict:
                     hoe = 'naam'
                 if len(kand) == 1:
                     a = kand[0]
-                    alle[k['id']] = {'companyId': a['id'], 'name': a['name'], 'tenant': k.get('name') or '', 'auto': hoe}
+                    alle[k['id']] = erbij[k['id']] = {'companyId': a['id'], 'name': a['name'], 'tenant': k.get('name') or '', 'auto': hoe}
                     bezet.add(a['id'])
-                    erbij += 1
                     nieuw.append({'soort': 'm365', 'van': k.get('name') or k['id'], 'naar': a['name'], 'hoe': hoe})
                 else:
                     open_m.append({'tid': k['id'], 'name': k.get('name') or '', 'domain': k.get('domain') or '',
                                    'candidates': [{'id': a['id'], 'name': a['name']} for a in kand[:5]]})
             if erbij:
-                GEDEELD.schrijf_raw('autotask-klanten', json.dumps(alle))
-                log.info('Klantkoppeling: %d Microsoft 365-klanten automatisch aan Autotask gekoppeld (%d nog open)', erbij, len(open_m))
+                def vul_aan(nu: dict) -> None:   # alleen wat nog leeg is: wat een collega intussen koos, blijft staan
+                    al = {int(x['companyId']) for x in nu.values() if isinstance(x, dict) and x.get('companyId') is not None}
+                    for t, x in erbij.items():
+                        if x['companyId'] not in al and not (isinstance(nu.get(t), dict) and nu[t].get('companyId') is not None):
+                            nu[t] = x
+                wijzig_vers('autotask-klanten', vul_aan, g=GEDEELD)
+                log.info('Klantkoppeling: %d Microsoft 365-klanten automatisch aan Autotask gekoppeld (%d nog open)', len(erbij), len(open_m))
     _AUTO.update(at=time.time(), result={'linked': nieuw, 'open': {'m365': open_m, 'pax8': px.get('open') or []}})
     return _AUTO['result']
 
@@ -227,26 +232,16 @@ def koppel_zet(c: Ctx, b: dict) -> dict:
         raise ApiFout('Kies het Autotask-bedrijf.')
     cid = int(b['companyId'])
     if 'tid' in b:
-        from .h_autotask import _klanten
-        with _lock:
-            alle = json.loads(GEDEELD.lees_raw('autotask-klanten', 0) or '{}')
+        def zet(alle: dict) -> None:
             for t in [t for t, k in alle.items() if isinstance(k, dict) and k.get('companyId') is not None and int(k['companyId']) == cid]:
                 alle.pop(t)
             if b.get('tid'):
                 m = next((k for k in _m365(c.staat) if k['id'] == b['tid']), {})
                 alle[str(b['tid'])] = {'companyId': cid, 'name': str(b.get('companyName') or ''), 'tenant': m.get('name') or ''}
-            GEDEELD.schrijf_raw('autotask-klanten', json.dumps(alle))
-        _klanten()
+        with _lock:
+            wijzig_vers('autotask-klanten', zet, g=GEDEELD)
     if 'pax8Id' in b:
-        from . import h_pax8 as P
-        with P._lock:   # noqa: SLF001
-            k = P._koppeling(True)   # noqa: SLF001
-            for a in [a for a, p in k['companies'].items() if b.get('pax8Id') and p == str(b['pax8Id'])]:
-                k['companies'].pop(a)
-            if b.get('pax8Id'):
-                k['companies'][str(cid)] = str(b['pax8Id'])
-            else:
-                k['companies'].pop(str(cid), None)
-            P._bewaar(k)   # noqa: SLF001
+        from .h_pax8 import koppel_bedrijf
+        koppel_bedrijf(cid, b.get('pax8Id'))
     c.L(f"Klantkoppeling vastgelegd voor {b.get('companyName') or cid}.")
     return klant(c.staat, cid)

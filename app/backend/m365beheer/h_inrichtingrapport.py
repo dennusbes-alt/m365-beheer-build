@@ -171,7 +171,7 @@ def vergelijk(basis: dict, nu: dict) -> dict:
     beter, slechter, open_ = [], [], []
     for p in nu['parts']:
         for x in p['p']:
-            was = oud.get((p['k'], x['k']))
+            was = oud.get((p['k'], x['k'][:200]))   # zo is de sleutel bewaard (_compact)
             item = {'part': p['t'], 't': x['t'], 'x': x['x'], 's': x['s'], 'was': was, 'r': x.get('r') or ''}
             if was is not None and RANG.get(x['s'], -1) > RANG.get(was, -1) and x['s'] != 'unknown':
                 beter.append(item)
@@ -371,7 +371,9 @@ def maak_pdf(soort: str, klant: str, nu: dict, verg: dict | None, nulmeting: boo
     if nu.get('note'):
         tekst(nu['note'], 9.5, ORANJE)
         p.ln(1)
-    if not open_:
+    if not any(x['s'] != 'unknown' for d in delen for x in d['p']):
+        tekst('Er kon niets worden gemeten; de score zegt daarom nog niets.', 10, ORANJE, 'B')
+    elif not open_:
         tekst('Alle onderdelen die gemeten kunnen worden, staan goed.', 10, NAVY, 'B')
     else:
         tekst(f'{len(open_)} punt{"en vragen" if len(open_) != 1 else " vraagt"} nog aandacht; in hoofdstuk {3 if verg else 2} staat per punt wat er speelt.',
@@ -499,8 +501,8 @@ def ir_rapport(c: Ctx, b: dict) -> dict:
     try:
         basis = _nulmeting(c, soort, True)
     except ApiFout as e:
-        log.info('Nulmeting %s niet te lezen: %s', soort, e)
-        basis = None
+        log.info('Nulmeting %s niet te lezen: %s', soort, e)   # geen rapport maken dat zegt dat er geen nulmeting is
+        raise ApiFout(f'De nulmeting kon niet worden gelezen, dus het rapport kan nu niet vergelijken. Probeer het zo opnieuw. {str(e)[:150]}') from e
     uit = _maak(c, soort, nu, basis, False)
     uit['baseline'] = _kort(basis)
     return uit

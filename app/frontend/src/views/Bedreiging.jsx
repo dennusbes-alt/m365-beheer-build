@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { startTab } from '../store.jsx';
-import { CheckCircle2, Fish, KeyRound, Pencil, Plus, RefreshCw, RotateCw, ShieldAlert, Trash2, XCircle } from 'lucide-react';
+import { Ban, CheckCircle2, Fish, KeyRound, ListX, Pencil, Plus, RefreshCw, RotateCw, ShieldAlert, Trash2, XCircle } from 'lucide-react';
 import { act } from '../api.js';
+import Mislukt from '../Mislukt.jsx';
 import { Msg, ask, openModal } from '../overlays.jsx';
 import { useApp } from '../store.jsx';
+import { GeblokkeerdeAfzenders, ToestaanBlokkeren } from './M365Extra.jsx';
 import { Btn, Card, Check, Chip, Field, Loading, Tabs, dt } from '../ui.jsx';
 
 export default function Bedreiging() {
@@ -13,16 +15,16 @@ export default function Bedreiging() {
   return (
     <>
       <h2>Bedreigingsbeheer</h2>
-      <p className="sub">Anti-spam- en anti-phishingbeleid en DKIM-ondertekening per domein.</p>
-      <Tabs value={tab} onChange={setTab} scherm="bedreiging" tabs={[['spam', 'Anti-spam', ShieldAlert], ['phish', 'Anti-phishing', Fish], ['dkim', 'DKIM', KeyRound]]} />
-      {tab === 'dkim' ? <Dkim /> : <Beleid key={tab} kind={tab} />}
+      <p className="sub">Anti-spam- en anti-phishingbeleid, DKIM per domein, afzenders of webadressen toestaan en blokkeren, en eigen adressen die niet meer mogen versturen.</p>
+      <Tabs value={tab} onChange={setTab} scherm="bedreiging" tabs={[['spam', 'Anti-spam', ShieldAlert], ['phish', 'Anti-phishing', Fish], ['dkim', 'DKIM', KeyRound], ['lijst', 'Toestaan en blokkeren', ListX], ['afzenders', 'Geblokkeerde afzenders', Ban]]} />
+      {tab === 'dkim' ? <Dkim /> : tab === 'lijst' ? <ToestaanBlokkeren /> : tab === 'afzenders' ? <GeblokkeerdeAfzenders /> : <Beleid key={tab} kind={tab} />}
     </>
   );
 }
 
 // ---------------- Velddefinities ----------------
 const ACTIE_SPAM = [['MoveToJmf', 'Naar map Ongewenste e-mail'], ['Quarantine', 'Quarantaine'], ['AddXHeader', 'X-header toevoegen'],
-  ['ModifySubject', 'Onderwerp aanpassen'], ['Redirect', 'Omleiden'], ['Delete', 'Verwijderen']];
+  ['ModifySubject', 'Onderwerp aanpassen'], ['Delete', 'Verwijderen']];
 const AAN_UIT_TEST = [['Off', 'Uit'], ['On', 'Aan'], ['Test', 'Test']];
 const SPAM_GROEPEN = [
   ['Drempelwaarden', [
@@ -44,7 +46,7 @@ const SPAM_GROEPEN = [
   ]],
   ['Acties', [
     ['SpamAction', 'Spam', ACTIE_SPAM], ['HighConfidenceSpamAction', 'Spam met hoge zekerheid', ACTIE_SPAM],
-    ['PhishSpamAction', 'Phishing', ACTIE_SPAM], ['HighConfidencePhishAction', 'Phishing met hoge zekerheid', [['Quarantine', 'Quarantaine'], ['Redirect', 'Omleiden'], ['Delete', 'Verwijderen']]],
+    ['PhishSpamAction', 'Phishing', ACTIE_SPAM], ['HighConfidencePhishAction', 'Phishing met hoge zekerheid', [['Quarantine', 'Quarantaine']]],
     ['BulkSpamAction', 'Bulkmail', ACTIE_SPAM], ['ModifySubjectValue', 'Tekst voor onderwerp (bij "Onderwerp aanpassen")', 'text'],
     ['AddXHeaderValue', 'X-header (bij "X-header toevoegen")', 'text'], ['InlineSafetyTipsEnabled', 'Veiligheidstips tonen', 'bool'],
     ['SpamZapEnabled', 'Achteraf opschonen spam (ZAP)', 'bool'], ['PhishZapEnabled', 'Achteraf opschonen phishing (ZAP)', 'bool'],
@@ -54,10 +56,9 @@ const SPAM_GROEPEN = [
     ['BlockedSenders', 'Geblokkeerde afzenders', 'list'], ['BlockedSenderDomains', 'Geblokkeerde domeinen', 'list'],
   ]],
 ];
-const ACTIE_PHISH = [['MoveToJmf', 'Naar map Ongewenste e-mail'], ['Quarantine', 'Quarantaine'], ['Redirect', 'Omleiden'], ['Delete', 'Verwijderen'], ['NoAction', 'Geen actie']];
+const ACTIE_PHISH = [['MoveToJmf', 'Naar map Ongewenste e-mail'], ['Quarantine', 'Quarantaine'], ['Delete', 'Verwijderen'], ['NoAction', 'Geen actie']];
 const PHISH_GROEPEN = [
   ['Beveiligingsinstellingen', [
-    ['Enabled', 'Beleid actief', 'bool'],
     ['PhishThresholdLevel', 'Phishingdrempel', [['1', '1 - Standaard'], ['2', '2 - Agressief'], ['3', '3 - Agressiever'], ['4', '4 - Meest agressief']]],
     ['EnableSpoofIntelligence', 'Spoofing-intelligentie', 'bool'], ['HonorDmarcPolicy', 'DMARC-beleid van afzender volgen', 'bool'],
     ['EnableUnauthenticatedSender', 'Vraagteken bij niet-geverifieerde afzender', 'bool'], ['EnableViaTag', '"via"-label tonen', 'bool'],
@@ -98,8 +99,9 @@ function Veld({ def, waarde, zet }) {
 function BeleidBewerken({ kind, naam, close }) {
   const [d, setD] = useState(null);
   const [wijz, setWijz] = useState({});
-  useEffect(() => { act('threat.get', { kind, name: naam }).then((x) => setD(x || { props: {} })); }, [kind, naam]);
+  useEffect(() => { act('threat.get', { kind, name: naam }).then((x) => setD(x || { fout: true })); }, [kind, naam]);
   if (!d) return <Loading />;
+  if (d.fout) return <><h3>{naam}</h3><Mislukt wat="Dit beleid" /><div className="foot"><Btn onClick={() => close(null)}>Sluiten</Btn></div></>;
   const groepen = kind === 'spam' ? SPAM_GROEPEN : PHISH_GROEPEN;
   const waarde = (k) => (k in wijz ? wijz[k] : d.props[k]);
   const zet = (k, v) => setWijz({ ...wijz, [k]: v });
@@ -141,8 +143,9 @@ function NieuwBeleid({ kind, close }) {
 
 function Beleid({ kind }) {
   const [d, setD] = useState(null);
-  const laad = async () => { setD(null); const x = await act('threat.list', { kind }); setD(x ? x.policies : []); };
+  const laad = async () => { setD(null); const x = await act('threat.list', { kind }); setD(x ? x.policies : false); };
   useEffect(() => { laad(); }, [kind]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (d === false) return <Mislukt wat="Het beleid" opnieuw={laad} />;
   if (!d) return <Loading text="Beleid ophalen..." />;
   const bewerk = async (p) => {
     const w = await openModal((close) => <BeleidBewerken kind={kind} naam={p.name} close={close} />, { wide: true });
@@ -160,8 +163,8 @@ function Beleid({ kind }) {
         <tbody>{d.map((p) => (
           <tr key={p.name} className={p.preset ? '' : 'click'} onClick={() => !p.preset && bewerk(p)}>
             <td style={{ width: 80 }} onClick={(e) => e.stopPropagation()}>
-              {p.default ? <span className="hint">Laagst</span> : <input type="number" min={0} defaultValue={p.priority} style={{ width: 60 }}
-                onBlur={(e) => { if (String(e.target.value) !== String(p.priority)) act('threat.rule', { kind, rule: p.rule, priority: e.target.value }).then(laad); }} />}
+              {p.default ? <span className="hint">Laagst</span> : !p.rule || p.preset ? <span className="hint">-</span> : <input type="number" min={0} defaultValue={p.priority} style={{ width: 60 }}
+                onBlur={(e) => { const el = e.target; if (el.value !== '' && el.value !== String(p.priority)) act('threat.rule', { kind, rule: p.rule, priority: el.value }).then((r) => { if (r) laad(); else el.value = p.priority; }); }} />}
             </td>
             <td><b>{p.preset ? (p.name.startsWith('Strict') ? 'Strenge voorinstelling' : 'Standaardvoorinstelling') : p.name}</b>{p.default && <> <Chip k="mu">standaard</Chip></>}{p.preset && <> <Chip k="mu">Microsoft-voorinstelling</Chip></>}</td>
             <td style={{ fontSize: 12.5 }}>{p.default ? 'Iedereen (als geen ander beleid geldt)' : [...p.domains, ...p.users, ...p.groups].join(', ') || '-'}</td>
@@ -181,8 +184,9 @@ function Beleid({ kind }) {
 // ---------------- DKIM ----------------
 function Dkim() {
   const [d, setD] = useState(null);
-  const laad = async () => { const x = await act('dkim.list', {}); setD(x ? x.domains : []); };
+  const laad = async () => { const x = await act('dkim.list', {}); setD(x ? x.domains : false); };
   useEffect(() => { laad(); }, []);
+  if (d === false) return <Mislukt wat="De DKIM-status" opnieuw={() => { setD(null); laad(); }} />;
   if (!d) return <Loading text="Domeinen ophalen..." />;
   const open = async (dom) => { await openModal((close) => <DkimDomein domein={dom} close={close} />, { wide: true }); laad(); };
   return (
@@ -203,13 +207,13 @@ function Dkim() {
 
 function DkimDomein({ domein, close }) {
   const [d, setD] = useState(null);
-  const laad = async () => { const x = await act('dkim.get', { domain: domein }); setD(x || { configured: false }); };
+  const laad = async () => { const x = await act('dkim.get', { domain: domein }); setD(x || { fout: true }); };
   useEffect(() => { laad(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const doe = async (naam, body, msg) => { const x = await act(naam, { domain: domein, ...body }, { msg }); if (x) setD(x); };
   return (
     <>
       <h3>DKIM voor {domein}</h3>
-      {!d ? <Loading /> : !d.configured ? (
+      {!d ? <Loading /> : d.fout ? <Mislukt wat="De DKIM-status" opnieuw={() => { setD(null); laad(); }} /> : !d.configured ? (
         <>
           <p>DKIM is voor dit domein nog niet ingesteld. Instellen maakt de sleutels aan; daarna zet je twee CNAME-records in de DNS en schakel je DKIM in.</p>
           <Btn v="p" icon={KeyRound} onClick={() => doe('dkim.create', {}, 'DKIM instellen...')}>DKIM instellen</Btn>
@@ -232,7 +236,7 @@ function DkimDomein({ domein, close }) {
                     <td>{r.ok ? <CheckCircle2 size={17} color="var(--gr)" /> : <XCircle size={17} color="var(--rd)" />}</td>
                     <td style={{ fontFamily: 'ui-monospace, Menlo, Consolas, monospace', fontSize: 12.5 }}>{r.name}</td>
                     <td style={{ fontFamily: 'ui-monospace, Menlo, Consolas, monospace', fontSize: 12.5, wordBreak: 'break-all' }}>{r.value}</td>
-                    <td style={{ fontSize: 12.5, wordBreak: 'break-all' }}>{r.current || <span style={{ color: 'var(--rd)' }}>ontbreekt</span>}</td>
+                    <td style={{ fontSize: 12.5, wordBreak: 'break-all' }}>{r.current === '?' ? 'DNS niet op te vragen' : r.current || <span style={{ color: 'var(--rd)' }}>ontbreekt</span>}</td>
                   </tr>))}</tbody>
               </table>
               {d.records.some((r) => !r.ok) && <Msg kind="warn">Niet alle records staan goed. Zet ze bij de DNS-provider van het domein; daarna kan DKIM aan. DNS-wijzigingen kunnen even duren.</Msg>}

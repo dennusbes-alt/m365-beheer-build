@@ -71,7 +71,7 @@ def ar_set(c: Ctx, b: dict) -> dict:
                  EndTime=eind.astimezone().astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))
     c.x.run('Set-MailboxAutoReplyConfiguration', **p)
     c.L({'Enabled': f'Automatisch antwoord staat aan voor {mb}.', 'Disabled': f'Automatisch antwoord staat uit voor {mb}.',
-         'Scheduled': f"Automatisch antwoord gepland voor {mb} ({str(b['start'])[:16].replace('T', ' ')} tot {str(b['end'])[:16].replace('T', ' ')})."}[staat])
+         'Scheduled': f"Automatisch antwoord gepland voor {mb} ({str(b.get('start') or '')[:16].replace('T', ' ')} tot {str(b.get('end') or '')[:16].replace('T', ' ')})."}[staat])
     return {}
 
 
@@ -103,6 +103,11 @@ def fwd_get(c: Ctx, b: dict) -> dict:
     m = x.een('Get-Mailbox', Identity=str(b['mailbox'])) or {}
     smtp = re.sub(r'(?i)^smtp:', '', str(m.get('ForwardingSmtpAddress') or ''))
     intern = str(m.get('ForwardingAddress') or '')
+    if intern and '@' not in intern:   # Exchange geeft hier een naam; het scherm heeft het adres nodig (ook om het weer op te slaan)
+        try:
+            intern = str((x.een('Get-Recipient', Identity=intern) or {}).get('PrimarySmtpAddress') or intern)
+        except ApiFout:
+            pass
     try:
         modus = str((x.een('Get-HostedOutboundSpamFilterPolicy', Identity='Default') or {}).get('AutoForwardingMode') or '')
     except ApiFout:
@@ -119,6 +124,7 @@ def fwd_set(c: Ctx, b: dict) -> dict:
     if not b.get('on'):
         c.x.run('Set-Mailbox', Identity=mb, ForwardingSmtpAddress=NULL, ForwardingAddress=NULL, DeliverToMailboxAndForward=False)
         c.L(f'Doorsturen uitgezet voor {mb}.')
+        c.t.weg('compliance-gebruikers')
         return {}
     naar = str(b.get('to') or '').strip()
     if not re.fullmatch(r'[^@\s]+@[^@\s]+\.[A-Za-z]{2,}', naar):

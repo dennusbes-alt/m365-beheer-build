@@ -76,7 +76,7 @@ function ServiceCall({ t, close }) {
     const x = await act('sc.nieuw', { ticketId: t.id, who: v.who, ...body, invite: wg.invite, teams: wg.teams, address: wg.address }, { msg: 'Service call inplannen...' });
     if (x) {
       toast(`Service call ingepland${x.calendar ? ' en in de agenda gezet' : ''}${x.invited ? `; ${x.invited} genodigde(n) krijgen een uitnodiging` : ''}${x.planned ? '; ticket staat op Gepland' : ''}.`, 'g');
-      if (x.calendarError) toast(`Niet in de agenda: ${x.calendarError}`, 'e');
+      if (x.calendarError) toast(`Niet in de agenda: ${x.calendarError}`, 'e');   // x.warning (medewerker niet gekoppeld) komt als rode melding uit de backend
       setV({ ...v, description: '' }); setGewijzigd(true); laad();
     }
   };
@@ -112,7 +112,7 @@ function ServiceCall({ t, close }) {
             <option value="" disabled>Kies de collega</option>
             {o.people.map((p) => <option key={p.key} value={p.key}>{p.name}{p.mail ? '' : ' (geen agenda)'}</option>)}
           </select>
-          {gekozen && <div className="hint">Agenda: {gekozen.mail || 'onbekend, stel het in bij Servicedesk > Instellingen > Agenda'}</div>}
+          {gekozen && <div className="hint">Agenda: {gekozen.mail || 'onbekend, stel het in bij Beheer > Instellingen > Agenda'}</div>}
         </>}
         <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
           <div><label className="f">Datum</label><input type="date" value={v.datum} onChange={z('datum')} style={{ width: 160 }} /></div>
@@ -134,7 +134,7 @@ function ServiceCall({ t, close }) {
     </>);
 }
 
-// Servicedesk > Instellingen (app-beheerder): in welke agenda komt wie (gedeelde resource met een rol per collega)
+// Beheer > Instellingen (app-beheerder): in welke agenda komt wie (gedeelde resource met een rol per collega)
 export function AgendaKoppeling() {
   const [d, setD] = useState(null);
   const [mail, setMail] = useState({});

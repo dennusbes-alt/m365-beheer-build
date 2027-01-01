@@ -36,6 +36,8 @@ log = logging.getLogger('m365beheer')
 RELAY = 'https://m365admin.justsecure.nl/console/relay.php'
 NAAM = re.compile(r'^\s*justdata\s*console\s*$', re.I)
 WACHT_START = 600      # zo lang mag Datto over het starten van de job doen
+JOB_EERST, JOB_TUSSEN = 30, 30   # tijdens het wachten kijken of de Datto-job al klaar of mislukt is (sec na de start, sec ertussen)
+SERVER = 'het doorgeefluik (de server van Justdata waar de console over loopt)'
 _S: dict[str, dict] = {}
 _lk = threading.RLock()
 _COMP: dict = {}
@@ -125,11 +127,13 @@ def _aanmelden(s: dict, hd: str) -> None:
     try:
         r = s['http'].post(s['relay'], data=data.encode(), headers={'Content-Type': 'application/json', 'X-Handtekening': _teken(g, data)}, timeout=20)
     except requests.RequestException as e:
-        raise ApiFout(f'Het doorgeefluik is niet bereikbaar ({type(e).__name__}).') from None
+        raise ApiFout(f'{SERVER[:1].upper()}{SERVER[1:]} is niet bereikbaar ({type(e).__name__}). Er is niets op de computer gestart. '
+                      'Werkt internet hier wel? Dan ligt het aan die server, niet aan de computer van de klant.') from None
     if r.status_code == 429:
         raise ApiFout('Er zijn nu te veel consoles open. Sluit er eerst een.')
     if r.status_code != 200:
-        raise ApiFout('Het doorgeefluik staat nog niet online.' if r.status_code == 404 else f'Het doorgeefluik weigert de sessie (HTTP {r.status_code}).')
+        raise ApiFout(f'{SERVER[:1].upper()}{SERVER[1:]} ' + ('geeft de pagina voor de console niet (HTTP 404)' if r.status_code == 404 else f'weigert de sessie (HTTP {r.status_code})')
+                      + '. Er is niets op de computer gestart; het ligt niet aan de computer van de klant.')
 
 
 def component(vers: bool = False) -> dict | None:
@@ -213,14 +217,49 @@ def _einde(s: dict, reden: str) -> None:
     s['verslag'].start()
 
 
+def _job_einde(s: dict) -> str:
+    """Tijdens het wachten: is de Datto-job al klaar zonder dat de computer zich meldde? Dan de oorzaak, anders '' (nog wachten)."""
+    from .h_omgevingen import _resultaat
+    if not s.get('job'):
+        return ''
+    try:
+        r = _resultaat(s['job'], s['uid'])
+    except ApiFout:   # Datto RMM nu niet te bereiken: gewoon blijven wachten
+        return ''
+    if r.get('status') == 'expired':
+        return 'de Datto-job is verlopen: de computer was niet online'
+    if r.get('ok') is None and r.get('status') not in ('completed', 'failed'):
+        return ''
+    m = re.search(r'FOUT:\s*([^\r\n]{1,200})', r.get('output') or '')
+    if m and 'doorgeefluik' not in m[1]:
+        return f'het component kon op de computer niet starten: {m[1].strip()}'
+    code = re.search(r'HTTP (\d+)', m[1]) if m else None
+    if code and code[1] != '0':
+        return f'de computer bereikte {SERVER}, maar die weigerde de verbinding (HTTP {code[1]}). Het ligt niet aan de computer van de klant'
+    if m or r.get('ok') is not False:
+        return (f'Datto heeft het component op de computer uitgevoerd, maar de computer kreeg geen verbinding met {SERVER}. Meestal houdt de firewall, '
+                'een webfilter of de beveiliging bij de klant dat tegen')
+    return 'de Datto-job is mislukt voordat de computer zich meldde; de uitvoer staat in Datto RMM bij de job'
+
+
 def _lus(s: dict) -> None:
-    n, fout = 0, 0
+    n, fout, kijk = 0, 0, s['begin'] + JOB_EERST
     while s['stand'] != 'klaar':
         nu = time.time()
         if nu - s['gezien'] > 60:   # het venster vraagt niets meer (app vastgelopen, venster weg)
             return _sluit(s, 'het venster is gesloten')
         if s['stand'] == 'wacht' and nu - s['begin'] > WACHT_START:
             return _einde(s, 'de computer heeft de job niet binnen 10 minuten gestart (offline of bezig met een andere job)')
+        if s['stand'] == 'wacht' and fout:
+            kijk = max(kijk, nu + 5)   # eerst moet het doorgeefluik hier weer antwoorden: de computer kan zich al gemeld hebben
+        if s['stand'] == 'wacht' and nu >= kijk:
+            kijk = time.time() + JOB_TUSSEN
+            reden = _job_einde(s)
+            if reden and s.get('jobklaar'):   # twee keer achter elkaar: er kon nog een bericht van de computer onderweg zijn
+                return _einde(s, reden)
+            s['jobklaar'] = bool(reden)
+            if reden:
+                kijk = time.time() + 5
         if s['stand'] == 'open' and nu - s['gestuurd'] > 20:
             try:
                 _stuur(s, {'t': 'ping'})
@@ -259,7 +298,7 @@ def _lus(s: dict) -> None:
         except (requests.RequestException, OSError):
             fout += 1
             if fout > 12:
-                return _einde(s, 'het doorgeefluik is niet bereikbaar')
+                return _einde(s, f'{SERVER} is niet meer bereikbaar vanaf deze pc. Controleer de internetverbinding hier; aan de computer van de klant ligt het niet')
             time.sleep(min(5, 0.5 * fout))
         except Exception as e:  # noqa: BLE001 - alles wat niet klopt: meteen stoppen
             return _einde(s, str(e) if isinstance(e, ApiFout) else 'een bericht klopte niet (beveiliging); de sessie is gestopt')
@@ -341,7 +380,7 @@ def con_script(c: Ctx, b: dict) -> dict:
 
 @api('con.start')
 def con_start(c: Ctx, b: dict) -> dict:
-    """{uid, name, shell: 'ps'|'cmd', ticketId, ticketNumber, company} of {noTicket: true} (directie)."""
+    """{uid, name, shell: 'ps'|'cmd', ticketId, ticketNumber, company} of {noTicket: true} (iedereen; staat in het logboek)."""
     from . import h_autotask as A
     from .h_omgevingen import _quickjob
     _zet_auth(c)
@@ -349,8 +388,8 @@ def con_start(c: Ctx, b: dict) -> dict:
     uid = str(b.get('uid') or '')
     if not uid:
         raise ApiFout('Kies de computer.')
-    if not b.get('ticketId') and not is_directie(c.staat):
-        raise ApiFout('Kies eerst het ticket waar je aan werkt. Zonder ticket mag alleen de directie.')
+    if not b.get('ticketId') and not b.get('noTicket'):
+        raise ApiFout('Kies eerst het ticket waar je aan werkt, of kies Zonder ticket.')
     with _lk:
         if sum(1 for s in _S.values() if s['stand'] != 'klaar') >= 4:
             raise ApiFout('Je hebt al vier consoles open. Sluit er eerst een.')
@@ -385,7 +424,7 @@ def con_start(c: Ctx, b: dict) -> dict:
     s['job'] = job.get('uid')
     _S[s['id']] = s
     threading.Thread(target=_lus, args=(s,), daemon=True, name='console').start()
-    c.L(f"Console gestart op {s['device']}" + (f" voor ticket {s['ticketNumber']}." if s['ticketId'] else ' zonder ticket (directie).'))
+    c.L(f"Console gestart op {s['device']}" + (f" voor ticket {s['ticketNumber']}." if s['ticketId'] else ' zonder ticket.'))
     return {'id': s['id'], 'ticketId': s['ticketId']}
 
 
@@ -414,6 +453,8 @@ def con_invoer(c: Ctx, b: dict) -> dict:
     tekst = str(b.get('text') or '').replace('\x00', '')
     if len(tekst) > 60000:
         raise ApiFout('De opdracht is te lang (maximaal 60.000 tekens).')
+    if s['stand'] != 'open':   # niet verstuurd: dan ook niet als 'uitgevoerd' in het verslag op het ticket
+        raise ApiFout('De console is niet (meer) verbonden.')
     if b.get('open'):
         _stuur(s, {'t': 'run', 's': 'cmd', 'x': '', 'start': True})
         return {}

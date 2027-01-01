@@ -9,7 +9,7 @@ from . import common as C
 from . import klussen
 from .clients import ApiFout, parallel
 from .context import Ctx, api
-from .h_gebruikers import user_create
+from .h_gebruikers import user_create, wachtwoord_zetten
 
 log = logging.getLogger('m365beheer')
 
@@ -37,8 +37,8 @@ def user_template(c: Ctx, b: dict) -> dict:
         if isinstance(r[k], Exception):
             raise r[k]
     u = r['u']
-    direct = sorted({s['skuId'] for s in u.get('licenseAssignmentStates') or [] if not s.get('assignedByGroup')}) \
-        or [x['skuId'] for x in u.get('assignedLicenses') or []]
+    staten = u.get('licenseAssignmentStates') or []   # licenties via een groep komen mee met de groep: niet ook nog rechtstreeks toewijzen
+    direct = sorted({s['skuId'] for s in staten if not s.get('assignedByGroup')}) if staten else [x['skuId'] for x in u.get('assignedLicenses') or []]
     groepen = [g for g in r['groepen'] if g['id'] in r['lid'] and g['edit']]
     gedeeld = []
     if c.exo_ok:
@@ -118,7 +118,10 @@ def bulk_license(c: Ctx, b: dict) -> dict:
             weg = [s for s in weg if s in direct]
         erbij = [a for a in add if a['skuId'] not in heeft]
         if weg:
-            sub.g.post(f'/users/{uid}/assignLicense', {'addLicenses': [], 'removeLicenses': weg})
+            try:
+                sub.g.post(f'/users/{uid}/assignLicense', {'addLicenses': [], 'removeLicenses': weg})
+            except ApiFout as e:
+                raise C.uitleg_licentie(e) from e
         problemen: list[str] = []
         toegevoegd = 0
         for a in erbij:   # M9: per licentie, zodat een licentie zonder vrije plek de andere niet tegenhoudt
@@ -126,7 +129,7 @@ def bulk_license(c: Ctx, b: dict) -> dict:
                 sub.g.post(f'/users/{uid}/assignLicense', {'addLicenses': [a], 'removeLicenses': []})
                 toegevoegd += 1
             except ApiFout as e:
-                problemen.append(f"{namen.get(a['skuId'], a['skuId'])}: {e}")
+                problemen.append(f"{namen.get(a['skuId'], a['skuId'])}: {C.uitleg_licentie(e)}")
         if problemen and not toegevoegd and not weg:
             raise ApiFout('; '.join(problemen))
         uit = {'added': toegevoegd, 'removed': len(weg)}
@@ -152,7 +155,7 @@ def bulk_password(c: Ctx, b: dict) -> dict:
 
     def een(sub: Ctx, uid: str) -> dict:
         ww = vast or wachtwoord()
-        sub.g.patch(f'/users/{uid}', {'passwordProfile': {'password': ww, 'forceChangePasswordNextSignIn': forceer}})
+        wachtwoord_zetten(sub.g, uid, {'passwordProfile': {'password': ww, 'forceChangePasswordNextSignIn': forceer}})
         if b.get('revoke'):
             C.intrekken(sub, uid)
         return {'upn': alle.get(uid, {}).get('upn', uid), 'password': ww}

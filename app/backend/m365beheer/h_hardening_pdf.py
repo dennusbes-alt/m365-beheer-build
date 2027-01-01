@@ -21,6 +21,10 @@ STAND = {'ok': 'In orde', 'rapport': 'Alleen rapporteren', 'afwijking': 'Nog inr
 RANG = {'afwijking': 0, 'rapport': 1, 'onbekend': 2, 'lic': 3, 'ok': 4}
 
 
+def _pct(score) -> str:
+    return '-' if score is None else f'{score}%'
+
+
 def _datum(iso: str | None) -> str:
     from .h_rapport import _nl_datum
     try:
@@ -211,6 +215,8 @@ class Doc:
         p.ln(2)
 
     def scorekleur(self, s):
+        if s is None:   # niets te meten
+            return self.K['grijs']
         return self.K['groen'] if s >= 85 else self.K['oranje'] if s >= 60 else self.K['rood']
 
     def aftekenen(self, regels: list[str]):
@@ -354,12 +360,12 @@ def nulmeting(klant: str, m: dict, v: dict, topics: list[str], door: str) -> byt
     d.p.ln(3)
     alle = [x for _t, x in _uniek([(t, x) for t in m['topics'] for x in t['r']])]
     open_ = [x for x in alle if x['s'] in ('afwijking', 'rapport')]
-    d.tegels([('Score', f"{m['score']}%", d.scorekleur(m['score']), 'gewogen, zonder niet-meetbare punten'),
+    d.tegels([('Score', _pct(m['score']), d.scorekleur(m['score']), 'gewogen, zonder niet-meetbare punten'),
               ('Onderwerpen in orde', f"{sum(t['s'] == 'ok' for t in m['topics'])} van {len(m['topics'])}", K['navy'], ''),
               ('Punten nog in te richten', len(open_), K['groen'] if not open_ else K['oranje'], '')])
     d.tabel(['Kerncijfer', 'Waarde'], [[k, val] for k, val in m['kpi']], [d.W - 60, 60])
     d.kop('Stand per onderwerp', 12, voor=2)
-    d.tabel(['Onderwerp', 'Score', 'Stand'], [[t['t'], '-' if t['s'] in ('onbekend', 'lic') else f"{t['score']}%", STAND.get(t['s'], t['s'])] for t in m['topics']],
+    d.tabel(['Onderwerp', 'Score', 'Stand'], [[t['t'], '-' if t['s'] in ('onbekend', 'lic') else _pct(t['score']), STAND.get(t['s'], t['s'])] for t in m['topics']],
             [d.W - 70, 25, 45])
     d.hoofdstuk('Wat nog ingericht moet worden', True)
     if not open_:
@@ -397,7 +403,7 @@ def ontwerp(soort: str, klant: str, topics: list[str], v: dict, nul: dict | None
                 f"app aanmaakt, beginnen met '{HR.VOOR}'.")
     d.p.ln(2)
     if nul:
-        d.tekst(f"Uitgangspunt is de nulmeting van {_datum(nul.get('at'))} (score {nul.get('score')}%).", 9.5, K['grijs'])
+        d.tekst(f"Uitgangspunt is de nulmeting van {_datum(nul.get('at'))} (score {_pct(nul.get('score'))}).", 9.5, K['grijs'])
     d.kop('Uitgangspunten', 12, voor=3)
     for t in ['Voorwaardelijke toegang wordt eerst neergezet als "alleen rapporteren" en pas na controle van de aanmeldingen aangezet.',
               'Er is altijd een noodaccount dat buiten voorwaardelijke toegang valt, zodat niemand buitengesloten raakt.',
@@ -474,7 +480,7 @@ def oplevering(klant: str, m: dict, v: dict, topics: list[str], st: dict, door: 
     d.tekst('Justdata heeft de tenanthardening van uw Microsoft 365-omgeving uitgevoerd volgens het functioneel en technisch ontwerp. Dit '
             'document legt vast wat er is ingericht, welke keuzes zijn gemaakt, welke stappen handmatig zijn uitgevoerd en wat er eventueel nog openstaat.')
     d.p.ln(3)
-    d.tegels([('Score eindmeting', f"{m['score']}%", d.scorekleur(m['score']), f"nulmeting {nul['score']}%" if nul else ''),
+    d.tegels([('Score eindmeting', _pct(m['score']), d.scorekleur(m['score']), f"nulmeting {_pct(nul.get('score'))}" if nul else ''),
               ('Instellingen in orde', f"{sum(x['s'] == 'ok' for x in alle)} van {sum(x['s'] not in ('onbekend', 'lic') for x in alle)}", K['navy'], ''),
               ('Handmatige stappen', f"{sum(bool(h.get('done')) for h in hand)} van {len(hand)}", K['groen'] if all(h.get('done') for h in hand) else K['oranje'], 'afgevinkt')])
     docs = st.get('docs') or {}
@@ -531,7 +537,7 @@ def oplevering(klant: str, m: dict, v: dict, topics: list[str], st: dict, door: 
 def eindrapport(klant: str, m: dict, verg: dict, v: dict, topics: list[str], st: dict, door: str) -> bytes:
     d = Doc('Eindrapport', klant)
     K = d.K
-    heeft_nul = verg.get('scoreWas') is not None
+    heeft_nul = bool(verg.get('at'))
     d.voorblad([('Nulmeting', _datum(verg.get('at')) if heeft_nul else 'niet vastgelegd'), ('Eindmeting', _datum(m['at'])),
                 ('Onderwerpen', str(len(m['topics']))), ('Opgesteld door', f'Justdata{" (" + door + ")" if door else ""}')])
     d.hoofdstuk('Samenvatting', True)
@@ -542,9 +548,11 @@ def eindrapport(klant: str, m: dict, verg: dict, v: dict, topics: list[str], st:
     d.p.ln(3)
     sub = ''
     if heeft_nul:
-        dv = m['score'] - int(verg['scoreWas'])
-        sub = f"was {verg['scoreWas']}% ({'+' if dv >= 0 else ''}{dv})"
-    d.tegels([('Score', f"{m['score']}%", d.scorekleur(m['score']), sub),
+        sub = f"was {_pct(verg['scoreWas'])}"
+        if m['score'] is not None and verg['scoreWas'] is not None:
+            dv = m['score'] - int(verg['scoreWas'])
+            sub += f" ({'+' if dv >= 0 else ''}{dv})"
+    d.tegels([('Score', _pct(m['score']), d.scorekleur(m['score']), sub),
               ('Verbeterd', len(verg['better']), K['groen'] if verg['better'] else K['grijs'], 'punten sinds de nulmeting'),
               ('Achteruit', len(verg['worse']), K['rood'] if verg['worse'] else K['groen'], ''),
               ('Nog open', len(verg['open']), K['oranje'] if verg['open'] else K['groen'], '')])
@@ -561,7 +569,7 @@ def eindrapport(klant: str, m: dict, verg: dict, v: dict, topics: list[str], st:
         d.tabel(['Kerncijfer', 'Waarde'], [[k, x] for k, x in m['kpi']], [d.W - 60, 60])
     d.hoofdstuk('Resultaat per onderwerp', True)
     d.tabel(['Onderwerp', 'Nulmeting', 'Nu', 'Score'], [[x['t'], STAND.get(x['was'], '-') if x['was'] else '-', STAND.get(x['s'], x['s']),
-                                                     (f"{x['scoreWas']}% > {x['score']}%" if x.get('scoreWas') is not None else f"{x['score']}%")]
+                                                     (f"{_pct(x['scoreWas'])} > {_pct(x['score'])}" if x.get('scoreWas') is not None else _pct(x['score']))]
                                                     for x in verg['topics']], [d.W - 105, 35, 35, 35])
     d.kop('Verbeterd', 12, K['groen'], 2)
     if not verg['better']:

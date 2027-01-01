@@ -147,7 +147,7 @@ export default function Zoeken({ schermen, functies = [], klanten, klant, justda
         sub: [x.number, x.company, x.status].filter(Boolean).join(' · '), run: () => naarProject(x.id) }))]);
     }
     if (justdata && ['alles', 'orders'].includes(filter) && at.orders?.length) {
-      uit.push(['orders', 'Bestellingen', at.orders.filter((x) => at.q === z || past(z, x.what, x.ticketNumber, x.company, x.track)).map((x) => ({ key: 'o' + x.id, icon: PackagePlus, label: x.what, ts: x.ts, open: x.status !== 'binnen',
+      uit.push(['orders', 'Bestellingen', at.orders.filter((x) => at.q === z || past(z, x.what, x.ticketNumber, x.company, x.track)).map((x) => ({ key: 'o' + x.id, icon: PackagePlus, label: x.what, ts: x.ts, open: ['open', 'besteld'].includes(x.status),
         sub: [x.statusLabel, x.ticketNumber && `ticket ${x.ticketNumber}`, x.company, x.track && `track & trace ${x.track}`].filter(Boolean).join(' · '),
         run: x.ticketId ? () => openTicket(x.ticketId) : naarVoorraad }))]);
     }

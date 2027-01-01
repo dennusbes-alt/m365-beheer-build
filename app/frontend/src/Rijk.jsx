@@ -2,7 +2,7 @@
 // een kopband in navy met kerncijfers, klikbare tegels als filter en een plakkende bulkbalk.
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, ChevronDown, CircleHelp, ListTodo } from 'lucide-react';
-import { Btn, cx } from './ui.jsx';
+import { Btn, cx, menuInBeeld } from './ui.jsx';
 
 export function Hero({ icon: I, titel, sub, acties, children }) {
   return (
@@ -81,7 +81,7 @@ function KsMenu({ items, label }) {
     <span className="ks-menu" ref={ref}>
       <button type="button" className="ks-pijl" aria-haspopup="menu" aria-expanded={open} aria-label={label} title={label} onClick={() => setOpen(!open)}><ChevronDown size={14} /></button>
       {open && (
-        <div className="meer-menu ks-menu-lijst" role="menu">
+        <div ref={menuInBeeld} className="meer-menu ks-menu-lijst" role="menu">
           {items.map((m, i) => (
             <button key={i} type="button" role="menuitem" title={m.title} onClick={() => { setOpen(false); m.onClick?.(); }}>
               <span><b>{m.label}</b>{m.sub && <small>{m.sub}</small>}</span></button>))}

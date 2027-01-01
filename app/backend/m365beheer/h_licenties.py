@@ -150,11 +150,22 @@ def _stand(vers: bool = False) -> list:
         return []
 
 
-def _bewaar(lijst: list) -> None:
+def _opschonen(lijst: list) -> None:
     # afgeronde aanvragen ruim een jaar bewaren: meldingen, terugzoeken en het overzicht 'Wijzigingen per maand'
     grens = datetime.now().timestamp() - 400 * 86400
-    lijst = [x for x in lijst if x.get('status') != 'afgerond' or (x.get('doneTs') or 0) > grens]
-    GEDEELD.schrijf_raw('licentie-aanvragen', json.dumps(lijst))
+    lijst[:] = [x for x in lijst if x.get('status') != 'afgerond' or (x.get('doneTs') or 0) > grens]
+
+
+def _wijzig(fn):
+    """De gedeelde aanvragen vers lezen, met fn(lijst) aanpassen en wegschrijven; een wijziging van een collega op hetzelfde moment blijft staan."""
+    from .h_afwijkingen import muteer
+
+    def doe(lijst: list):
+        uit = fn(lijst)
+        _opschonen(lijst)
+        return uit
+    with _lock:
+        return muteer('licentie-aanvragen', doe, list)
 
 
 def _mail(c: Ctx) -> str:
@@ -252,11 +263,8 @@ def lic_aanvragen(c: Ctx, b: dict) -> dict:
             o['until'] = opzegbaar(str(ab.get('term') or o.get('term') or ''), str(ab.get('end') or ''))   # ook voor het overzicht en Ready to Invoice
     nu_ = b.get('newUser')
     if isinstance(nu_, dict) and (nu_.get('given') or nu_.get('sur')):   # nieuwe medewerker: na het bestellen verder met aanmaken
-        o['newUser'] = {k: str(nu_.get(k) or '')[:100] for k in ('given', 'sur', 'title', 'mobile')} | {'server': bool(nu_.get('server')), 'm365': bool(nu_.get('m365', True))}
-    with _lock:
-        lijst = _stand(True)
-        lijst.append(o)
-        _bewaar(lijst)
+        o['newUser'] = {k: str(nu_.get(k) or '')[:100] for k in ('given', 'sur', 'title', 'mobile', 'dept', 'phone')} | {'server': bool(nu_.get('server')), 'm365': bool(nu_.get('m365', True))}
+    _wijzig(lambda lijst: lijst.append(o))
     titel, tekst = wijziging_tekst(o, 'aangevraagd', ik['name'])
     wacht_fout = ''
     if o['ticketId'] and not o.get('atClose'):
@@ -441,11 +449,7 @@ def voor_tickets() -> dict:
 def lic_gebruiker_klaar(c: Ctx, b: dict) -> dict:
     """{id}: de nieuwe gebruiker na de bestelling is aangemaakt (de knop 'Gebruiker aanmaken' verdwijnt)."""
     _zet_auth(c)
-    with _lock:
-        lijst = _stand(True)
-        o = _zoek(lijst, str(b.get('id')))
-        o['userCreated'] = True
-        _bewaar(lijst)
+    _wijzig(lambda lijst: _zoek(lijst, str(b.get('id'))).update(userCreated=True))
     return {}
 
 
@@ -463,15 +467,17 @@ def lic_oppakken(c: Ctx, b: dict) -> dict:
     _eis(c)
     at = A._at()
     ik = A._ik(at)
-    with _lock:
-        lijst = _stand(True)
+    mail = _mail(c)
+
+    def pak(lijst: list) -> dict:
         o = _zoek(lijst, str(b.get('id')))
         if o['status'] == 'afgerond':
             raise ApiFout('Deze aanvraag is al afgerond.')
-        if o['status'] == 'opgepakt' and o.get('pickedMail') != _mail(c) and not b.get('force'):
-            raise ApiFout(f"{o.get('pickedBy')} heeft deze aanvraag al opgepakt.")
-        o.update(status='opgepakt', pickedBy=ik['name'], pickedMail=_mail(c), pickedAt=datetime.now().strftime('%Y-%m-%d %H:%M'))
-        _bewaar(lijst)
+        if o['status'] == 'opgepakt' and o.get('pickedMail') != mail and not b.get('force'):
+            raise ApiFout(f"{o.get('pickedBy') or 'Een collega'} heeft deze aanvraag al opgepakt.")
+        o.update(status='opgepakt', pickedBy=ik['name'], pickedMail=mail, pickedAt=datetime.now().strftime('%Y-%m-%d %H:%M'))
+        return o
+    o = _wijzig(pak)
     if o.get('ticketId'):
         try:
             titel, tekst = wijziging_tekst(o, 'opgepakt', ik['name'])
@@ -649,7 +655,10 @@ def contract_aanpassen(at, cid: int, soort: str, item: int, qty: int, prijs_vast
     prijs, naam_item = it.get('unitPrice'), str(it.get('name') or item)
     if prijs_vast not in (None, ''):   # afwijkende prijs voor deze klant
         prijs = float(prijs_vast)
-    bestaat = at.query(ent, [{'op': 'eq', 'field': 'contractID', 'value': cid}, {'op': 'eq', 'field': veld, 'value': item}], ['id'], 1)
+    bestaat = at.query(ent, [{'op': 'eq', 'field': 'contractID', 'value': cid}, {'op': 'eq', 'field': veld, 'value': item}], None, 1)
+    if bestaat and prijs_vast in (None, ''):   # alleen het aantal wijzigt: de (oude of afgesproken) prijs van deze klant blijft staan
+        op = bestaat[0].get('adjustedPrice') if bestaat[0].get('adjustedPrice') is not None else bestaat[0].get('unitPrice')
+        prijs = op if op is not None else prijs
     wijziging = qty
     if not bestaat:
         if qty < 0:
@@ -667,13 +676,25 @@ def contract_aanpassen(at, cid: int, soort: str, item: int, qty: int, prijs_vast
     return wat
 
 
-def _afronden_contract(at, b: dict, o: dict) -> tuple[str, int, str]:
-    """Het contractdeel van lic.afronden: geeft (regel voor de notitie, aantal, soort)."""
+def _prijs_op_contract(at, cid: int, soort: str, item: int) -> float | None:
+    """Prijs per eenheid zoals die nu op de contractregel staat, in de periode van de dienst zelf (jaar-jaar = per jaar). None = staat er niet op."""
+    ent, veld = ('ContractServiceBundles', 'serviceBundleID') if soort == 'bundle' else ('ContractServices', 'serviceID')
+    r = at.query(ent, [{'op': 'eq', 'field': 'contractID', 'value': int(cid)}, {'op': 'eq', 'field': veld, 'value': int(item)}], None, 1)
+    if not r:
+        return None
+    return r[0].get('adjustedPrice') if r[0].get('adjustedPrice') is not None else r[0].get('unitPrice')
+
+
+def _afronden_contract(at, b: dict, o: dict) -> tuple[str, int, str, int, list[dict]]:
+    """Het contractdeel van lic.afronden: geeft (regel voor de notitie, aantal, soort, aantal gelukt, wat niet lukte).
+    De prijs bepaalt de app hier zelf: staat de regel er al, dan de prijs die erop staat; anders de offerteprijs of de prijs van de dienst.
+    Wat het scherm als prijs toont (omgerekend per maand) gaat nooit naar Autotask: een jaar-jaar-dienst heeft een jaarprijs."""
     qty = int(b.get('qty') or o['qty'])
     soort = str(b.get('kind') or 'service')
     regel = ''
     if o.get('pax8Contract') and not b.get('forceContract'):   # v2.122.5: bij het bestellen in Pax8 al op het contract gezet
-        return o['pax8Contract'] + ' (bij het bestellen in Pax8)', qty, 'none'
+        return o['pax8Contract'] + ' (bij het bestellen in Pax8)', qty, 'none', 0, []
+    gelukt, mislukt = 0, []
     if b.get('items') is not None:   # licentie (dienst) en/of pakket (bundle) en Kaseya, elk met eigen aantal
         soort = 'none'
         if not b.get('contractId') and b['items']:
@@ -692,35 +713,48 @@ def _afronden_contract(at, b: dict, o: dict) -> tuple[str, int, str]:
             if not n:
                 continue
             k = 'bundle' if x.get('kind') == 'bundle' else 'service'
-            prijs_vast = None
-            if x.get('kind') == 'ipone':   # telefonie: IPOne-dienst (aangemaakt als hij er nog niet is), prijs 0 op het contract
-                from .h_ipone import dienst_voor
-                item, prijs_vast = dienst_voor(at, str(x.get('key') or o.get('iponeKey') or '')), 0
-            elif x.get('newService'):
-                ns = x['newService']
-                item = _nieuwe_dienst(at, str(ns.get('name') or '').strip()[:150], float(ns.get('price') or 0), float(ns.get('cost') or 0))
-            elif x.get('itemId'):
-                item = int(x['itemId'])
-                if o.get('offerPrice') is not None and o.get('serviceId') and int(o['serviceId']) == item and k == 'service' and x.get('price') in (None, ''):
-                    prijs_vast = o['offerPrice']   # v2.118: prijs zoals in de offerte die de klant accepteerde
-                elif x.get('price') not in (None, ''):
-                    prijs_vast = float(x['price'])
-            else:
+            if x.get('kind') != 'ipone' and not x.get('newService') and not x.get('itemId'):
                 continue
-            naam_item = (at.req('GET', f"{'ServiceBundles' if k == 'bundle' else 'Services'}/{item}").get('item') or {}).get('name') or str(item)
+            naam_item, offerte = str(x.get('name') or 'dienst'), None
+
+            def prijs_voor(cid):
+                if x.get('kind') == 'ipone':
+                    return 0   # telefonie: prijs 0 op het contract
+                nu = _prijs_op_contract(at, cid, k, item)   # noqa: B023 - direct aangeroepen
+                return nu if nu is not None else offerte   # noqa: B023
             try:
-                wat = contract_aanpassen(at, int(b['contractId']), k, item, n, prijs_vast)
-                regels.append(f"{n:+d} {naam_item} ({wat}{', prijs 0: telefonie wordt buiten Autotask gefactureerd' if prijs_vast == 0 else ''})")
+                if x.get('kind') == 'ipone':   # telefonie: IPOne-dienst (aangemaakt als hij er nog niet is)
+                    from .h_ipone import dienst_voor
+                    item = dienst_voor(at, str(x.get('key') or o.get('iponeKey') or ''))
+                elif x.get('newService'):
+                    ns = x['newService']
+                    item = _nieuwe_dienst(at, str(ns.get('name') or '').strip()[:150], float(ns.get('price') or 0), float(ns.get('cost') or 0))
+                    x = {**x, 'newService': None, 'itemId': item}   # bij een volgende poging deze dienst gebruiken, niet nog een aanmaken
+                else:
+                    item = int(x['itemId'])
+                    if o.get('offerPrice') is not None and o.get('serviceId') and int(o['serviceId']) == item and k == 'service':
+                        offerte = o['offerPrice']   # v2.118: prijs zoals in de offerte die de klant accepteerde (nieuwe regel)
+                naam_item = (at.req('GET', f"{'ServiceBundles' if k == 'bundle' else 'Services'}/{item}").get('item') or {}).get('name') or str(item)
+                op = ''
+                try:
+                    prijs_vast = prijs_voor(int(b['contractId']))
+                    wat = contract_aanpassen(at, int(b['contractId']), k, item, n, prijs_vast)
+                except ApiFout as e:
+                    from .h_autotask import MogelijkVerwerkt
+                    if not (is_tm and k == 'service') or isinstance(e, MogelijkVerwerkt):   # geen antwoord: kan al gelukt zijn
+                        raise
+                    # Autotask staat diensten niet toe op een T&M-contract: naar 'Diensten - klant'
+                    dc = diensten_contract(at, int(o['companyId']), klant)
+                    prijs_vast = prijs_voor(dc)
+                    wat = contract_aanpassen(at, dc, k, item, n, prijs_vast)
+                    op = f" op 'Diensten - {klant}' naast Time & Materials"
+                extra = ', prijs 0: telefonie wordt buiten Autotask gefactureerd' if x.get('kind') == 'ipone' else ''
+                if offerte is not None and prijs_vast is not None and abs(float(prijs_vast) - float(offerte)) > 0.005:
+                    extra = f'; let op: op het contract stond al een prijs van EUR {float(prijs_vast):.2f}, in de offerte EUR {float(offerte):.2f}'
+                regels.append(f"{n:+d} {naam_item}{op} ({wat}{extra})")
+                gelukt += 1
             except ApiFout as e:
-                if is_tm and k == 'service':   # Autotask staat diensten niet toe op een T&M-contract: naar 'Diensten - klant'
-                    try:
-                        dc = diensten_contract(at, int(o['companyId']), klant)
-                        wat = contract_aanpassen(at, dc, k, item, n, prijs_vast)
-                        regels.append(f"{n:+d} {naam_item} op 'Diensten - {klant}' naast Time & Materials ({wat})")
-                        continue
-                    except ApiFout as e2:
-                        e = e2
-                regels.append(f"{naam_item}: niet aangepast ({str(e)[:120]})")
+                mislukt.append({**{kk: x.get(kk) for kk in ('kind', 'itemId', 'key', 'newService') if x.get(kk)}, 'qty': n, 'name': naam_item, 'error': str(e)[:160]})
         if regels:
             con = (at.req('GET', f"Contracts/{int(b['contractId'])}").get('item') or {}).get('contractName') or str(b['contractId'])
             regel = f"Contract '{con}' (vanaf vandaag): " + '; '.join(regels) + '.'
@@ -739,6 +773,7 @@ def _afronden_contract(at, b: dict, o: dict) -> tuple[str, int, str]:
         else:
             raise ApiFout('Kies de dienst of het pakket.')
         wat = contract_aanpassen(at, cid, soort, item, qty)
+        gelukt += 1
         naam_item = (at.req('GET', f"{'ServiceBundles' if soort == 'bundle' else 'Services'}/{item}").get('item') or {}).get('name') or str(item)
         con = (at.req('GET', f'Contracts/{cid}').get('item') or {}).get('contractName') or str(cid)
         regel = f"{qty:+d} {naam_item} op contract '{con}' ({wat}, vanaf vandaag)."
@@ -749,9 +784,10 @@ def _afronden_contract(at, b: dict, o: dict) -> tuple[str, int, str]:
         try:
             wat2 = contract_aanpassen(at, int(b['contractId']), 'bundle' if x.get('kind') == 'bundle' else 'service', int(x['id']), n)
             regel += f" {n:+d} {x.get('name') or x['id']} ({wat2})."
+            gelukt += 1
         except ApiFout as e:
-            regel += f" {x.get('name') or x['id']}: niet aangepast ({str(e)[:100]})."
-    return regel, qty, soort
+            mislukt.append({'kind': 'bundle' if x.get('kind') == 'bundle' else 'service', 'itemId': int(x['id']), 'qty': n, 'name': str(x.get('name') or x['id']), 'error': str(e)[:160]})
+    return regel, qty, soort, gelukt, mislukt
 
 
 @api('lic.afronden')
@@ -770,16 +806,32 @@ def lic_afronden(c: Ctx, b: dict) -> dict:
     from .h_wijzigingen import los, ticket_context
     with ticket_context(ticketId=o.get('ticketId'), ticketNumber=o.get('ticketNumber') or '', aanvraag=o['id'], forWho=o.get('forWho') or '',
                         kind='telefonie' if is_tel(o) else None, by=ik['name'], source='aanvraag') as reg:
-        regel, qty, soort = _afronden_contract(at, b, o)
-    if not reg.get('n') and not o.get('pax8Contract'):   # afgerond zonder contractwijziging: toch als wijziging voor Exact (dan zie je hem en vink je hem af)
+        regel, qty, soort, gelukt, mislukt = _afronden_contract(at, b, o)
+    if mislukt:   # nooit 'afgerond' als Autotask iets weigerde: de aanvraag blijft open met precies wat er nog op het contract moet
+        niet = '; '.join(f"{x['qty']:+d} {x['name']}: {x['error']}" for x in mislukt)
+        if not gelukt:
+            raise ApiFout(f"Er is niets op het contract aangepast, de aanvraag blijft open. {regel + ' ' if regel else ''}Niet gelukt: {niet}")
+        def deels(lijst: list) -> None:
+            o = _zoek(lijst, str(b.get('id')))
+            o['contractDeels'] = [*(o.get('contractDeels') or []), regel]
+            o['contractOpen'] = mislukt
+            if o['status'] == 'open':
+                o.update(status='opgepakt', pickedBy=ik['name'], pickedAt=datetime.now().strftime('%Y-%m-%d %H:%M'))
+        _wijzig(deels)
+        raise ApiFout(f"Niet alles is gelukt, de aanvraag blijft open. {regel} Niet gelukt: {niet}. Bij opnieuw afronden staat alleen dit laatste nog klaar.")
+    regel = ' '.join([*(o.get('contractDeels') or []), regel]).strip()
+    if not reg.get('n') and not o.get('pax8Contract') and not o.get('contractDeels'):   # afgerond zonder contractwijziging: toch als wijziging voor Exact (dan zie je hem en vink je hem af)
         los(at, o.get('companyId'), o.get('company') or '', 'telefonie' if is_tel(o) else 'licentie', f"{o['qty']:+d} {o['product']} (geen contractwijziging in Autotask)",
             o['qty'], o.get('ticketId'), o.get('ticketNumber') or '', source='aanvraag', by=ik['name'])
-    with _lock:
-        lijst = _stand(True)
+    mail = _mail(c)
+
+    def klaar(lijst: list) -> dict:
         o = _zoek(lijst, str(b.get('id')))
-        o.update(status='afgerond', doneBy=ik['name'], doneMail=_mail(c), doneAt=datetime.now().strftime('%Y-%m-%d %H:%M'),
+        o.pop('contractOpen', None)
+        o.update(status='afgerond', doneBy=ik['name'], doneMail=mail, doneAt=datetime.now().strftime('%Y-%m-%d %H:%M'),
                  doneTs=datetime.now().timestamp(), result=regel or 'Afgerond zonder contractwijziging.', pickedBy=o.get('pickedBy') or ik['name'])
-        _bewaar(lijst)
+        return o
+    o = _wijzig(klaar)
     hervat_label = ''
     if o.get('ticketId'):
         titel, notitie = wijziging_tekst(o, 'verwerkt', ik['name'], [f"Contract: {regel}" if regel else 'Contract: niet gewijzigd in Autotask',
@@ -802,13 +854,16 @@ def lic_afronden(c: Ctx, b: dict) -> dict:
 def lic_weg(c: Ctx, b: dict) -> dict:
     """Aanvraag intrekken (aanvrager zelf of directie)."""
     _zet_auth(c)
-    with _lock:
-        lijst = _stand(True)
+    mag = is_directie(c.staat)
+    mail = _mail(c)
+
+    def weg(lijst: list) -> dict:
         o = _zoek(lijst, str(b.get('id')))
-        if o.get('byMail') != _mail(c) and not is_directie(c.staat):
+        if o.get('byMail') != mail and not mag:
             raise ApiFout('Alleen de aanvrager of de directie kan deze aanvraag intrekken.')
-        lijst = [x for x in lijst if x['id'] != o['id']]
-        _bewaar(lijst)
+        lijst.remove(o)
+        return o
+    o = _wijzig(weg)
     c.L(f"{naam_soort(o)}aanvraag ingetrokken: {o['qty']:+d} {o['product']}.")
     return {}
 
@@ -821,10 +876,12 @@ def lic_weg(c: Ctx, b: dict) -> dict:
 
 # Geen eigen actie meer (audit X2): Wijzigingen > 'Geen wijziging' (lic.mw.geen) roept dit aan.
 def lic_rti_klaar(c: Ctx, b: dict) -> dict:
-    """{ids}: wijzigingen nagelopen: tickets van Ready to Invoice naar Complete (directie). Er wordt niets gefactureerd."""
+    """{ids}: wijzigingen nagelopen: tickets van Ready to Invoice naar Complete (directie en administratie). Er wordt niets gefactureerd."""
     from . import h_autotask as A
+    from .h_wijzigingen import _mag_afvinken
     _zet_auth(c)
-    _eis(c)
+    if not _mag_afvinken(c):   # zelfde groep als 'Verwerkt in Exact' (directie en administratie): het scherm toont hun deze knop
+        raise ApiFout('Tickets op Complete zetten doet de directie of de administratie.')
     at = A._at()
     st = A.eindstatussen(at).get('complete')
     if st is None:
@@ -947,16 +1004,14 @@ def afronden_vastleggen(c: Ctx, at, ticket_id, changes: list[dict]) -> list[str]
         if tekst:
             regels.append(tekst)
             if x.get('soort') in (None, '', 'licentie', 'telefonie'):   # historie bij de licentieaanvragen van het ticket (afgerond)
-                with _lock:
-                    lijst = _stand(True)
-                    nu = datetime.now()
-                    lijst.append({'id': uuid.uuid4().hex[:10], 'at': nu.strftime('%Y-%m-%d %H:%M'), 'by': ik['name'], 'byMail': _mail(c), 'byId': ik['id'],
-                                  'companyId': int(cid), 'company': naam[:100], 'product': str(x.get('product') or tekst)[:150], 'qty': int(x['qty']),
-                                  'note': '', 'ticketId': int(ticket_id), 'ticketNumber': t.get('ticketNumber') or '', 'status': 'afgerond', 'atClose': True,
-                                  'doneBy': ik['name'], 'doneAt': nu.strftime('%Y-%m-%d %H:%M'), 'doneTs': nu.timestamp(), 'result': tekst, 'auto': True,
-                                  **({'soort': 'telefonie', 'iponeKey': x.get('iponeKey')} if x.get('soort') == 'telefonie' else {}),
-                                  **({k: x[k] for k in ('serviceId', 'productId', 'term', 'termLabel', 'forWho') if x.get(k)})})
-                    _bewaar(lijst)
+                nu = datetime.now()
+                rij = {'id': uuid.uuid4().hex[:10], 'at': nu.strftime('%Y-%m-%d %H:%M'), 'by': ik['name'], 'byMail': _mail(c), 'byId': ik['id'],
+                       'companyId': int(cid), 'company': naam[:100], 'product': str(x.get('product') or tekst)[:150], 'qty': int(x['qty']),
+                       'note': '', 'ticketId': int(ticket_id), 'ticketNumber': t.get('ticketNumber') or '', 'status': 'afgerond', 'atClose': True,
+                       'doneBy': ik['name'], 'doneAt': nu.strftime('%Y-%m-%d %H:%M'), 'doneTs': nu.timestamp(), 'result': tekst, 'auto': True,
+                       **({'soort': 'telefonie', 'iponeKey': x.get('iponeKey')} if x.get('soort') == 'telefonie' else {}),
+                       **({k: x[k] for k in ('serviceId', 'productId', 'term', 'termLabel', 'forWho') if x.get(k)})}
+                _wijzig(lambda lijst, rij=rij: lijst.append(rij))
             continue
         if x.get('soort') in ('abonnement', 'pakket'):
             regels.append(f"{x['qty']:+d} {x.get('product') or x.get('soort')}: NIET verwerkt ({fout or 'onbekend'}); pas het contract aan in het bedrijfsvenster")

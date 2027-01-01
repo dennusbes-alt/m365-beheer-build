@@ -58,13 +58,15 @@ def vragen(vers: bool = False) -> dict:
 
 def vraag_bewaren(v: dict) -> str:
     """Nieuwe vraag {ticketId, ticketNumber, title, from: {id, name, mail}, to: [{id, name, mail}], text} -> vraag-id."""
-    with _lk:
-        d = vragen(True)
-        grens = time.time() - 120 * 86400
-        d = {k: x for k, x in d.items() if x.get('ts', 0) > grens}
-        vid = secrets.token_hex(3)
+    from .h_afwijkingen import muteer
+    grens, vid = time.time() - 120 * 86400, secrets.token_hex(3)
+
+    def doe(d):
+        for k in [k for k, x in d.items() if (x or {}).get('ts', 0) <= grens]:
+            d.pop(k)
         d[vid] = {**v, 'ts': time.time(), 'at': datetime.now().strftime('%d-%m-%Y %H:%M')}
-        GEDEELD.schrijf_raw('collega-vragen', json.dumps(d, separators=(',', ':')))
+    with _lk:
+        muteer('collega-vragen', doe)
     return vid
 
 
@@ -366,6 +368,7 @@ def sd_collega(c: Ctx, b: dict) -> dict:
         gedaan.append('notitie op het ticket')
     except ApiFout as e:
         log.info('Notitie bij collega inschakelen: %s', e)
+        c.L(f'FOUT: de collega is gemaild, maar de vraag staat niet als notitie op het ticket: {str(e)[:160]} Stuur de mail niet opnieuw.')
     if b.get('wait'):
         try:
             gedaan.append(f"status {W.wacht(at, t['id'], 'collega', f'Vraag aan {namen}', me, inst)}")

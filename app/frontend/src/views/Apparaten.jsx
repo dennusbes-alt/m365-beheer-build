@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { startTab } from '../store.jsx';
 import { naarDatto } from '../koppelingen.js';
-import { CheckCircle2, XCircle, HelpCircle, Copy, HardDrive, Info, KeyRound, Laptop, Power, RefreshCw, RotateCcw, Search, Rocket, Save, Trash2, UsersRound, ExternalLink, SearchX } from 'lucide-react';
-import { act } from '../api.js';
+import { CheckCircle2, XCircle, HelpCircle, Copy, HardDrive, Info, KeyRound, Laptop, Power, RefreshCw, RotateCcw, Search, Rocket, Save, Wrench, Trash2, UsersRound, ExternalLink, SearchX } from 'lucide-react';
+import { act, api } from '../api.js';
+import Mislukt from '../Mislukt.jsx';
+import { Weg as ApWeg } from './Autopilot.jsx';
+import { FileVault, apparaatActies } from './M365Extra.jsx';
 import { Msg, ask, askType, openModal, toast } from '../overlays.jsx';
 import { AllesVink, Btn, Card, Check, Chip, Loading, Picker, SearchBox, Tabs, dt, useFilter, MAX_RIJEN, Meer, Leeg } from '../ui.jsx';
 import { doorgeven } from '../store.jsx';
@@ -23,7 +26,12 @@ export default function Apparaten() {
   const [comp, setComp] = useState('');
   const [vink, setVink] = useState([]);
   const [sel, setSel] = useState(start ? start.id : null);
-  const laad = async (fresh) => { const d = await act('dev.list', { fresh: !!fresh }, { msg: 'Apparaten ophalen...' }); setDevs(d ? d.devices : []); setVink([]); };
+  const [fout, setFout] = useState('');
+  const laad = async (fresh) => {
+    setFout('');
+    try { const d = await api('dev.list', { fresh: !!fresh }, { msg: 'Apparaten ophalen...', quiet: true }); setDevs(d.devices); } catch (e) { setDevs(null); setFout(e.message); }   // mislukt is niet hetzelfde als geen apparaten
+    setVink([]);
+  };
   useEffect(() => { laad(false); }, []);
   useEffect(() => {   // vanuit een koppeling (bijv. Datto): één exacte treffer op naam direct openen
     if (!devs || !start || start.id) return;
@@ -40,6 +48,7 @@ export default function Apparaten() {
     const weg = g.filter((x) => !zicht.has(x.id)).length;
     return `\n\n${g.slice(0, 10).map((x) => x.name).join('\n')}${g.length > 10 ? `\n... en ${g.length - 10} meer` : ''}${weg ? `\n\nLet op: ${weg} hiervan staan niet in de huidige lijst (ander filter of zoekopdracht).` : ''}`;
   };
+  if (fout) return <><h2>Apparaten</h2><Mislukt wat="De apparaten" tekst={fout} opnieuw={() => laad(true)} /></>;
   if (!devs) return <Loading text="Apparaten ophalen..." />;
   return (
     <>
@@ -111,14 +120,15 @@ function Detail({ id, item, onDeleted }) {
             <Btn v="p" icon={RefreshCw} onClick={() => act('dev.sync', { ids: [d.id] }, { msg: 'Synchronisatie starten...' })}>Synchroniseren</Btn>
             <Btn icon={ExternalLink} onClick={() => naarDatto(d.name)} title="Hetzelfde apparaat in Datto RMM: meekijken, componenten, hernoemen, AV/patches">In Datto RMM</Btn>
             {/windows/i.test(d.os) && <Btn v="dl" icon={RotateCcw} onClick={() => apReset(d)}>Autopilot Reset</Btn>}
+            <Btn icon={Wrench} onClick={async () => { if (await apparaatActies(d)) open(); }} title="Virusscan, vergrendelen, buiten gebruik stellen of volledig wissen">Meer acties</Btn>
             <Btn v="dl" icon={Trash2} onClick={() => wis(d, onDeleted)}>Verwijderen</Btn>
           </div>
         </div>
         <div className="hint">Laatste check-in: {dt(d.last)}</div>
       </div>
       <div className="card">
-        <Tabs value={tab} onChange={setTab} tabs={[['info', 'Basisinformatie', Info], ['groepen', 'Groepen', UsersRound], ['bit', 'BitLocker', KeyRound], ['ap', 'Autopilot', Rocket]]} />
-        <T d={d} herlaad={open} />
+        <Tabs value={tab} onChange={setTab} tabs={[['info', 'Basisinformatie', Info], ['groepen', 'Groepen', UsersRound], ['bit', /mac/i.test(d.os) ? 'FileVault' : 'BitLocker', KeyRound], ['ap', 'Autopilot', Rocket]]} />
+        <T d={d} herlaad={open} onDeleted={onDeleted} />
       </div>
     </>
   );
@@ -195,6 +205,7 @@ function DBit({ d }) {
   const [sleutels, setSleutels] = useState({});
   const win = /windows/i.test(d.os);
   useEffect(() => { if (win) act('dev.bitlocker', { aad: d.aad }, { msg: 'BitLocker-sleutels ophalen...' }).then((x) => setR(x || { keys: [] })); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (/mac/i.test(d.os)) return <FileVault d={d} />;
   if (!win) return <div className="hint">BitLocker-sleutels zijn alleen beschikbaar voor Windows-apparaten.</div>;
   if (!r) return <Loading />;
   const toon = async (k) => { const x = await act('dev.bitlockerkey', { id: k }, { msg: 'Sleutel ophalen...' }); if (x) setSleutels((s) => ({ ...s, [k]: x.key })); };
@@ -226,7 +237,7 @@ function DBit({ d }) {
   );
 }
 
-function DAp({ d, herlaad }) {
+function DAp({ d, herlaad, onDeleted }) {
   const a = d.autopilot;
   const [tag, setTag] = useState(a ? a.tag : '');
   if (!a) return <><p style={{ marginTop: 0 }}>Dit apparaat is <b>niet geregistreerd in Autopilot</b>.</p><div className="hint">Registratie van nieuwe apparaten gebeurt buiten dit scherm.</div></>;
@@ -241,7 +252,9 @@ function DAp({ d, herlaad }) {
         <div className="n"><Btn v="p" icon={Save} onClick={async () => { if (await act('ap.tag', { ids: [a.id], tag: tag.trim() })) herlaad(); }}>Opslaan</Btn></div></div>
       <div style={{ marginTop: 16 }}>
         <Btn v="dl" icon={Trash2} onClick={async () => {
-          if (await ask(`Autopilot-registratie van ${d.name} verwijderen?\n\nHet apparaat wordt dan niet meer automatisch ingericht bij een nieuwe start.`, 'Verwijderen', true) && await act('ap.delete', { ids: [a.id] })) herlaad();
+          const k = await openModal((close) => <ApWeg lijst={[{ id: a.id, serial: d.serial || d.name, intune: d.id }]} close={close} />);   // staat hij nog in Intune, dan weigert Microsoft het zonder dat vinkje
+          if (!k || !await act('ap.delete', { ids: [a.id], intune: k.intune }, { msg: 'Autopilot-registratie verwijderen...' })) return;
+          if (k.intune) onDeleted(); else herlaad();
         }}>Autopilot-registratie verwijderen</Btn>
       </div>
     </>

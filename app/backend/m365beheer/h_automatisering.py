@@ -760,10 +760,14 @@ class Opslag:
             lokaal.schrijf(LOKAAL, alle)
             return
         g, site, lid = self._lijst(c)
-        oud, maker = self._bestaand(g, site, lid, did)
-        if oud.get('scope') == 'eigen' and maker['id'] != self._ik(g)['id']:
-            raise ApiFout('Dit is een eigen proces van een collega; dat kun je niet verwijderen.')
-        g.delete(f'/sites/{site}/lists/{lid}/items/{did}')
+        try:
+            oud, maker = self._bestaand(g, site, lid, did)
+            if oud.get('scope') == 'eigen' and maker['id'] != self._ik(g)['id']:
+                raise ApiFout('Dit is een eigen proces van een collega; dat kun je niet verwijderen.')
+            g.delete(f'/sites/{site}/lists/{lid}/items/{did}')
+        except ApiFout as e:
+            if e.status != 404:   # 404 = al verwijderd (bijv. door een collega)
+                raise
 
 
 OPSLAG = Opslag()

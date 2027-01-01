@@ -296,6 +296,18 @@
 "soort": "pc",
 "slots": []
 },
+"ol-handtekening-klassiek": {
+"w": 760,
+"h": 460,
+"soort": "pc",
+"slots": []
+},
+"ol-handtekening-uit": {
+"w": 1060,
+"h": 620,
+"soort": "pc",
+"slots": []
+},
 "ol-label-nieuw": {
 "w": 1060,
 "h": 600,

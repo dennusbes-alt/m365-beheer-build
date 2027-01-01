@@ -868,7 +868,7 @@ def _updates_zet(c: Ctx, f: dict) -> str:
         body = B._ring(stand, van, tot, drivers)
         instel = ';'.join(str(x) for x in (*B.STANDEN[stand], van, tot, 'ja' if drivers else 'nee', server))
         rij = {'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'by': _wie() or str((staat.auth.account or {}).get('name') or ''), 'level': stand, 'from': van, 'to': tot,
-               'drivers': drivers, 'server': server, 'set': instel}
+               'drivers': drivers, 'server': server, 'set': instel, 'method': oud.get('method') or ''}
         if o and o['devices']:
             tekst = B._klant_instellen(staat, o['key'], body, rij, instel, W._component_stand(LO.COMPONENT)[1], stap)
             stap('Afronden', 0.9)
@@ -877,7 +877,7 @@ def _updates_zet(c: Ctx, f: dict) -> str:
                 PB.verrijken(W._JOB['datto'])   # de andere klanten rustig op de achtergrond
             return tekst
         if f['dev']:
-            raise ApiFout('De computers van deze klant zijn niet te lezen. Stel het in bij Bewaking > Windows-updates.')
+            raise ApiFout('De computers van deze klant zijn niet te lezen. Stel het in bij Bewaking > Patchbeheer.')
         # nog geen computers: de ring staat klaar voor alles wat erbij komt
         from .h_apparatenrapport import _org_van_tenant
         B.ring_zetten(c, body, B._uitzonderen(c, []))

@@ -8,7 +8,8 @@ Alleen de OFFICIELE API's (keuze Justdata: het meest stabiel):
   GET /customers, GET /reports/users?customerId=, GET /reports/alert-recommended-actions. De API is (vrijwel) alleen lezen.
 - RocketCyber (SOC van Kaseya SIEM): https://api-<us|eu>.rocketcyber.com/v3, header `Authorization: Bearer <RocketCyber API key>`;
   GET /account, GET /incidents (status open|resolved, accountId, createdAt 'van|tot', page, pageSize <= 1000).
-- NIET via de API (bestaat niet): onderdrukkingsregels, Fortify (Apply/Dismiss), meldingen afsluiten in het portaal. De app legt het
+- Onderdrukkingsregels van de SOC zijn alleen te lezen (GET /v3/suppression/rules, zie h_siemsoc); maken of wijzigen kan niet via de API.
+- NIET via de API (bestaat niet): onderdrukkingen maken, Fortify (Apply/Dismiss), meldingen afsluiten in het portaal. De app legt het
   afhandelen zelf vast ('siem-afhandeling') en op het Autotask-ticket, houdt een register van onderdrukkingen ('siem-onderdrukking',
   met einddatum, reden en ticket) en geeft voor het portaal een ingevulde stap-voor-stap-instructie met directe link. Fortify-acties
   worden vastgelegd in 'fortify-register' en daarna via Microsoft (Secure Score) gecontroleerd.
@@ -32,7 +33,7 @@ import requests
 
 from .clients import ApiFout, Draden as ThreadPoolExecutor
 from .context import Ctx, api
-from .h_backup import GEDEELD, _zet_auth
+from .h_backup import GEDEELD, _zet_auth, wijzig_vers
 from .rechten import eis_beheerder, is_beheerder, is_directie
 
 log = logging.getLogger('m365beheer')
@@ -66,6 +67,8 @@ def _gedeeld(titel: str, vers: bool = False):
     try:
         return json.loads(w) if w else {}
     except ValueError:
+        if vers:   # voor een wijziging: nooit met een lege stand alles van iedereen overschrijven
+            raise ApiFout('De gedeelde gegevens hiervan zijn beschadigd. Er is niets gewijzigd; meld dit bij de beheerder van de app.') from None
         return {}
 
 
@@ -198,7 +201,7 @@ def siem_status(c: Ctx, b: dict) -> dict:
     return {'platforms': {p: {'name': PLATFORMS[p]['naam'], 'configured': p in k, 'portal': (k.get(p) or {}).get('portal') or PLATFORMS[p]['portal'],
                               'soc': bool((k.get(p) or {}).get('rcKey')), 'rcRegion': (k.get(p) or {}).get('rcRegion') or 'eu',
                               'base': (k.get(p) or {}).get('base') or ''} for p in PLATFORMS},
-            'configured': bool(k), 'admin': is_beheerder(c.staat), 'directie': is_directie(c.staat)}
+            'configured': bool(k), 'problem': '' if k else GEDEELD.fout, 'admin': is_beheerder(c.staat), 'directie': is_directie(c.staat)}
 
 
 @api('siem.keys.set')
@@ -213,10 +216,10 @@ def siem_keys_set(c: Ctx, b: dict) -> dict:
     alles = _gedeeld('kaseya-siem', True)
     oud = (alles.get('platforms') or {}).get(p) or {}
     sl = {'apiKey': str(b.get('apiKey') or '').strip() or oud.get('apiKey', ''),
-          'base': str(b.get('base') or '').strip().rstrip('/'),
-          'portal': (str(b.get('portal') or '').strip().rstrip('/') or PLATFORMS[p]['portal']),
+          'base': str(b.get('base') or '').strip().rstrip('/') or oud.get('base', ''),
+          'portal': str(b.get('portal') or '').strip().rstrip('/') or oud.get('portal') or PLATFORMS[p]['portal'],
           'rcKey': str(b.get('rcKey') or '').strip() or (oud.get('rcKey', '') if b.get('rcKeep', True) else ''),
-          'rcRegion': 'us' if b.get('rcRegion') == 'us' else 'eu',
+          'rcRegion': 'us' if (b.get('rcRegion') or oud.get('rcRegion')) == 'us' else 'eu',
           'rcAccount': str(b.get('rcAccount') or '').strip() or oud.get('rcAccount', '')}
     if len(sl['apiKey']) < 16:
         raise ApiFout('Vul de API-sleutel in (portaal: Settings > API > vink "Agree to the API Policy" aan > Show Api Key).')
@@ -229,8 +232,7 @@ def siem_keys_set(c: Ctx, b: dict) -> dict:
     if sl['rcKey']:
         acc = _rc(sl, '/account', {'accountId': sl['rcAccount']} if sl['rcAccount'] else None, timeout=40)
         soc = str(_v(acc if isinstance(acc, dict) else {}, 'name', 'accountName', 'data.name', standaard='') or 'gekoppeld')
-    alles.setdefault('platforms', {})[p] = sl
-    _bewaar('kaseya-siem', alles)
+    wijzig_vers('kaseya-siem', lambda d: d.setdefault('platforms', {}).__setitem__(p, sl), g=GEDEELD)   # vers: het controleren duurt even
     vergeet()
     c.L(f"{PLATFORMS[p]['naam']} gekoppeld (gedeeld){', met SOC' if soc else ''}.")
     return {'configured': True, 'customers': len(klanten), 'soc': soc}
@@ -240,10 +242,12 @@ def siem_keys_set(c: Ctx, b: dict) -> dict:
 def siem_keys_delete(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     eis_beheerder(c)
-    alles = _gedeeld('kaseya-siem', True)
-    (alles.get('platforms') or {}).pop(b.get('platform'), None)
-    _bewaar('kaseya-siem', alles)
+    p = b.get('platform')
+    if p not in PLATFORMS:
+        raise ApiFout('Kies Kaseya SIEM of SaaS Alerts.')
+    wijzig_vers('kaseya-siem', lambda d: (d.get('platforms') or {}).pop(p, None), g=GEDEELD)
     vergeet()
+    c.L(f"{PLATFORMS[p]['naam']} ontkoppeld voor iedereen.")
     return {'configured': False}
 
 
@@ -285,11 +289,14 @@ def klanten(c: Ctx | None = None) -> list[dict]:
     from .h_rmm import zelfde_naam
     k = _koppeling()
     alle: list[dict] = []
+    fouten: list[str] = []
     for p, sl in k.items():
         try:
             alle += _klanten_ruw(p, sl)
         except ApiFout as e:
             log.info('Kaseya SIEM: klanten van %s: %s', p, e)
+            fouten.append(f"Klanten van {PLATFORMS[p]['naam']} konden niet worden opgehaald: {e}")
+    _CACHE['klantfouten'] = fouten
     handmatig = _gedeeld('siem-koppeling')
     at_kl = A._klanten() if A._sleutel() is not None else {}   # tenantId -> {companyId, name?} of companyId
     tenants = _gdap_klanten(c) if c else []
@@ -318,11 +325,16 @@ def klanten(c: Ctx | None = None) -> list[dict]:
 
 def _klant_kaart(c: Ctx | None) -> dict:
     item = _CACHE.get('kaart')
-    if item and time.time() - item[0] < 600:
+    if item and time.time() - item[0] < (60 if _CACHE.get('klantfouten') else 600):   # niet compleet: snel opnieuw proberen
         return item[1]
     kaart = {f"{x['platform']}:{x['id']}": x for x in klanten(c)}
     _CACHE['kaart'] = (time.time(), kaart)
     return kaart
+
+
+def _klantfouten() -> list[str]:
+    """Waarom de klantenlijst niet compleet is (bijv. geweigerde sleutel); leeg als alles gelezen is."""
+    return list(_CACHE.get('klantfouten') or ([GEDEELD.fout] if GEDEELD.fout and not _koppeling() else []))
 
 
 @api('siem.klanten')
@@ -330,7 +342,7 @@ def siem_klanten(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     if b.get('fresh'):
         vergeet()
-    return {'customers': sorted(_klant_kaart(c).values(), key=lambda x: x['name'].lower()),
+    return {'customers': sorted(_klant_kaart(c).values(), key=lambda x: x['name'].lower()), 'errors': _klantfouten(),
             'tenants': _gdap_klanten(c) if b.get('withTenants') else []}
 
 
@@ -340,14 +352,11 @@ def siem_koppel(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     if not (is_directie(c.staat) or is_beheerder(c.staat)):
         raise ApiFout('Alleen de directie kan klanten koppelen.')
-    sleutel = f"{b.get('platform')}:{b.get('customerId')}"
-    alles = _gedeeld('siem-koppeling', True)
+    if b.get('platform') not in PLATFORMS or b.get('customerId') in (None, ''):
+        raise ApiFout('Kies de klant van Kaseya SIEM of SaaS Alerts.')
+    sleutel = f"{b['platform']}:{b['customerId']}"
     w = {k: b.get(k) for k in ('tid', 'tname', 'companyId', 'company') if b.get(k) not in (None, '')}
-    if w:
-        alles[sleutel] = w
-    else:
-        alles.pop(sleutel, None)
-    _bewaar('siem-koppeling', alles)
+    wijzig_vers('siem-koppeling', lambda d: d.__setitem__(sleutel, w) if w else d.pop(sleutel, None), g=GEDEELD)
     _CACHE.pop('kaart', None)
     c.L(f"Kaseya SIEM: klant {b.get('name') or b.get('customerId')} gekoppeld aan {b.get('tname') or b.get('company') or '(niets)'}.")
     return {}
@@ -402,14 +411,14 @@ def uitleg(soort: str, oms: str) -> dict:
 def _vorm_event(p: str, e: dict) -> dict:
     _log_velden('event', e)
     eid = str(_v(e, 'id', '_id', 'eventId', 'uid', standaard='') or '')
-    soort = str(_v(e, 'eventType', 'type', 'jointType', 'alertType', standaard='') or '')
+    soort = str(_v(e, 'eventType', 'jointType', 'type', 'alertType', standaard='') or '')   # jointType = de code van de regel; type = de ruwe naam
     oms = str(_v(e, 'jointDesc', 'description', 'desc', 'alertDescription', 'title', standaard='') or '')
     extra = str(_v(e, 'jointDescAdditional', 'details', 'additionalInfo', 'message', standaard='') or '')
     ernst = str(_v(e, 'alertStatus', 'severity', 'status', standaard='medium') or 'medium').lower()
     iso, tekst = _tijd(_v(e, 'time', 'timestamp', 'date', 'createdAt', 'eventTime', '@timestamp', standaard=''))
     land = _v(e, 'location.country', 'location.countryName', 'country', 'geo.country', 'ipLocation.country', standaard='')
     stad = _v(e, 'location.city', 'city', 'geo.city', 'ipLocation.city', standaard='')
-    return {'key': f'{p}:{eid}', 'id': eid, 'platform': p, 'severity': ernst if ernst in ERNST_NL else 'medium', 'type': soort, 'desc': oms or soort or 'Melding',
+    return {'key': f'{p}:{eid}', 'id': eid, 'platform': p, 'severity': ernst if ernst in ERNST_NL else 'medium', 'type': soort, 'rawType': str(_v(e, 'type', standaard='') or ''), 'desc': oms or soort or 'Melding',
             'extra': extra[:2000], 'time': iso, 'timeText': tekst,
             'user': str(_v(e, 'user.name', 'user.email', 'userEmail', 'user.id', 'userName', 'account', 'user', standaard='') or ''),
             'ip': str(_v(e, 'ip', 'ipAddress', 'sourceIp', 'location.ip', 'ipLocation.ip', standaard='') or ''),
@@ -420,6 +429,27 @@ def _vorm_event(p: str, e: dict) -> dict:
             'explain': uitleg(soort, oms)}
 
 
+PER_PAGINA = 1000
+MAX_PAGINAS = 5   # per ernst; daarboven een melding dat de lijst niet compleet is
+
+
+def _events_ruw(sl: dict, params: dict) -> tuple[list[dict], bool]:
+    """Alle pagina's van /reports/events (from telt door). Geeft (meldingen, afgekapt)."""
+    uit: list[dict] = []
+    for n in range(MAX_PAGINAS):
+        try:
+            deel = _lijst(_req(sl, '/reports/events', {**params, 'size': PER_PAGINA, 'from': n * PER_PAGINA}))
+        except ApiFout as e:
+            if not n:
+                raise
+            log.info('Kaseya SIEM: pagina %d van de meldingen: %s', n + 1, e)
+            return uit, True   # wat al binnen is tonen, met de melding dat het niet alles is
+        uit += deel
+        if len(deel) < PER_PAGINA:
+            return uit, False
+    return uit, True
+
+
 def _events(p: str, sl: dict, dagen: int, vers: bool = False, laag: bool = False) -> list[dict]:
     sleutel = ('events', p, dagen, laag)
     item = _CACHE.get(sleutel)
@@ -427,28 +457,43 @@ def _events(p: str, sl: dict, dagen: int, vers: bool = False, laag: bool = False
         return item[1]
     nu = datetime.now(timezone.utc)
     params = {'start': (nu - timedelta(days=dagen)).strftime('%Y-%m-%dT%H:%M:%S.000Z'), 'end': nu.strftime('%Y-%m-%dT%H:%M:%S.000Z'),
-              'size': 1000, 'from': 0, 'timeSort': 'desc'}
-    uit, gezien = [], set()
+              'timeSort': 'desc'}
+    uit, gezien, afgekapt = [], set(), []
     ernsten = ('critical', 'medium', 'low') if laag else ('critical', 'medium')   # 'low' is meestal ruis: alleen op verzoek
     for ernst in ernsten:
+        alles_ineen = False
         try:
-            ruw = _lijst(_req(sl, '/reports/events', {**params, 'alertStatus': ernst}))
+            ruw, meer = _events_ruw(sl, {**params, 'alertStatus': ernst})
         except ApiFout as e:
             if e.status == 400 and ernst == 'critical':   # filter niet geaccepteerd: alles in één keer
-                ruw = _lijst(_req(sl, '/reports/events', params))
+                ruw, meer = _events_ruw(sl, params)
+                alles_ineen = True
             else:
                 raise
+        if meer:
+            afgekapt.append('' if alles_ineen else ERNST_NL[ernst].lower())
         for e in ruw:
             x = _vorm_event(p, e)
             if x['key'] not in gezien and x['severity'] in ernsten:
                 gezien.add(x['key'])
                 uit.append(x)
+        if alles_ineen:
+            break
+    _CACHE[('afgekapt', p, dagen, laag)] = afgekapt
     _CACHE[sleutel] = (time.time(), uit)
     return uit
 
 
+def _afgekapt_tekst(p: str, dagen: int, laag: bool) -> list[str]:
+    return [f"{PLATFORMS[p]['naam']}: niet alle meldingen{f' met ernst {e}' if e else ''} staan in de lijst (te veel voor deze periode); de oudste ontbreken. "
+            'Kies een kortere periode om alles te zien.' for e in _CACHE.get(('afgekapt', p, dagen, laag)) or []]
+
+
 def _past(r: dict, e: dict) -> bool:
-    """Valt melding e onder onderdrukking r (zelfde platform/klant, gebruiker, soort, land/stad/IP, binnen de periode)?"""
+    """Valt melding e onder onderdrukking r (zelfde platform/klant, gebruiker, soort, land/stad/IP, binnen de periode)?
+    Meldingen die bij het onderdrukken zelf gekozen waren (r['keys']) horen er altijd bij, ook van vóór de begindatum."""
+    if e.get('key') and e['key'] in (r.get('keys') or []):
+        return True
     if r.get('platform') != e['platform'] or (r.get('customerId') and r['customerId'] != e['customerId']):
         return False
     dag = str(e.get('time') or '')[:10] or datetime.now().strftime('%Y-%m-%d')   # D9: de (lokale) dag van de melding telt, niet vandaag
@@ -456,7 +501,7 @@ def _past(r: dict, e: dict) -> bool:
         return False
     if r.get('user') and r['user'].lower() not in (e['user'] or '').lower():
         return False
-    if r.get('type') and r['type'].lower() not in f"{e['type']} {e['desc']}".lower():
+    if r.get('type') and r['type'].lower() not in f"{e['type']} {e.get('rawType') or ''} {e['desc']}".lower():
         return False
     for veld in ('country', 'city', 'ip'):
         if r.get(veld) and str(r[veld]).lower() != str(e.get(veld) or '').lower():
@@ -498,7 +543,7 @@ def siem_meldingen(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     k = _koppeling()
     if not k:
-        return {'configured': False, 'events': []}
+        return {'configured': False, 'events': [], 'error': GEDEELD.fout}
     dagen = max(1, min(int(b.get('days') or 7), 30))
     fouten, alle = [], []
     with ThreadPoolExecutor(max_workers=3) as ex:
@@ -507,6 +552,7 @@ def siem_meldingen(c: Ctx, b: dict) -> dict:
         for p, f in taken.items():
             try:
                 alle += f.result()
+                fouten += _afgekapt_tekst(p, dagen, bool(b.get('low')))
             except ApiFout as e:
                 fouten.append(f"{PLATFORMS[p]['naam']}: {e}")
         try:
@@ -514,7 +560,9 @@ def siem_meldingen(c: Ctx, b: dict) -> dict:
         except ApiFout:
             kaart = {}
     afh = _gedeeld('siem-afhandeling').get('ev') or {}
-    regels = [r for r in (_gedeeld('siem-onderdrukking').get('rules') or []) if not r.get('removed')]
+    alle_regels = _gedeeld('siem-onderdrukking').get('rules') or []
+    regels = [r for r in alle_regels if not r.get('removed')]
+    door_regel = {(str(r.get('at')), str(r.get('reason'))): r for r in alle_regels}
     soc = []
     for p, sl in k.items():
         if sl.get('rcKey'):
@@ -530,8 +578,14 @@ def siem_meldingen(c: Ctx, b: dict) -> dict:
         e['customerId'] = e['customerId'] or kl.get('id', '')
         e['companyId'], e['tid'] = kl.get('companyId'), kl.get('tid', '')
         e['handled'] = afh.get(e['key'])
+        # Tot v2.169 werden meldingen bij het onderdrukken ook als 'ruis' afgehandeld: die volgen nu de onderdrukking zelf
+        # (staan onder Onderdrukt, en zijn na opheffen weer open).
+        h = e['handled'] or {}
+        oud = door_regel.get((str(h.get('at')), str(h.get('note') or '')[:500])) if h.get('outcome') == 'ruis' else None
+        if oud:
+            e['handled'] = None
         e['soc'] = _soc_bij(e, soc)   # alleen als de SOC er echt een onderzoek van maakte; anders zelf afhandelen (ook bij Kaseya SIEM)
-        r = next((r for r in regels if _past(r, e)), None)
+        r = next((r for r in regels if _past(r, e)), None) or (oud if oud and not oud.get('removed') else None)
         e['suppressed'] = {'id': r['id'], 'reason': r.get('reason', ''), 'until': r.get('until', '')} if r else None
     alle.sort(key=lambda e: e['time'], reverse=True)
     open_ = [e for e in alle if not e['handled'] and not e['suppressed']]
@@ -610,7 +664,7 @@ def siem_afhandelen(c: Ctx, b: dict) -> dict:
     from .context import API
     _zet_auth(c)
     soort = 'soc' if b.get('kind') == 'soc' else 'ev'
-    sleutels = [str(s) for s in (b.get('keys') or []) if str(s)][:500]
+    sleutels = [str(s) for s in (b.get('keys') or []) if str(s)]
     if not sleutels:
         raise ApiFout('Kies de meldingen.')
     if b.get('undo'):
@@ -663,23 +717,40 @@ def _vorm_incident(p: str, i: dict) -> dict:
             'severity': str(_v(i, 'severity', 'priority', standaard='') or '').lower()}
 
 
+def _incidenten_ruw(sl: dict, params: dict) -> tuple[list[dict], bool]:
+    """Alle pagina's van /incidents. Geeft (incidenten, afgekapt)."""
+    uit: list[dict] = []
+    for n in range(1, MAX_PAGINAS + 1):
+        d = _rc(sl, '/incidents', {**params, 'page': n})
+        deel = _lijst(d)
+        uit += deel
+        try:
+            paginas = int(d.get('totalPages') or 0) if isinstance(d, dict) else 0
+        except (TypeError, ValueError):
+            paginas = 0
+        if not deel or (n >= paginas if paginas else len(deel) < params['pageSize']):
+            return uit, False
+    return uit, True
+
+
 def _incidenten(p: str, sl: dict, status: str, vers: bool = False) -> list[dict]:
     sleutel = ('soc', p, status)
     item = _CACHE.get(sleutel)
     if item and not vers and time.time() - item[0] < 90:
         return item[1]
-    params = {'status': status, 'pageSize': 1000, 'page': 1}
+    params = {'status': status, 'pageSize': PER_PAGINA}
     if status == 'resolved':
         params['resolvedAt'] = (datetime.now(timezone.utc) - timedelta(days=30)).strftime('%Y-%m-%d') + '|'
     if sl.get('rcAccount'):
         params['accountId'] = sl['rcAccount']
     try:
-        ruw = _lijst(_rc(sl, '/incidents', params))
+        ruw, meer = _incidenten_ruw(sl, params)
     except ApiFout as e:
         if e.status == 400 and sl.get('rcAccount'):   # account-ID is van de partner zelf: zonder filter alle klanten
-            ruw = _lijst(_rc(sl, '/incidents', {k: v for k, v in params.items() if k != 'accountId'}))
+            ruw, meer = _incidenten_ruw(sl, {k: v for k, v in params.items() if k != 'accountId'})
         else:
             raise
+    _CACHE[('soc-afgekapt', p, status)] = meer
     uit = sorted((_vorm_incident(p, i) for i in ruw), key=lambda x: x['time'], reverse=True)
     _CACHE[sleutel] = (time.time(), uit)
     return uit
@@ -692,12 +763,14 @@ def siem_soc(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     k = {p: sl for p, sl in _koppeling().items() if sl.get('rcKey')}
     if not k:
-        return {'configured': False, 'incidents': []}
+        return {'configured': False, 'incidents': [], 'problem': '' if _koppeling() else GEDEELD.fout}
     status = 'resolved' if b.get('status') == 'resolved' else 'open'
     uit, fouten = [], []
     for p, sl in k.items():
         try:
             uit += _incidenten(p, sl, status, bool(b.get('fresh')))
+            if _CACHE.get(('soc-afgekapt', p, status)):
+                fouten.append(f"SOC ({PLATFORMS[p]['naam']}): er zijn meer SOC-meldingen dan de app ophaalt; kijk voor de rest in het portaal.")
         except ApiFout as e:
             fouten.append(f"SOC ({PLATFORMS[p]['naam']}): {e}")
     afh = _gedeeld('siem-afhandeling').get('soc') or {}
@@ -787,13 +860,24 @@ def siem_onderdruk(c: Ctx, b: dict) -> dict:
          'from': b.get('from') or datetime.now().strftime('%Y-%m-%d'), 'until': b.get('until') or '', 'reason': reden[:500],
          'ticketId': b.get('ticketId'), 'ticketNumber': str(b.get('ticketNumber') or ''), 'by': _wie(c),
          'at': datetime.now().strftime('%Y-%m-%d %H:%M'), 'portalDone': False}
+    # De gekozen meldingen horen bij de onderdrukking (en niet bij 'afgehandeld'): zo staan ze onder Onderdrukt en zijn ze na
+    # opheffen weer open. Alleen bewaren wat de regel zelf niet al dekt, bijv. een melding van vóór de begindatum.
+    bekend = {s: _zoek_event(s) for s in dict.fromkeys(str(k_) for k_ in (b.get('keys') or []) if str(k_))}
+    los = [s for s, e in bekend.items() if not (e and _past(r, e))]
+    if los:
+        r['keys'] = los
     with _lock:
         alles = _gedeeld('siem-onderdrukking', True)
+        grens = (datetime.now() - timedelta(days=45)).strftime('%Y-%m-%d')   # de lijst gaat hooguit 30 dagen terug
+        for x in alles.get('rules') or []:
+            if x.get('keys') and str(x.get('at', ''))[:10] < grens:
+                x.pop('keys')
         alles.setdefault('rules', []).append(r)
         _bewaar('siem-onderdrukking', alles)
     sl = _koppeling().get(p) or {}
     portal = sl.get('portal') or PLATFORMS[p]['portal']
     stappen = _instructie(r, portal)
+    notitiefout = ''
     if b.get('ticketId'):
         from .context import API
         try:
@@ -802,17 +886,17 @@ def siem_onderdruk(c: Ctx, b: dict) -> dict:
                                           f"{(' (' + r['country'] + ')') if r['country'] else ''}, van {r['from']} tot {r['until'] or 'onbepaald'}. Reden: {reden}"})
         except ApiFout as e:
             log.info('Kaseya SIEM: notitie bij onderdrukking: %s', e)
-    if b.get('keys'):
-        _afhandelen_vastleggen('ev', [str(k_) for k_ in b['keys']], {'by': r['by'], 'at': r['at'], 'outcome': 'ruis', 'note': reden, 'ticketId': b.get('ticketId')})
+            notitiefout = str(e)[:200]
     c.L(f"Kaseya SIEM: onderdrukking vastgelegd voor {r['user'] or r['customer']} ({r['desc'] or r['type']}), tot {r['until'] or 'onbepaald'}. Reden: {reden}")
-    return {'rule': r, 'steps': stappen, 'portal': portal}
+    return {'rule': {k_: v for k_, v in r.items() if k_ != 'keys'}, 'steps': stappen, 'portal': portal, 'noteError': notitiefout}
 
 
 @api('siem.onderdruk.lijst')
 def siem_onderdruk_lijst(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     nu = datetime.now().strftime('%Y-%m-%d')
-    regels = [r for r in (_gedeeld('siem-onderdrukking', bool(b.get('fresh'))).get('rules') or []) if not r.get('removed')]
+    regels = [{k_: v for k_, v in r.items() if k_ != 'keys'} for r in (_gedeeld('siem-onderdrukking', bool(b.get('fresh'))).get('rules') or [])
+              if not r.get('removed')]
     k = _koppeling()
     for r in regels:
         r['active'] = (not r.get('from') or r['from'] <= nu) and (not r.get('until') or r['until'] >= nu)
@@ -893,11 +977,12 @@ def siem_fortify_klant(c: Ctx, b: dict) -> dict:
     Fortify vastgelegd. Zonder platform = Fortify niet aanbieden (de directe acties van de app blijven)."""
     _zet_auth(c)
     if not _koppeling():
-        return {'available': False, 'configured': False}
+        return {'available': False, 'configured': False, 'problem': GEDEELD.fout}
     x = klant_van_tenant(c)
     reg = (_gedeeld('fortify-register').get(str(c.tid or '').lower()) or {})
     if not x:
-        return {'available': False, 'configured': True, 'register': reg, 'canLink': is_directie(c.staat) or is_beheerder(c.staat)}
+        return {'available': False, 'configured': True, 'register': reg, 'problem': '; '.join(_klantfouten()),
+                'canLink': is_directie(c.staat) or is_beheerder(c.staat)}
     return {'available': True, 'configured': True, 'platform': x['platform'], 'platformName': PLATFORMS[x['platform']]['naam'],
             'customerId': x['id'], 'customer': x['name'], 'actionsUrl': fortify_url(x['platform'], x['id']),
             'dashboardUrl': fortify_url(x['platform'], x['id'], 'dashboard'), 'templatesUrl': fortify_url(x['platform'], x['id'], 'templates'),
@@ -955,5 +1040,5 @@ def siem_fortify_overzicht(c: Ctx, b: dict) -> dict:
         uit.append({**x, 'platformName': PLATFORMS[x['platform']]['naam'], 'actionsUrl': fortify_url(x['platform'], x['id']),
                     'applied': sum(1 for v in r.values() if v['how'] in ('apply', 'template')), 'dismissed': sum(1 for v in r.values() if v['how'] == 'dismiss'),
                     'last': max((v['at'] for v in r.values()), default='')})
-    return {'customers': sorted(uit, key=lambda x: (not x.get('tid'), x['name'].lower())),
+    return {'customers': sorted(uit, key=lambda x: (not x.get('tid'), x['name'].lower())), 'errors': _klantfouten(),
             'portals': {p: fortify_url(p, '', 'dashboard') for p in _koppeling()}}

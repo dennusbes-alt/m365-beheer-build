@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Layers, Mail, Mailbox, ShieldCheck, Pencil, Plus, RefreshCw, Trash2, UserPlus, UsersRound, SearchX } from 'lucide-react';
+import { DoorOpen, Layers, Mail, Mailbox, ShieldCheck, Pencil, Plus, RefreshCw, Trash2, UserPlus, UsersRound, SearchX } from 'lucide-react';
 import { act } from '../api.js';
+import Mislukt from '../Mislukt.jsx';
 import { Msg, ask, askType, openModal, toast } from '../overlays.jsx';
 import { toonKlus } from '../Klus.jsx';
 import { clearCache, doorgeven, getUsers, useApp } from '../store.jsx';
 import { AllesVink, Btn, Card, Check, Chip, Field, Loading, Picker, SearchBox, useFilter, MAX_RIJEN, Meer, Leeg } from '../ui.jsx';
 import { typeChip } from './Gebruikers.jsx';
+import { GroepEigenaren, ruimtesOpenen } from './M365Extra.jsx';
 import { Kpi, KopTegels } from '../Rijk.jsx';
 
 
 export default function Groepen() {
+  const { info } = useApp();
   const [gr, setGr] = useState(null);
   const [start] = useState(() => { const z = doorgeven.zoek; if (z && z.soort === 'group') { delete doorgeven.zoek; return z; } return null; });
   const [q, setQ] = useState(start ? start.q : '');
@@ -54,7 +57,7 @@ export default function Groepen() {
   };
   return (
     <>
-      <h2>Groepen en postvakken</h2>
+      <h2 style={{ display: 'flex', alignItems: 'center', gap: 10 }}>Groepen en postvakken<span style={{ marginLeft: 'auto' }}><Btn s icon={DoorOpen} disabled={info.exo === false} onClick={ruimtesOpenen}>Vergaderruimtes en apparatuur</Btn></span></h2>
       <p className="sub">Microsoft 365-groepen, beveiligingsgroepen, distributielijsten en gedeelde postvakken beheren, aanmaken en verwijderen. Vink items aan om er meerdere tegelijk te verwijderen.</p>
       <KopTegels>
         <Kpi icon={Layers} n={gr.length} l="Alles" s={`${types.length} soorten`} k="c" on={!type} onClick={() => setType('')} />
@@ -111,6 +114,7 @@ function Detail({ g, onDeleted, onHernoemd }) {
     if (x) { toast(`De naam is nu ${x.name}.`, 'g'); setNaam(null); onHernoemd(x.name); }
   };
   const [d, setD] = useState(null);
+  const [fout, setFout] = useState(false);   // ophalen mislukt: niet 'Geen leden' zeggen
   const [users, setUsers] = useState([]);
   const [vink, setVink] = useState([]);
   const [r, setR] = useState({ full: true, send: true, behalf: false, auto: true });
@@ -119,7 +123,7 @@ function Detail({ g, onDeleted, onHernoemd }) {
   const laad = async () => {
     setVink([]); setWijzig({});
     const x = await act('group.members', { type: g.type, id: g.id, mail: g.mail }, { msg: 'Leden ophalen...' });
-    setD(x ? x.members : []);
+    setFout(!x); setD(x ? x.members : []);
   };
   useEffect(() => { laad(); getUsers().then(setUsers).catch(() => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const verwijder = async () => {
@@ -140,13 +144,13 @@ function Detail({ g, onDeleted, onHernoemd }) {
           <Btn v="dl" icon={Trash2} disabled={g.sync} onClick={verwijder}>{g.type} verwijderen</Btn>
         </div>
       </div>
-      <Card title={`${sh ? 'Wie heeft toegang' : 'Leden'}${d ? ` (${d.length})` : ''}`} icon={UsersRound}
+      <Card title={`${sh ? 'Wie heeft toegang' : 'Leden'}${d && !fout ? ` (${d.length})` : ''}`} icon={UsersRound}
         right={g.edit && vink.length ? <Btn s v="d" icon={Trash2} onClick={async () => {
           const m = d.filter((x) => vink.includes(x.id));
           if (!await ask(`Verwijderen uit ${g.name}:\n\n${m.map((x) => x.name).join('\n')}`, 'Verwijderen', true)) return;
           if (await act('group.remove', { type: g.type, id: g.id, mail: g.mail, members: m })) laad();
         }}>{vink.length} verwijderen</Btn> : null}>
-        {!d ? <Loading /> : (
+        {!d ? <Loading /> : fout ? <Mislukt wat={sh ? 'De rechten' : 'De leden'} opnieuw={() => { setD(null); laad(); }} /> : (
           <>{g.edit && <AllesVink ids={d.map((m) => m.id)} value={vink} onChange={setVink} />}
           <table>
             {sh && d.length > 0 && <thead><tr><th style={{ width: 30 }} /><th>Wie</th><th>Volledige toegang</th><th>Verzenden als</th><th>Verzenden namens</th><th>Automapping</th><th /></tr></thead>}
@@ -180,6 +184,7 @@ function Detail({ g, onDeleted, onHernoemd }) {
           </tbody></table></>
         )}
       </Card>
+      {!sh && g.type !== 'Dynamisch' && !g.sync && <GroepEigenaren g={g} users={users} />}
       {g.edit ? (
         <Card title={sh ? 'Toegang geven' : 'Lid toevoegen'} icon={UserPlus}>
           {sh && (
@@ -191,7 +196,7 @@ function Detail({ g, onDeleted, onHernoemd }) {
             </div>
           )}
           <Picker placeholder="Zoek gebruiker en klik om toe te voegen..." height={200}
-            items={users.filter((u) => !leden.has(u.upn.toLowerCase())).map((u) => ({ v: u.id, l: u.name, s: u.upn }))}
+            items={users.filter((u) => !leden.has(u.upn.toLowerCase()) && !(sh && u.guest)).map((u) => ({ v: u.id, l: u.name, s: u.upn }))}
             onPick={async (i) => {
               if (sh && !(r.full || r.send || r.behalf)) return toast('Vink minimaal een recht aan.', 'e');
               if (!await ask(`${i.l} toevoegen aan ${g.name}?`, 'Toevoegen')) return;
@@ -216,13 +221,14 @@ function Nieuw({ close, onDone }) {
   const [n, setN] = useState('');
   const [a, setA] = useState('');
   const [dom, setDom] = useState(info.defaultDomain);
+  const [zicht, setZicht] = useState('Private');
   const [bezig, setBezig] = useState(false);
   const exoNodig = k === 'Distributielijst' || k === 'Gedeeld';
   const ok = async () => {
     const alias = a.trim().toLowerCase();
     if (!n.trim() || !/^[a-z0-9._-]+$/.test(alias)) return toast('Vul een naam en een geldig adres in (kleine letters, cijfers, punt, streepje).', 'e');
     setBezig(true);   // lukt het niet, dan blijft het venster open met alles wat is ingevuld
-    const r = await act('group.create', { kind: k, name: n.trim(), alias, domain: dom }, { msg: 'Aanmaken...' });
+    const r = await act('group.create', { kind: k, name: n.trim(), alias, domain: dom, ...(k === 'M365' ? { visibility: zicht } : {}) }, { msg: 'Aanmaken...' });
     setBezig(false);
     if (r) { close(); clearCache('shared'); onDone(); }
   };
@@ -237,7 +243,14 @@ function Nieuw({ close, onDone }) {
       <Field label="Naam *" value={n} onChange={(v) => { setN(v); if (!a || a === n.toLowerCase().replace(/[^a-z0-9]+/g, '.')) setA(v.toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.|\.$/g, '')); }} autoFocus />
       <label className="f">E-mailadres / alias *</label>
       <div className="row"><input type="text" value={a} onChange={(e) => setA(e.target.value)} />
-        <select value={dom} disabled={k === 'Beveiliging'} onChange={(e) => setDom(e.target.value)}>{info.domains.map((d) => <option key={d.id}>{d.id}</option>)}</select></div>
+        {exoNodig && <select value={dom} onChange={(e) => setDom(e.target.value)}>{info.domains.map((d) => <option key={d.id}>{d.id}</option>)}</select>}</div>
+      {k === 'M365' && <>
+        <div className="hint">Microsoft zet het adres op het standaarddomein van de klant{info.defaultDomain ? ` (${info.defaultDomain})` : ''}. Een ander domein kiezen kan hier niet.</div>
+        <label className="f">Wie mag erbij?</label>
+        <select value={zicht} onChange={(e) => setZicht(e.target.value)}>
+          <option value="Private">Privé: alleen leden (aanbevolen)</option>
+          <option value="Public">Openbaar: iedereen in de organisatie kan erbij</option>
+        </select></>}
       {exoNodig && a.trim() && <div className="hint">Het adres wordt <b>{a.trim().toLowerCase()}@{dom}</b>.</div>}
       <div className="hint">{HINT[k]}</div>
       {exoNodig && info.exo === false && <Msg kind="warn">Hiervoor is Exchange Online nodig, en dat is niet verbonden.</Msg>}

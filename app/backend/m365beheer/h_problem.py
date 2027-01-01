@@ -34,6 +34,12 @@ _VELDEN = ['id', 'ticketNumber', 'title', 'description', 'companyID', 'contactID
 _CACHE: dict = {}
 
 
+def _probleem_van(t: dict):
+    """Het gekoppelde problem. Autotask schrijft het veld in antwoorden als problemTicketId; met alleen problemTicketID leek elk ticket ongekoppeld."""
+    w = t.get('problemTicketId')
+    return w if w is not None else t.get('problemTicketID')
+
+
 def _soort(at, soort: str):
     """Waarde van het tickettype (incident / problem / change / service) uit de picklist."""
     from .h_servicedesk import SOORTEN
@@ -111,7 +117,7 @@ def sd_merge_kandidaten(c: Ctx, b: dict) -> dict:
     except ApiFout as e:   # bij het samenvoegen zelf wordt het opnieuw (streng) gecontroleerd
         log.info('Samenvoegen: vaste prijs niet op te vragen (%s)', str(e)[:120])
         vast = {}
-    return {'tickets': lijst, 'fixed': vast, 'problems': open_problemen(at), 'self': {'kind': _kind(at, t), 'problemId': t.get('problemTicketID')}}
+    return {'tickets': lijst, 'fixed': vast, 'problems': open_problemen(at), 'self': {'kind': _kind(at, t), 'problemId': _probleem_van(t)}}
 
 
 def _kind(at, t: dict) -> str:
@@ -154,9 +160,16 @@ def sd_merge(c: Ctx, b: dict) -> dict:
     complete = A.eindstatussen(at, A._instellingen())['complete']
     if complete is None:
         raise ApiFout('Autotask kent geen status Complete; samenvoegen kan niet.')
-    verslag = []
+    verslag, fouten, gedaan_ = [], [], []
     for t in bronnen:
-        verslag.append(_voeg_samen(at, t, doel, complete, klaar))
+        try:
+            verslag.append(_voeg_samen(at, t, doel, complete, klaar, fouten))
+            gedaan_.append(t)
+        except ApiFout as e:
+            fouten.append(f"{t.get('ticketNumber') or t['id']}: {str(e)[:160]}")
+    if not verslag:
+        raise ApiFout('Samenvoegen lukte niet: ' + '; '.join(fouten)[:400])
+    bronnen = gedaan_
     nummers = ', '.join(sorted(v['number'] for v in verslag))
     regels = [f"{len(verslag)} ticket(s) samengevoegd in dit ticket: {nummers}."]
     for v in verslag:
@@ -166,7 +179,7 @@ def sd_merge(c: Ctx, b: dict) -> dict:
                       + (f"; {v['number']} kon niet op Complete worden gezet, sluit dat ticket zelf af" if v['stillOpen'] else '') + '.')
     if vast and any(v['times'] for v in verslag):
         regels.append('Let op: tijd die al op het andere ticket was geboekt, houdt zijn eigen contract en valt niet vanzelf onder de vaste prijs.')
-    _intern(at, doel_id, f'Tickets samengevoegd: {nummers}', '\n'.join(regels))
+    _noot(at, doel_id, f'Tickets samengevoegd: {nummers}', '\n'.join(regels), fouten, doel.get('ticketNumber') or '')
     _wis(doel.get('companyID'))
     from .h_ticketlog import los, _klok_sleutel
     for t in bronnen:   # samengevoegd = klaar: geen concept of koppeling meer op het oude ticket in de app
@@ -175,10 +188,11 @@ def sd_merge(c: Ctx, b: dict) -> dict:
         except Exception:  # noqa: BLE001
             pass
     c.L(f"{len(verslag)} ticket(s) samengevoegd in {doel.get('ticketNumber')}: {nummers}.")
-    return {'target': {'id': doel_id, 'number': doel.get('ticketNumber') or ''}, 'merged': verslag}
+    _meld(c, fouten)
+    return {'target': {'id': doel_id, 'number': doel.get('ticketNumber') or ''}, 'merged': verslag, 'errors': fouten}
 
 
-def _voeg_samen(at, t: dict, doel: dict, complete, klaar: set) -> dict:
+def _voeg_samen(at, t: dict, doel: dict, complete, klaar: set, fouten: list[str]) -> dict:
     tid, did = int(t['id']), int(doel['id'])
     nr, dnr = t.get('ticketNumber') or str(tid), doel.get('ticketNumber') or str(did)
     from .h_ticket import WEG
@@ -223,8 +237,8 @@ def _voeg_samen(at, t: dict, doel: dict, complete, klaar: set) -> dict:
         except ApiFout as e:
             log.info('Samenvoegen: extra contactpersoon niet toegevoegd (%s)', str(e)[:120])
     # 5. het samengevoegde ticket: notitie en Complete
-    _intern(at, tid, f'Samengevoegd in {dnr}', f"Dit ticket is samengevoegd in {dnr} ({doel.get('title') or ''}). Werk verder in {dnr}."
-            + (f"\n{bleef} tijdregel(s) staan nog op dit ticket (gefactureerd of door Autotask niet te verplaatsen)." if bleef else ''))
+    _noot(at, tid, f'Samengevoegd in {dnr}', f"Dit ticket is samengevoegd in {dnr} ({doel.get('title') or ''}). Werk verder in {dnr}."
+            + (f"\n{bleef} tijdregel(s) staan nog op dit ticket (gefactureerd of door Autotask niet te verplaatsen)." if bleef else ''), fouten, nr)
     open_ = False
     if str(t.get('status')) not in {str(k) for k in klaar}:
         try:
@@ -279,7 +293,7 @@ def open_problemen(at, vers: bool = False) -> list[dict]:
         for i in range(0, len(ids), 200):
             for x in at.query('Tickets', [{'op': 'in', 'field': 'problemTicketID', 'value': ids[i:i + 200]}] + [{'op': 'noteq', 'field': 'status', 'value': k} for k in klaar],
                               ['id', 'problemTicketID', 'companyID'], 2000, 2000):
-                tel_open.setdefault(x.get('problemTicketID'), []).append(x)
+                tel_open.setdefault(_probleem_van(x), []).append(x)
     uit = [{**t, 'incidentsOpen': len(tel_open.get(t['id'], [])), 'companies': len({x.get('companyID') for x in tel_open.get(t['id'], [])})} for t in lijst]
     uit.sort(key=lambda t: (-t['incidentsOpen'], -(t.get('hours') or 0)))
     _CACHE['problems'] = (time.time(), uit)
@@ -293,9 +307,17 @@ def sd_problem_lijst(c: Ctx, b: dict) -> dict:
     return {'problems': open_problemen(A._at(), bool(b.get('fresh')))}
 
 
-def _koppel(at, problem_id: int, tickets: list[dict]) -> list[str]:
-    inc = _soort(at, 'incident')
-    gedaan = []
+def _noot(at, tid: int, titel: str, tekst: str, fouten: list[str], nr: str = '') -> None:
+    """Interne notitie na een geslaagde wijziging: lukt die niet, dan een melding en gewoon verder."""
+    try:
+        _intern(at, tid, titel, tekst)
+    except ApiFout as e:
+        log.info('Notitie op %s: %s', nr or tid, str(e)[:160])
+        fouten.append(f'notitie op {nr or tid}: {str(e)[:120]}')
+
+
+def _koppelbaar(at, problem_id: int | None, tickets: list[dict]) -> None:
+    """Alles eerst controleren: er wordt niets gewijzigd als een van de tickets hier niet bij kan."""
     for t in tickets:
         if t['id'] == problem_id:
             continue
@@ -303,12 +325,33 @@ def _koppel(at, problem_id: int, tickets: list[dict]) -> list[str]:
             raise ApiFout(f"{t.get('ticketNumber')} is zelf een problem. Ontkoppel eerst zijn incidenten of maak er in Autotask een incident van.")
         if _is(at, t, 'change'):
             raise ApiFout(f"{t.get('ticketNumber')} is een change request; die hoort niet als incident bij een problem.")
+
+
+def _koppel(at, problem_id: int, tickets: list[dict], fouten: list[str]) -> list[dict]:
+    """Geeft de gekoppelde tickets terug; wat Autotask weigerde komt met ticketnummer in fouten."""
+    inc = _soort(at, 'incident')
+    gedaan = []
+    for t in tickets:
+        if t['id'] == problem_id:
+            continue
         body = {'id': t['id'], 'problemTicketID': problem_id}
         if inc is not None and str(t.get('ticketType')) != str(inc):
             body['ticketType'] = inc   # zoals Autotask: 'Mark as Incident & Associate'
-        at.req('PATCH', 'Tickets', body)
-        gedaan.append(t.get('ticketNumber') or str(t['id']))
+        try:
+            at.req('PATCH', 'Tickets', body)
+            gedaan.append(t)
+        except ApiFout as e:
+            fouten.append(f"{t.get('ticketNumber') or t['id']}: {str(e)[:160]}")
     return gedaan
+
+
+def _nrs(tickets: list[dict]) -> list[str]:
+    return [t.get('ticketNumber') or str(t['id']) for t in tickets]
+
+
+def _meld(c: Ctx, fouten: list[str]) -> None:
+    if fouten:
+        c.L('FOUT: niet gelukt: ' + '; '.join(fouten)[:500])
 
 
 @api('sd.problem.nieuw')
@@ -325,12 +368,13 @@ def sd_problem_nieuw(c: Ctx, b: dict) -> dict:
     tickets = [alle[i] for i in ids if i in alle]
     if not tickets:
         raise ApiFout('Ticket niet gevonden.')
-    al = [t for t in tickets if t.get('problemTicketID') and not b.get('move')]
+    al = [t for t in tickets if _probleem_van(t) and not b.get('move')]
     if al:
         raise ApiFout(f"{', '.join(t.get('ticketNumber') or '' for t in al)} hoort al bij een problem. Een incident hoort bij hooguit één problem; kies 'verplaatsen' om het aan het nieuwe problem te hangen.", 409)
     w = _soort(at, 'problem')
     if w is None:
         raise ApiFout('Autotask kent geen tickettype Problem.')
+    _koppelbaar(at, None, tickets)   # vóór het aanmaken: anders blijft er een leeg problem achter
     eerste = tickets[0]
     titel = str(b.get('title') or '').strip() or f"Problem: {eerste.get('title') or ''}"
     oms = str(b.get('description') or '').strip() or (f"Problem bij {', '.join(t.get('ticketNumber') or '' for t in tickets)}.\n\n" + (eerste.get('description') or ''))
@@ -339,15 +383,22 @@ def sd_problem_nieuw(c: Ctx, b: dict) -> dict:
     if l2:
         inst['queueID'] = l2   # problems zijn werk voor de tweede lijn
     ik = A._ik(at)
-    nieuw = A._nieuw_ticket(at, int(eerste['companyID']), titel[:250], oms, ik, inst, eerste.get('contactID'), zelf=False)
-    at.req('PATCH', 'Tickets', {'id': nieuw['id'], 'ticketType': w, **({'priority': eerste['priority']} if eerste.get('priority') else {})})
-    gedaan = _koppel(at, nieuw['id'], tickets)
-    _intern(at, nieuw['id'], 'Problem aangemaakt', f"Problem aangemaakt vanuit {', '.join(gedaan)} door {ik.get('name') or 'Justdata beheer'}.")
-    for t in tickets:
-        _intern(at, t['id'], f"Gekoppeld aan problem {nieuw.get('number')}", f"Dit incident hoort bij problem {nieuw.get('number')} ({titel}). De oorzaak wordt daar opgelost.")
+    nieuw = A._nieuw_ticket(at, int(eerste['companyID']), titel[:250], oms, ik, inst, eerste.get('contactID'), zelf=False, soort='problem')
+    fouten: list[str] = []
+    try:   # het soort ging al mee bij het aanmaken; hier nog de prioriteit van het incident
+        at.req('PATCH', 'Tickets', {'id': nieuw['id'], 'ticketType': w, **({'priority': eerste['priority']} if eerste.get('priority') else {})})
+    except ApiFout as e:
+        fouten.append(f"prioriteit van {nieuw.get('number')}: {str(e)[:120]}")
+    gekoppeld = _koppel(at, nieuw['id'], tickets, fouten)
+    gedaan = _nrs(gekoppeld)
+    _noot(at, nieuw['id'], 'Problem aangemaakt', f"Problem aangemaakt vanuit {', '.join(_nrs(tickets))} door {ik.get('name') or 'Justdata beheer'}.", fouten, nieuw.get('number') or '')
+    for t in gekoppeld:
+        _noot(at, t['id'], f"Gekoppeld aan problem {nieuw.get('number')}", f"Dit incident hoort bij problem {nieuw.get('number')} ({titel}). De oorzaak wordt daar opgelost.",
+              fouten, t.get('ticketNumber') or '')
     _wis(*{t.get('companyID') for t in tickets})
     c.L(f"Problem {nieuw.get('number')} aangemaakt met {len(gedaan)} incident(en): {', '.join(gedaan)}.")
-    return {'problem': {'id': nieuw['id'], 'number': nieuw.get('number') or '', 'title': titel}, 'linked': gedaan}
+    _meld(c, fouten)
+    return {'problem': {'id': nieuw['id'], 'number': nieuw.get('number') or '', 'title': titel}, 'linked': gedaan, 'errors': fouten}
 
 
 @api('sd.problem.koppel')
@@ -363,18 +414,24 @@ def sd_problem_koppel(c: Ctx, b: dict) -> dict:
     if not p or not _is(at, p, 'problem'):
         raise ApiFout('Het gekozen ticket is geen problem.')
     tickets = [alle[i] for i in ids if i in alle]
-    ander = [t for t in tickets if t.get('problemTicketID') and int(t['problemTicketID']) != pid and not b.get('move')]
+    ander = [t for t in tickets if _probleem_van(t) and int(_probleem_van(t)) != pid and not b.get('move')]
     if ander:
         raise ApiFout(f"{', '.join(t.get('ticketNumber') or '' for t in ander)} hoort al bij een ander problem. Kies 'verplaatsen' om het hierheen te verhuizen.", 409)
-    tickets = [t for t in tickets if not t.get('problemTicketID') or int(t['problemTicketID']) != pid]
-    gedaan = _koppel(at, pid, tickets)
-    for t in tickets:
-        _intern(at, t['id'], f"Gekoppeld aan problem {p.get('ticketNumber')}", f"Dit incident hoort bij problem {p.get('ticketNumber')} ({p.get('title') or ''}).")
+    tickets = [t for t in tickets if not _probleem_van(t) or int(_probleem_van(t)) != pid]
+    _koppelbaar(at, pid, tickets)
+    fouten: list[str] = []
+    gekoppeld = _koppel(at, pid, tickets, fouten)
+    gedaan = _nrs(gekoppeld)
+    if tickets and not gedaan:
+        raise ApiFout('Koppelen lukte niet: ' + '; '.join(fouten)[:400])
+    for t in gekoppeld:
+        _noot(at, t['id'], f"Gekoppeld aan problem {p.get('ticketNumber')}", f"Dit incident hoort bij problem {p.get('ticketNumber')} ({p.get('title') or ''}).", fouten, t.get('ticketNumber') or '')
     if gedaan:
-        _intern(at, pid, 'Incident(en) gekoppeld', f"Gekoppeld als incident: {', '.join(gedaan)}.")
+        _noot(at, pid, 'Incident(en) gekoppeld', f"Gekoppeld als incident: {', '.join(gedaan)}.", fouten, p.get('ticketNumber') or '')
     _wis(p.get('companyID'), *{t.get('companyID') for t in tickets})
     c.L(f"{len(gedaan)} incident(en) gekoppeld aan problem {p.get('ticketNumber')}.")
-    return {'linked': gedaan, 'problem': {'id': pid, 'number': p.get('ticketNumber') or ''}}
+    _meld(c, fouten)
+    return {'linked': gedaan, 'problem': {'id': pid, 'number': p.get('ticketNumber') or ''}, 'errors': fouten}
 
 
 @api('sd.problem.los')
@@ -384,14 +441,20 @@ def sd_problem_los(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     at = A._at()
     alle = _haal(at, b.get('ids') or [])
-    gedaan = []
+    gedaan, fouten = [], []
     for t in alle.values():
-        if t.get('problemTicketID'):
-            at.req('PATCH', 'Tickets', {'id': t['id'], 'problemTicketID': None})
-            gedaan.append(t.get('ticketNumber') or str(t['id']))
+        if _probleem_van(t):
+            try:
+                at.req('PATCH', 'Tickets', {'id': t['id'], 'problemTicketID': None})
+                gedaan.append(t.get('ticketNumber') or str(t['id']))
+            except ApiFout as e:
+                fouten.append(f"{t.get('ticketNumber') or t['id']}: {str(e)[:160]}")
     _wis(*{t.get('companyID') for t in alle.values()})
+    if fouten and not gedaan:
+        raise ApiFout('Loskoppelen lukte niet: ' + '; '.join(fouten)[:400])
     c.L(f"{len(gedaan)} incident(en) losgekoppeld van hun problem.")
-    return {'unlinked': gedaan}
+    _meld(c, fouten)
+    return {'unlinked': gedaan, 'errors': fouten}
 
 
 @api('sd.problem.incidenten')
@@ -427,30 +490,46 @@ def sd_problem_afronden(c: Ctx, b: dict) -> dict:
         raise ApiFout('Beschrijf de oplossing (komt ook bij de incidenten).')
     complete = A.eindstatussen(at, A._instellingen())['complete']
     klaar = {str(k) for k in _klaar(at)}
-    afgerond = []
+    if complete is None:
+        raise ApiFout('Autotask kent geen status Complete; er is niets gewijzigd.')
+    afgerond, fouten = [], []
     if b.get('incidents'):
         for t in at.query('Tickets', [{'op': 'eq', 'field': 'problemTicketID', 'value': pid}], ['id', 'ticketNumber', 'status', 'companyID'], 500, 500):
             if str(t.get('status')) in klaar:
                 continue
-            _intern(at, t['id'], f"Opgelost via problem {p.get('ticketNumber')}", oplossing)
-            at.req('PATCH', 'Tickets', {'id': t['id'], 'status': complete, 'resolution': f"Opgelost via problem {p.get('ticketNumber')}: {oplossing}"[:7900]})
-            afgerond.append(t.get('ticketNumber') or str(t['id']))
-    at.req('PATCH', 'Tickets', {'id': pid, 'status': complete, 'resolution': oplossing[:7900]})
-    _intern(at, pid, 'Problem afgerond', oplossing + (f"\n\nOok afgerond: {', '.join(afgerond)}." if afgerond else ''))
+            nr = t.get('ticketNumber') or str(t['id'])
+            try:   # eerst afronden, dan pas de notitie: één ticket dat niet lukt houdt de rest niet tegen
+                at.req('PATCH', 'Tickets', {'id': t['id'], 'status': complete, 'resolution': f"Opgelost via problem {p.get('ticketNumber')}: {oplossing}"[:7900]})
+            except ApiFout as e:
+                fouten.append(f'{nr}: {str(e)[:160]}')
+                continue
+            afgerond.append(nr)
+            _noot(at, t['id'], f"Opgelost via problem {p.get('ticketNumber')}", oplossing, fouten, nr)
+    dicht = True
+    try:
+        at.req('PATCH', 'Tickets', {'id': pid, 'status': complete, 'resolution': oplossing[:7900]})
+    except ApiFout as e:
+        if not afgerond:
+            raise
+        dicht = False
+        fouten.append(f"problem {p.get('ticketNumber')}: {str(e)[:160]}")
+    if dicht:
+        _noot(at, pid, 'Problem afgerond', oplossing + (f"\n\nOok afgerond: {', '.join(afgerond)}." if afgerond else ''), fouten, p.get('ticketNumber') or '')
     _wis(p.get('companyID'))
-    c.L(f"Problem {p.get('ticketNumber')} afgerond" + (f" met {len(afgerond)} incident(en)." if afgerond else '.'))
-    return {'closed': afgerond}
+    c.L(f"Problem {p.get('ticketNumber')} {'afgerond' if dicht else 'nog niet afgerond'}" + (f"; {len(afgerond)} incident(en) afgerond." if afgerond else '.'))
+    _meld(c, fouten)
+    return {'closed': afgerond, 'done': dicht, 'errors': fouten}
 
 
 def koppeling(at, t: dict) -> dict:
     """Voor het ticketvenster: bij een incident het problem, bij een problem het aantal incidenten."""
     uit: dict = {}
-    if t.get('problemTicketID'):
+    if _probleem_van(t):
         try:
-            p = at.req('GET', f"Tickets/{int(t['problemTicketID'])}").get('item') or {}
+            p = at.req('GET', f"Tickets/{int(_probleem_van(t))}").get('item') or {}
             uit['problem'] = {'id': p.get('id'), 'number': p.get('ticketNumber') or '', 'title': p.get('title') or ''}
         except ApiFout:
-            uit['problem'] = {'id': t['problemTicketID'], 'number': '', 'title': ''}
+            uit['problem'] = {'id': _probleem_van(t), 'number': '', 'title': ''}
     if _is(at, t, 'problem'):
         klaar = {str(k) for k in _klaar(at)}
         r = at.query('Tickets', [{'op': 'eq', 'field': 'problemTicketID', 'value': int(t['id'])}], ['id', 'status'], 500, 500)

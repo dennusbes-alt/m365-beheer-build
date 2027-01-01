@@ -157,7 +157,11 @@ def concept(c: Ctx, pid: int, d: dict) -> tuple[dict, bool]:
               'met technische details in het technische hoofdstuk. Gebruik ALLEEN deze gegevens; verzin niets. Ontbreekt iets dat je nodig hebt, '
               'laat het dan weg (geen "nog aan te vullen" in een klantdocument). Geen wachtwoorden, sleutels of persoonlijke gegevens van '
               'medewerkers van de klant. Opmaak: alinea\'s gescheiden door een lege regel, opsommingen met "- ", koppen met "# ".')
-    a = AD._vraag(prompt, SCHEMA, 'medium', 16000)
+    try:
+        a = AD._vraag(prompt, SCHEMA, 'medium', 16000)
+    except ApiFout as e:   # AI net op (geen tegoed, druk, geen verbinding): het document komt er altijd, dan uit de projectgegevens
+        log.info('Oplevering %s: AI niet beschikbaar (%s); teksten uit de projectgegevens', pid, str(e)[:160])
+        return _sjabloon(d, g), False
     return {k: str(a.get(k) or '').strip() for k, _ in HOOFDSTUKKEN}, True
 
 
@@ -497,14 +501,13 @@ def maak_pdf(d: dict, teksten: dict, door: dict, vast: bool = False) -> tuple[by
 
 # ---------------------------------------------------------------- na versturen: IT Glue en projectstand
 def na_versturen(c: Ctx, pid: int, d: dict, data: bytes, naam: str, teksten: dict, item: dict) -> None:
-    from .h_projectwerk import _lock
+    from .h_projectklant import _wijzig
 
     def werk():
-        with _lock:
-            st = _stand(pid, True)
-            st['opgeleverd'] = {'at': item['at'], 'by': item['by'], 'to': item['to'], 'file': naam}
-            from .h_projectklant import _bewaar
-            _bewaar(pid, st)
+        try:
+            _wijzig(pid, lambda st: st.update(opgeleverd={'at': item['at'], 'by': item['by'], 'to': item['to'], 'file': naam}))
+        except Exception as e:  # noqa: BLE001 - het document moet ook dan nog naar IT Glue
+            log.info('Oplevering project %s vastleggen: %s', pid, str(e)[:160])
         try:
             from . import h_itglue as IG
             from . import h_itgluemap as MAP
@@ -557,12 +560,8 @@ def pr_oplevering_concept(c: Ctx, b: dict) -> dict:
         tk = opl['texts']
     else:
         tk, ai = concept(c, pid, d)
-        from .h_projectwerk import _lock
-        with _lock:
-            s2 = _stand(pid, True)
-            s2['oplevering'] = {'texts': tk, 'ai': ai, 'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'by': 'opgesteld door de app'}
-            from .h_projectklant import _bewaar
-            _bewaar(pid, s2)
+        from .h_projectklant import _wijzig
+        _wijzig(pid, lambda s2: s2.update(oplevering={'texts': tk, 'ai': ai, 'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'by': 'opgesteld door de app'}))
         c.L(f"Project {pid}: concept opleveringsdocument opgesteld{' met AI' if ai else ''}.")
     v = voortgang(d)
     return {'texts': tk, 'ai': ai, 'chapters': [{'key': k, 'title': t} for k, t in HOOFDSTUKKEN], 'saved': opl.get('at', ''),
@@ -572,17 +571,15 @@ def pr_oplevering_concept(c: Ctx, b: dict) -> dict:
 
 @api('pr.oplevering.opslaan')
 def pr_oplevering_opslaan(c: Ctx, b: dict) -> dict:
-    from .h_projectklant import _bewaar, _ik
-    from .h_projectwerk import _lock
+    from .h_projectklant import _ik, _wijzig
     _zet_auth(c)
     pid = int(b['projectId'])
     tk = {k: str((b.get('texts') or {}).get(k) or '')[:20000] for k, _ in HOOFDSTUKKEN}
-    door = _ik(c)
-    with _lock:
-        st = _stand(pid, True)
-        st['oplevering'] = {**(st.get('oplevering') or {}), 'texts': tk, 'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'by': door.get('name') or ''}
-        _bewaar(pid, st)
-    return {'saved': st['oplevering']['at']}
+    if not any(v.strip() for v in tk.values()):
+        raise ApiFout('Het opleveringsdocument heeft geen tekst. Er is niets opgeslagen.')
+    nieuw = {'texts': tk, 'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'by': _ik(c).get('name') or ''}
+    _wijzig(pid, lambda st: st.update(oplevering={**(st.get('oplevering') or {}), **nieuw}))
+    return {'saved': nieuw['at']}
 
 
 @api('pr.oplevering.pdf')

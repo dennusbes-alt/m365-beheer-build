@@ -4,11 +4,14 @@
 // Elke actie komt via de backend (h_ticketlog) als tekst + tijd in het ticket: één tijdregel per werksessie, per kwartier.
 import { functiesVoorAi } from './functies.js';
 import { useEffect, useRef, useState } from 'react';
-import { SquareTerminal, ChevronDown, ChevronUp, Link2, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo, ClipboardList, Laptop, Mail, Megaphone, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor, Phone, Smartphone, GitMerge, Puzzle, Receipt, Users, AlertTriangle } from 'lucide-react';
+import { SquareTerminal, ChevronDown, ChevronUp, Link2, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo, ClipboardList, Laptop, Mail, Megaphone, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor, Phone, Smartphone, GitMerge, Puzzle, Receipt, Users, AlertTriangle, RotateCcw } from 'lucide-react';
 import { act, api, lees } from './api.js';
-import { Msg, ask, openModal, toast } from './overlays.jsx';
+import { Msg, ask, openModal, toast, vraagTekst } from './overlays.jsx';
+import { metOverdracht } from './Overdracht.jsx';
+import { afwijkingMelden } from './AfwijkingMelden.jsx';
 import { Btn, Card, Chip, Loading, Leeg, MeerMenu } from './ui.jsx';
-import { Advies, Notitie, TijdBoeken, Vastleggen, afrondenTickets, afvinklijst } from './Servicedesk.jsx';
+import { Advies, Notitie, TijdBoeken, Vastleggen, afrondenTickets } from './Servicedesk.jsx';
+import { InUitHint, aanvraagInUit, afvinklijst } from './Afvinklijst.jsx';
 import { ContactSnel, MailNaar, contactBewerken, contactInfo, useTicketContact } from './Contact.jsx';
 import { WachtKnop } from './Wachten.jsx';
 import { collegaInschakelen } from './Collega.jsx';
@@ -41,13 +44,15 @@ import Schrijfhulp from './Schrijfhulp.jsx';
 import { TelProcKaart } from './TelProc.jsx';
 import { TijdErbij, boekErbij, standaardTijd } from './TijdErbij.jsx';
 import { usePrefs, zetPrefs } from './Layout.jsx';
+import { metOrganisatie } from './OrgKiezen.jsx';
+import { ApparaatVeld, Geschiedenis, KlantWaarschuwing, useTicketExtra } from './TicketExtra.jsx';
 
 // Tijd boeken op een ticket (knop, timer of balk bovenin); minuten = vooraf ingevuld (timer)
 export async function boekTicketTijd(t, sessie, minuten = null, klaar = null, vanTimer = false) {
   const r = await openModal((close) => <TijdBoeken t={t} ai close={close} sessie={sessie} minuten={minuten} />, { wide: true });
   if (!r) return false;
   if (r.skip) {   // niets boeken (mededeling): timer weg, concept vervalt
-    if (!await act('tl.klok', { soort: 'ticket', id: t.id, actie: 'reset' }, { quiet: true, nobusy: true })) return false;
+    if (!await act('tl.klok', { soort: 'ticket', id: t.id, actie: 'reset' }, { nobusy: true })) return false;
     toast(`${t.number}: niets geboekt, timer weg.`, 'g'); klokGeboekt('ticket', t.id); if (klaar) klaar(); return true;
   }
   // vanuit de timer: de backend zet de timer altijd terug, ook bij boeken op een andere datum via Wanneer (audit B4)
@@ -69,6 +74,7 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
   const [fout, setFout] = useState('');
   const [gen, setGen] = useState(0);
   const omg = useOmgevingen();
+  const extra = useTicketExtra(d?.ticket || {}, gen);   // waarschuwing van de klant en het gekoppelde apparaat
   const laad = () => lees('sd.ticket.detail', { id }, (r) => { setD(r); setFout(''); }).catch((e) => setFout(e.message));
   useEffect(() => { if (!vers) api('tl.open', { id }, { quiet: true }).catch(() => {}); laad(); }, [gen]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const x = setInterval(() => api('tl.stand', { id }, { quiet: true }).then((r) => setD((o) => (o ? { ...o, session: r.session } : o))).catch(() => {}), 20000); return () => clearInterval(x); }, [id]);
@@ -96,13 +102,19 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
           : <Loading text="Ticket openen..." />}</div></div>);
   }
   const t = d.ticket;
+  if (d.readOnly) return <TicketLezen d={d} t={t} extra={extra} ververs={ververs} onClose={onClose} onMin={onMin} />;
   const tk = { ...t };   // vorm die de bestaande acties verwachten
   const wijzig = async (body, msg = 'Opslaan in Autotask...') => {
-    const r = await act('sd.ticket.wijzig', { id: t.id, ...body }, { msg });
+    const r = await metOverdracht('sd.ticket.wijzig', { id: t.id, ...body }, { msg });
     if (r) { if (r.changed) toast(`Bijgewerkt: ${r.what.join('; ')}.`, 'g'); ververs(); }
     return r;
   };
   const mijn = !!d.me && t.assignedId != null && String(t.assignedId) === String(d.me.id);
+  const afgerond = !!(d.statuses || []).find((s) => String(s.value) === String(t.statusId))?.done;
+  const heropenen = async () => {
+    const r = await vraagTekst('Waarom moet dit ticket weer open? Dat komt als interne notitie op het ticket.', { min: 5, okText: 'Heropenen', title: `Ticket ${t.number} heropenen` });
+    if (r && await act('sd.heropenen', { id: t.id, reden: r }, { msg: 'Heropenen...' })) { toast('Het ticket staat weer open.', 'g'); ververs(); }
+  };
   return (
     <div className="tv">
       {/* v2.158: bovenbalk in Justdata-blauw (zoals de app): ticketnummer en klant, vernieuwen.
@@ -132,12 +144,14 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
               wel van mij = Meekijken (werken) en Afronden (de laatste stap stond eerst verstopt onder Acties > Status en afronden) */}
           <Btn icon={MonitorPlay} onClick={() => { zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId }); meekijkenTicket(t).then(ververs); }}
             title="Meekijken op de computer van de klant (Datto RMM web remote); de timer van dit ticket loopt mee">Meekijken</Btn>
-          {mijn && <Btn v="p" icon={CheckCircle2} onClick={() => window.dispatchEvent(new CustomEvent('jd-invoer', { detail: { id: t.id, modus: 'afronden' } }))}
+          {afgerond && <Btn v="p" icon={RotateCcw} onClick={heropenen} title="Terug naar In Progress, met de reden als interne notitie">Heropenen</Btn>}
+          {mijn && !afgerond && <Btn v="p" icon={CheckCircle2} onClick={() => window.dispatchEvent(new CustomEvent('jd-invoer', { detail: { id: t.id, modus: 'afronden' } }))}
             title="Oplossing en tijd, daarna Afgerond (Complete) of Ready to Invoice">Afronden</Btn>}
           {/* v2.158: Meewerken staat bij Gegevens (Tweede behandelaars); 'Hieraan werk ik' en Autotask onder Meer */}
           <SnelActies t={t} klaar={ververs} openen={false} mee={false} />
           <MeerMenu items={[
             { icon: Link2, label: 'Hieraan werk ik', onClick: () => zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId }), title: 'Koppel je verdere werk in de app aan dit ticket (bovenin zichtbaar, ontkoppelen met het kruisje)' },
+            { icon: AlertTriangle, label: 'Afwijking melden', onClick: () => afwijkingMelden({ ticketId: t.id, number: t.number, klant: t.company }), title: 'Klopt er iets niet (uren, contract, levering, factuur)? Leg het vast met wie het oppakt' },
             { icon: ExternalLink, label: 'Openen in Autotask', hidden: !t.url, onClick: () => openUrl(t.url) },
           ]} />
           </div>
@@ -149,8 +163,10 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
           {/* v2.124.8: één regel met wat er aan het ticket hangt (contract, producten, bestelling, licentie, offerte); de kaarten zelf onder Acties.
               v2.161: daarna lopende procedures, dan direct 'Wat wil je doen?' (stond 700 px diep), de beschrijving ingeklapt tot ~4 regels,
               de acties en de rest zoals het was. Er gaat niets weg, alleen de volgorde verandert. */}
+          <KlantWaarschuwing x={extra} />{/* waarschuwing van Autotask bij deze klant; alleen als die er is */}
           <AfnameStrip t={tk} gen={gen} />
           <LicentieKaart t={tk} l={t.license} omg={omg} />{/* alleen bij een actie die nu kan (bijv. gebruiker aanmaken): blijft boven */}
+          <InUitHint t={tk} klaar={klaar} />
           <TelProcKaart t={tk} gen={gen} klaar={klaar} omg={omg} />{/* alleen bij een klant met een vaste procedure (Microsoft 365 + telefonie) */}
           <Invoer d={d} t={tk} klaar={klaar} />
           <Beschrijving t={t} wijzig={wijzig} />
@@ -160,11 +176,34 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
           <ProblemKaart t={t} klaar={klaar} />
           <HoeOplossen t={tk} />
           <Tijdlijn d={d} t={t} opnieuw={ververs} />
+          <Geschiedenis t={t} gen={gen} />
         </div>
         <div className="tv-rechts">
-          <Gegevens d={d} t={t} wijzig={wijzig} />{/* v2.161: scrolt los van het werkvlak; smal venster: één kolom, Gegevens bovenaan en inklapbaar */}
+          <Gegevens d={d} t={t} wijzig={wijzig} extra={extra} opnieuw={ververs} />{/* v2.161: scrolt los van het werkvlak; smal venster: één kolom, Gegevens bovenaan en inklapbaar */}
           <Koppelingen t={t} />
         </div>
+      </div>
+    </div>);
+}
+
+// Alleen lezen: wie geen Autotask-account heeft (de administratie, vanuit Facturatie) ziet wat er gedaan is, zonder knoppen die iets wijzigen
+function TicketLezen({ d, t, extra, ververs, onClose, onMin }) {
+  const veld = (l, w) => (w ? <div className="tv-veld"><label>{l}</label><div>{w}</div></div> : null);
+  return (
+    <div className="tv">
+      <div className="tv-balk">
+        <div className="tv-nr">{t.number} · {t.company}{t.created ? ` · aangemaakt ${t.created}` : ''}</div>
+        <span style={{ flex: 1 }} />
+        <Btn s icon={RefreshCw} onClick={ververs} title="Vernieuwen" aria-label="Vernieuwen" />
+        {!onMin && <Btn s icon={X} onClick={onClose} title="Sluiten (Esc)" aria-label="Sluiten" />}
+      </div>
+      <div className="tv-kop"><div className="tv-kop-l"><h2 style={{ margin: 0 }}>{t.title}</h2>
+        <div className="tv-chips">{t.status && <Chip>{t.status}</Chip>}{t.type && <Chip k="mu">{t.type}</Chip>}<Chip k="mu">{t.hours} uur geboekt</Chip><Chip k="mu">alleen lezen</Chip></div></div></div>
+      <div className="tv-body">
+        <div className="tv-links"><KlantWaarschuwing x={extra} /><Beschrijving t={t} /><Tijdlijn d={d} t={t} lezen /><Geschiedenis t={t} /></div>
+        <div className="tv-rechts"><Card title="Gegevens" icon={Settings}>
+          {veld('Klant', t.company)}{veld('Contactpersoon', t.contact?.name)}<ApparaatVeld t={t} x={extra} lezen />{veld('Behandelaar', t.assigned || 'Nog niemand')}
+          {veld('Status', t.status)}{veld('Prioriteit', t.priority)}{veld('Queue', t.queue)}{veld('Deadline', t.due)}</Card></div>
       </div>
     </div>);
 }
@@ -190,8 +229,10 @@ function Registratie({ s, t, id, zet, boek }) {
     return () => document.removeEventListener('mousedown', op);
   }, [uit]);
   const kies = async (v) => {
+    const oud = keuze;
     setKeuze(v);
-    const r = await act('tl.niveau', { id, niveau: v }, { quiet: true, nobusy: true });
+    const r = await act('tl.niveau', { id, niveau: v }, { nobusy: true });
+    if (!r) setKeuze(oud);
     if (r) { if (r.session) zet(r.session); toast(`Deze registratie wordt geboekt als ${v === 'l1' ? 'Level 1' : 'Level 2'}.`, 'g'); }
   };
   const niveau = <NiveauKeuze value={(s && s.niveau) || keuze} onChange={kies} compact />;
@@ -241,7 +282,7 @@ function Titel({ t, wijzig }) {
 function Beschrijving({ t, wijzig }) {
   const [e, setE] = useState(null);
   return (
-    <Card title="Beschrijving" icon={StickyNote} right={e === null && <Btn s icon={Pencil} onClick={() => setE(t.description)}>Bewerken</Btn>}>
+    <Card title="Beschrijving" icon={StickyNote} right={e === null && wijzig && <Btn s icon={Pencil} onClick={() => setE(t.description)}>Bewerken</Btn>}>
       {e === null ? (t.description ? <LangeTekst tekst={t.description} kort /> : <div className="tv-tekst"><span className="hint">Geen beschrijving.</span></div>) : <>
         <><textarea rows={10} value={e} onChange={(x) => setE(x.target.value)} autoFocus style={{ width: '100%' }} /><Schrijfhulp tekst={e} soort={'notitie'} titel={''} onVervang={setE} /></>
         <div className="btns" style={{ marginTop: 6 }}><Btn s v="p" icon={Save} onClick={async () => { if (await wijzig({ description: e })) setE(null); }}>Opslaan</Btn>
@@ -277,7 +318,7 @@ function HoeOplossen({ t }) {
 }
 
 // ---------------------------------------------------------------- tijdlijn: notities en tijdregels, met corrigeren
-function Tijdlijn({ d, t, opnieuw }) {
+function Tijdlijn({ d, t, opnieuw, lezen = false }) {
   const [filter, setFilter] = useState('alles');
   const items = [
     ...d.notes.map((n) => ({ ...n, soort: 'notitie' })),
@@ -314,8 +355,8 @@ function Tijdlijn({ d, t, opnieuw }) {
             {x.approved && <Chip k="mu">goedgekeurd</Chip>}
             <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }}>
               {x.soort === 'notitie' && <Btn s icon={Copy} onClick={() => navigator.clipboard.writeText(x.text || '').then(() => toast('Gekopieerd: plak het in je bericht aan de klant.', 'g'))} title="Tekst kopiëren (bijv. inloggegevens naar de klant)">{/^Inloggegevens/.test(x.title || '') ? 'Kopiëren' : null}</Btn>}
-              {x.soort === 'notitie' && !x.customer && <><Btn s icon={Pencil} onClick={() => bewerkNotitie(x)} title="Bewerken" /><Btn s icon={Trash2} onClick={() => weg(x)} title="Verwijderen" /></>}
-              {x.soort === 'tijd' && x.canEdit && <><Btn s icon={Pencil} onClick={() => bewerkTijd(x)} title="Tijd of omschrijving corrigeren" /><Btn s icon={Trash2} onClick={() => wegTijd(x)} title="Verwijderen" /></>}
+              {x.soort === 'notitie' && !x.customer && !lezen && <><Btn s icon={Pencil} onClick={() => bewerkNotitie(x)} title="Bewerken" /><Btn s icon={Trash2} onClick={() => weg(x)} title="Verwijderen" /></>}
+              {x.soort === 'tijd' && x.canEdit && !lezen && <><Btn s icon={Pencil} onClick={() => bewerkTijd(x)} title="Tijd of omschrijving corrigeren" /><Btn s icon={Trash2} onClick={() => wegTijd(x)} title="Verwijderen" /></>}
             </span>
           </div>
           {x.text && <Uitklap tekst={x.text} />}
@@ -359,7 +400,7 @@ function TijdBewerken({ x, close }) {
 }
 
 // ---------------------------------------------------------------- gegevens (rechts boven)
-function Gegevens({ d, t, wijzig }) {
+function Gegevens({ d, t, wijzig, extra, opnieuw }) {
   const [contacten, setContacten] = useState(null);
   const [klantZoek, setKlantZoek] = useState(false);
   // v2.161: in een smal venster (laptop, half scherm) staat Gegevens bovenaan en begint ingeklapt; de knop is alleen daar zichtbaar
@@ -411,6 +452,7 @@ function Gegevens({ d, t, wijzig }) {
             {!t.contact.mobile && !t.contact.phone && !t.contact.email && <span className="hint" style={{ margin: 0 }}>Geen telefoon of e-mail bekend.</span>}
             <button className="linkknop" onClick={() => contactInfo(t)}>adres en meer</button>
           </div>)}</div>
+      <ApparaatVeld t={t} x={extra} opnieuw={opnieuw} />
       <div className="tv-veld"><label>Behandelaar</label>
         {(() => {
           // gedeelde resource (bijv. Servicedesk) staat er per rol (collega) in; API-gebruikers en inactieve accounts niet
@@ -532,7 +574,7 @@ function Acties({ d, t, omg, klaar, onClose }) {
     const r = await openModal((close) => <Vastleggen t={t} close={close} />, { wide: true });
     if (!r) return;
     const { min, ...v } = r;
-    const x = await act('ig.vastleggen', { ...v, company: t.company, ticket: `${t.number} ${t.title}`, ticketId: t.id }, { msg: 'Vastleggen in IT Glue...' });
+    const x = await metOrganisatie('ig.vastleggen', { ...v, company: t.company, ticket: `${t.number} ${t.title}`, ticketId: t.id }, { msg: 'Vastleggen in IT Glue...' });
     if (x) { toast(`Vastgelegd in IT Glue bij ${x.org}.${(await boekErbij(t, min, `Oplossing vastgelegd in IT Glue: ${v.title}`, d.session)) || ''}`, 'g'); klaar(); }
   };
   return (
@@ -544,6 +586,8 @@ function Acties({ d, t, omg, klaar, onClose }) {
         {con && (con.allowed || con.directie) && <Actie icon={SquareTerminal} titel="PowerShell / CMD / Bestanden / RDP" uitleg={con.ready ? 'PowerShell, CMD of de verkenner (uploaden en downloaden) of extern bureaublad op een computer van de klant, in een venster van de app' : con.reason} uit={!con.ready} onClick={() => consoleTicket(t)} />}
       </Groep>
       <Groep titel="Klantomgeving">
+        <Actie icon={ClipboardList} titel={t.checklist ? 'Afvinklijst in of uit dienst' : 'Aanvraag in of uit dienst'} uitleg="Gegevens, datum en verantwoordelijke vastleggen; de app zet de afvinklijst klaar en bewaakt de datum"
+          onClick={() => (t.checklist ? afvinklijst(t) : aanvraagInUit(t)).then(klaar)} />
         <Actie icon={UserPlus} titel="Nieuwe gebruiker" uitleg={heeftServer ? `Serveraccount op ${cfg.dc}, Microsoft 365-account en licentie (bestellen of direct aanmaken)` : 'Microsoft 365-account en licentie (bestellen of direct aanmaken)'} v="p"
           onClick={() => nieuweGebruiker(t, omg).then(klaar)} />
         <Actie icon={UserMinus} titel="Medewerker uit dienst" uitleg={heeftServer ? `Licentie opzeggen (Pax8), serveraccount uitschakelen op ${cfg.dc} en Microsoft 365 uit dienst` : 'Licentie opzeggen (Pax8) en Microsoft 365 uit dienst'}
@@ -629,7 +673,7 @@ function OmgevingInrichten({ t, omg, directie }) {
     if (!open) return;
     api('rmm.siteapparaten', { companyId: t.companyId, companyName: t.company, servers: true }, { quiet: true })
       .then((r) => { const s = (r.devices || []).filter((x) => /server/i.test(`${x.type} ${x.os}`)); setServers(s); const dc = s.find((x) => /dc|ad\b|domain/i.test(x.name)) || s[0];
-        if (dc) setV((o) => ({ ...o, uid: dc.uid, domain: o.domain || (dc.user && dc.user.includes('\\') ? `${dc.user.split('\\')[0].toLowerCase()}.local` : '') })); })
+        if (dc) setV((o) => ({ ...o, uid: dc.uid })); })
       .catch((e) => { toast(e.message, 'e'); setServers([]); });
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const bewaar = async () => {
@@ -650,12 +694,12 @@ function OmgevingInrichten({ t, omg, directie }) {
         <label className="f">Domeincontroller</label>
         <select value={v.uid} onChange={(e) => setV({ ...v, uid: e.target.value })}>{servers.map((s) => <option key={s.uid} value={s.uid}>{s.name} ({s.os}{s.online ? '' : ', offline'})</option>)}</select>
         <div className="row" style={{ gap: 8 }}>
-          <div><label className="f">Domein</label><input value={v.domain} onChange={(e) => setV({ ...v, domain: e.target.value })} placeholder="klant.local" /></div>
+          <div><label className="f">Domein (optioneel)</label><input value={v.domain} onChange={(e) => setV({ ...v, domain: e.target.value })} placeholder="leeg = zoekt de server zelf" title="Leeg: het script neemt het domein van de server zelf" /></div>
           <div><label className="f">Standaard kopie van (optioneel)</label><input value={v.template} onChange={(e) => setV({ ...v, template: e.target.value })} placeholder="bijv. j.jansen" /></div>
         </div>
         <label className="chk" style={{ marginTop: 6 }}><input type="checkbox" checked={v.sync} onChange={(e) => setV({ ...v, sync: e.target.checked })} /><span>Synchroniseert met Microsoft 365 (Entra Connect)</span></label>
         {!omg?.adComponent && <Msg kind="warn">Kies ook eenmalig het Datto-component 'AD-gebruiker kopieren' bij Instellingen &gt; Datto RMM; anders kan de app de job niet starten.</Msg>}
-        <div className="btns" style={{ marginTop: 6 }}><Btn s v="p" icon={Save} disabled={!v.uid || !v.domain.trim()} onClick={bewaar}>Opslaan</Btn><Btn s onClick={() => setOpen(false)}>Annuleren</Btn></div>
+        <div className="btns" style={{ marginTop: 6 }}><Btn s v="p" icon={Save} disabled={!v.uid} onClick={bewaar}>Opslaan</Btn><Btn s onClick={() => setOpen(false)}>Annuleren</Btn></div>
       </>}
     </div>);
 }

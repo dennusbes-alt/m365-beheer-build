@@ -29,7 +29,7 @@ from .h_crosstenant import tenant_id
 
 log = logging.getLogger('m365beheer')
 _JOBS: dict = {}
-_BRONTOK: dict = {}   # (doeltenant, brontenant) -> (AppToken, app, keyId) voor de controle en de lijsten (alleen geheugen)
+_BRONTOK: dict = {}   # (doeltenant, brontenant) -> (AppToken, app, keyId, tijd) voor de controle en de lijsten (alleen geheugen)
 
 
 def _bron_tid(c: Ctx, b: dict) -> tuple[str, str]:
@@ -48,11 +48,20 @@ def _brontoken(c: Ctx, tid: str, vers: bool = False) -> M.AppToken | None:
         return None
     sl = (c.t.id, tid)
     oud = _BRONTOK.get(sl)
-    if oud and not vers and oud[1]['id'] == app['id']:
+    if oud and not vers and oud[1]['id'] == app['id'] and time.time() - oud[3] < 36 * 3600:   # het geheim geldt 2 dagen; de app kan langer open staan
         return oud[0]
     geheim, key = M.geheim_maak(c, app, dagen=2)
     tok = M.AppToken(tid, app['appId'], geheim)
-    _BRONTOK[sl] = (tok, app, key)
+    _BRONTOK[sl] = (tok, app, key, time.time())
+    if oud and oud[1]['id'] == app['id']:
+        M.geheim_weg(c.g, app, oud[2])
+    return tok
+
+
+def _brontoken_nodig(c: Ctx, tid: str) -> M.AppToken:
+    tok = _brontoken(c, tid)
+    if not tok:
+        raise ApiFout('Maak eerst de lees-app voor de bron aan (stap 1).')
     return tok
 
 
@@ -116,9 +125,7 @@ def _koppel(bron: list[dict], doel: list[dict], sleutel) -> dict:
 def fk_sources(c: Ctx, b: dict) -> dict:
     """{source}: gebruikers (OneDrive) en sites van bron en doel, met een voorstel voor de koppeling."""
     tid, _ = _bron_tid(c, b)
-    tok = _brontoken(c, tid)
-    if not tok:
-        raise ApiFout('Maak eerst de lees-app voor de bron aan (stap 1).')
+    tok = _brontoken_nodig(c, tid)
     bu = M.alle(tok, '/users?$select=id,displayName,userPrincipalName,mail,accountEnabled&$top=999')
     bs = M.alle(tok, '/sites/getAllSites?$select=id,displayName,webUrl,name&$top=999')
     du = c.g.all('/users?$select=id,displayName,userPrincipalName,mail&$top=999')
@@ -140,9 +147,11 @@ def fk_sources(c: Ctx, b: dict) -> dict:
 def fk_libraries(c: Ctx, b: dict) -> dict:
     """{source, side: bron|doel, siteId}: documentbibliotheken van een site."""
     sid = str(b.get('siteId') or '')
+    if not sid:
+        raise ApiFout('Kies eerst een site.')
     if b.get('side') == 'bron':
         tid, _ = _bron_tid(c, b)
-        l = M.alle(_brontoken(c, tid), f'/sites/{sid}/drives?$select=id,name,driveType')
+        l = M.alle(_brontoken_nodig(c, tid), f'/sites/{sid}/drives?$select=id,name,driveType')
     else:
         l = c.g.all(f'/sites/{sid}/drives?$select=id,name,driveType')
     return {'libraries': [{'id': d['id'], 'name': d.get('name') or ''} for d in l if d.get('driveType') in (None, 'documentLibrary')]}
@@ -239,7 +248,16 @@ def _ronde(job: dict) -> None:
                 pad = '/'.join(x for x in [it.get('folder', '').strip('/'), m] if x)
                 ouder, _, naam = pad.rpartition('/')
                 url = f"{M.pad_url(ddrive, ouder)}:/children" if ouder else f'/drives/{ddrive}/root/children'
-                M.graph(job['doel'], 'POST', url, json={'name': naam, 'folder': {}, '@microsoft.graph.conflictBehavior': 'fail'})
+                try:
+                    r = M.graph(job['doel'], 'POST', url, json={'name': naam, 'folder': {}, '@microsoft.graph.conflictBehavior': 'fail'})
+                    reden = '' if r.status_code < 400 or r.status_code == 409 else f'{r.status_code} {r.text[:120]}'   # 409: bestaat al
+                except ApiFout as e:
+                    reden = str(e)
+                if reden:
+                    with job['lk']:
+                        it['failed'] += 1
+                        if len(job['errors']) < 500:
+                            job['errors'].append({'source': it['label'], 'file': m, 'error': f'Map maken lukte niet: {reden}'})
             with ThreadPoolExecutor(max_workers=4) as ex:
                 list(ex.map(lambda f: _een(job, it, bdrive, ddrive, f), bestanden))
             it['state'] = 'gestopt' if job['stop'] else ('klaar' if not it['failed'] else 'klaar met fouten')
@@ -254,7 +272,9 @@ def _draai(job: dict) -> None:
     try:
         with achtergrond():
             while not job['stop']:
-                job['round'] += 1
+                with job['lk']:
+                    job['round'] += 1
+                    job['errors'] = []   # fouten horen bij deze ronde; wat nu wel lukt, hoort niet meer als fout in de lijst
                 _ronde(job)
                 if not job['repeat'] or job['stop']:
                     break
@@ -302,7 +322,7 @@ def fk_start(c: Ctx, b: dict) -> dict:
         g2, k2 = M.geheim_maak(c, dapp)
         opruimen.append((dapp, k2, None))
         dtok = M.token_klaar(c.t.id, dapp['appId'], g2, ('Files.ReadWrite.All',))
-    except ApiFout:
+    except Exception:
         for app, key, _ in opruimen:
             M.geheim_weg(c.g, app, key)
         raise

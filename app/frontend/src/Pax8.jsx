@@ -1,5 +1,5 @@
 // Pax8: actuele licentieprijzen (maand en jaar) gekoppeld aan de Autotask-diensten en per klant de Pax8-abonnementen naast het
-// contract. De app bestelt niets in Pax8. Instellingen > Pax8 (koppeling en diensten) en het bedrijfsvenster (per klant).
+// contract. Bestellen gaat in Pax8 > Bestellen (Pax8Inkoop.jsx). Instellingen > Pax8 (koppeling en diensten) en het bedrijfsvenster (per klant).
 import { useEffect, useRef, useState } from 'react';
 import { Archive, ArrowRightLeft, CheckCircle2, Link2, Plus, RefreshCw, Search } from 'lucide-react';
 import { act, api } from './api.js';
@@ -19,7 +19,7 @@ export function Pax8Koppeling() {
   return (
     <div className="card" style={{ padding: 18 }}>
       <h3 style={{ marginTop: 0 }}><Link2 size={18} /> Pax8</h3>
-      <div className="hint" style={{ marginTop: 0 }}>Actuele inkoop- en verkoopprijzen van licenties (maand- en jaartermijn) voor de Autotask-diensten, contracten en het samenstellen van een contract; per klant wat er in Pax8 loopt. De app bestelt niets in Pax8. API-sleutel: Pax8 &gt; Integrations &gt; API credentials &gt; Create API credential.</div>
+      <div className="hint" style={{ marginTop: 0 }}>Actuele inkoop- en verkoopprijzen van licenties (maand- en jaartermijn) voor de Autotask-diensten, contracten en het samenstellen van een contract; per klant wat er in Pax8 loopt. Bestellen, ophogen en opzeggen doe je bij Pax8 in het menu. API-sleutel: Pax8 &gt; Integrations &gt; API credentials &gt; Create API credential.</div>
       {s.configured ? <div className="btns" style={{ alignItems: 'center' }}><Chip k="g">gekoppeld</Chip><span className="hint" style={{ margin: 0 }}>{s.mapped} dienst(en) gekoppeld{s.lastSync ? ` · prijzen bijgewerkt ${s.lastSync}` : ''}</span>{s.admin && <Btn s onClick={weg}>Ontkoppelen</Btn>}</div>
         : !s.admin ? <Msg kind="info">Alleen de app-beheerder kan Pax8 koppelen.</Msg> : (
           <div className="row" style={{ gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
@@ -33,12 +33,13 @@ export function Pax8Koppeling() {
 export function Pax8Diensten() {
   const [d, setD] = useState(null);
   const [inst, setInst] = useState(null);
+  const bewaard = useRef(null);   // laatste instellingen die de server kent: daarnaar terug als bewaren mislukt
   const [q, setQ] = useState('');
-  const laad = (fresh) => api('px.licenties', { fresh: !!fresh }, { quiet: true }).then((r) => { setD(r); setInst(r.settings || null); }).catch((e) => setD({ error: e.message, products: [] }));
+  const laad = (fresh) => api('px.licenties', { fresh: !!fresh }, { quiet: true }).then((r) => { setD(r); setInst(r.settings || null); bewaard.current = r.settings || null; }).catch((e) => setD({ error: e.message, products: [] }));
   useEffect(() => { laad(false); }, []);
   if (!d) return <Card title="Licenties en prijzen (Pax8)" icon={ArrowRightLeft}><Loading text="Pax8-producten, prijzen en abonnementen ophalen..." /></Card>;
   if (d.configured === false) return null;
-  const koppel = async (items) => { if (await act('px.koppel', { items }, { msg: 'Koppelen...', quiet: true })) laad(); };
+  const koppel = async (items) => { if (await act('px.koppel', { items }, { msg: 'Koppelen...' })) laad(); };
   const nieuwe = async (p, t) => {
     const r = await act('px.dienst.nieuw', { productId: p.id, productName: p.name, term: t.term }, { msg: 'Autotask-dienst aanmaken...' });
     if (r) { toast(`Dienst ${r.name} aangemaakt en gekoppeld.`, 'g'); laad(true); }
@@ -46,12 +47,20 @@ export function Pax8Diensten() {
   const bijwerken = async (contracts, ids) => {
     if (contracts && !await ask('Ook de prijs op alle lopende contracten van klanten gelijkzetten aan Pax8? Dat verandert wat klanten vanaf nu betalen voor deze licenties.', 'Ook contracten', true)) return;
     const r = await act('px.bijwerken', { contracts, ids }, { msg: 'Prijzen overnemen uit Pax8...' });
-    if (r) { toast(`${r.services} dienst(en)${contracts ? ` en ${r.contracts} contractregel(s)` : ''} bijgewerkt.${r.errors.length ? ` Niet gelukt: ${r.errors.slice(0, 3).join('; ')}` : ''}`, r.errors.length ? 'e' : 'g'); laad(true); }
+    if (r) { toast(`${r.services} dienst(en)${contracts ? ` en ${r.contracts} contractregel(s)` : ''} bijgewerkt.${r.errors.length ? ` Niet gelukt: ${r.errors.slice(0, 3).join('; ')}` : ''}`, r.errors.length ? 'e' : 'g'); if (r.notes?.length) toast(`Let op: ${r.notes.slice(0, 3).join('; ')}`, 'o'); laad(true); }
   };
-  const zetInst = async (n) => { setInst(n); await act('px.instellingen', { settings: n }, { quiet: true, nobusy: true }); };
+  const zetInst = async (n) => {
+    setInst(n);
+    const r = await act('px.instellingen', { settings: n }, { nobusy: true });
+    if (r) bewaard.current = r.settings; else setInst(bewaard.current);
+  };
   const toevoegen = async () => {
     const r = await openModal((close) => <ProductKiezen close={close} />, { wide: true });
-    if (r && await act('px.product.toevoegen', { id: r.productId, name: r.productName }, { quiet: true })) laad();
+    if (!r) return;
+    const x = await act('px.product.toevoegen', { id: r.productId, name: r.productName }, { msg: 'Product toevoegen en diensten aanmaken...' });
+    if (!x) return;
+    toast(`${r.productName} toegevoegd${x.created.length ? `, ${x.created.length} Autotask-dienst(en) aangemaakt` : ''}.${x.errors?.length ? ` Niet gelukt: ${x.errors.join('; ')}` : ''}`, x.errors?.length ? 'e' : 'g');
+    laad();
   };
   const voorstellen = d.products.flatMap((p) => p.terms.filter((t) => !t.service && t.suggest).map((t) => ({ serviceId: t.suggest.id, productId: p.id, productName: p.name, term: t.term })));
   const afwijkend = d.products.reduce((n, p) => n + p.terms.filter((t) => t.differs).length, 0);
@@ -85,7 +94,7 @@ export function Pax8Diensten() {
           <tbody>{lijst.map((p) => [
             <tr key={p.id} className="px-product"><td colSpan={6}><b>{p.name}</b>{p.total ? <span className="hint" style={{ margin: '0 0 0 8px' }}>{p.total} in gebruik</span> : null}
               {p.error && <span className="hint" style={{ color: 'var(--rd)', marginLeft: 8 }}>{p.error}</span>}
-              {p.extra && d.canEdit && <button className="linkknop" style={{ marginLeft: 8 }} onClick={async () => { if (await act('px.product.toevoegen', { id: p.id, remove: true }, { quiet: true })) laad(); }}>uit de lijst</button>}</td></tr>,
+              {p.extra && d.canEdit && <button className="linkknop" style={{ marginLeft: 8 }} onClick={async () => { if (await act('px.product.toevoegen', { id: p.id, remove: true }, { msg: 'Uit de lijst halen...' })) laad(); }}>uit de lijst</button>}</td></tr>,
             ...p.terms.map((t) => (
               <tr key={`${p.id}-${t.term}`} style={t.differs ? { background: '#fff6e8' } : undefined}>
                 <td style={{ paddingLeft: 22 }}>{t.label}{!t.found && <div className="hint" style={{ color: 'var(--rd)', margin: 0 }}>Pax8 heeft voor deze termijn geen prijs</div>}</td>
@@ -110,8 +119,9 @@ export function Pax8Diensten() {
 }
 
 async function opruimen() {
-  const r = await api('px.opruimen', {}, { quiet: true });
-  const lijst = (r && r.candidates) || [];
+  const r = await act('px.opruimen', {}, { msg: 'Diensten in Autotask nalopen...' });
+  if (!r) return false;
+  const lijst = r.candidates || [];
   if (!lijst.length) { toast('Niets op te ruimen: alle licentiediensten in Autotask horen bij de afspraak.', 'g'); return false; }
   const ids = await openModal((close) => <Opruimen lijst={lijst} close={close} />, { wide: true });
   if (!ids || !ids.length) return false;
@@ -169,24 +179,24 @@ export function Pax8Klant({ companyId, companyName }) {
     return (
       <Card title="Licenties volgens Pax8" icon={ArrowRightLeft}>
         <div className="hint" style={{ marginTop: 0 }}>Deze klant is in Pax8 niet op naam gevonden.</div>
-        {(d.candidates || []).length > 0 && <div className="btns">{d.candidates.map((x) => <Btn key={x.id} s onClick={async () => { if (await act('px.klant.koppel', { companyId, pax8Id: x.id }, { msg: 'Koppelen...' })) laad(null); }}>Koppelen aan {x.name}</Btn>)}</div>}
+        {d.canEdit && (d.candidates || []).length > 0 && <div className="btns">{d.candidates.map((x) => <Btn key={x.id} s onClick={async () => { if (await act('px.klant.koppel', { companyId, pax8Id: x.id }, { msg: 'Koppelen...' })) laad(null); }}>Koppelen aan {x.name}</Btn>)}</div>}
       </Card>);
   }
   const verschil = (d.subscriptions || []).filter((x) => x.delta && x.serviceId);
   const gelijk = async () => {
-    if (!await ask(`Aantallen op het contract gelijkzetten aan Pax8?\n\n${verschil.map((x) => `${x.product} (${x.termLabel}): ${x.contractQty} -> ${x.qty}`).join('\n')}`, 'Gelijkzetten')) return;
-    const r = await act('px.gelijkzetten', { contractId: cid, items: verschil.map((x) => ({ serviceId: x.serviceId, delta: x.delta, name: x.product })) }, { msg: 'Contract aanpassen...' });
+    if (!await ask(`Aantallen op het contract gelijkzetten aan Pax8?\n\n${verschil.map((x) => `${x.product} (${x.termLabel}): ${x.contractQty} -> ${x.contractQty + x.delta}`).join('\n')}`, 'Gelijkzetten')) return;
+    const r = await act('px.gelijkzetten', { contractId: cid, items: verschil.map((x) => ({ serviceId: x.serviceId, delta: x.delta, from: x.contractQty, name: x.product })) }, { msg: 'Contract aanpassen...' });
     if (r) { toast(`${r.ok} dienst(en) aangepast.${r.errors.length ? ` Niet gelukt: ${r.errors.join('; ')}` : ''}`, r.errors.length ? 'e' : 'g'); laad(cid); }
   };
   return (
     <Card title={`Licenties volgens Pax8 (${d.company.name})`} icon={ArrowRightLeft} right={<div className="btns">
       {d.contracts.length > 1 && <select value={cid || ''} onChange={(e) => laad(+e.target.value)} style={{ width: 'auto' }}>{d.contracts.map((k) => <option key={k.id} value={k.id}>{k.name}{k.default ? ' (standaard)' : ''}</option>)}</select>}
       {d.canEdit && verschil.length > 0 && cid && <Btn s v="p" onClick={gelijk}>Contract gelijkzetten ({verschil.length})</Btn>}</div>}>
-      {verschil.length > 0 ? <Msg kind="warn">{verschil.length} licentie(s) wijken af tussen Pax8 en het contract.</Msg> : <div className="hint" style={{ marginTop: 0 }}>Pax8 en het contract komen overeen.</div>}
+      {verschil.length > 0 ? <Msg kind="warn">{verschil.length} licentie(s) wijken af tussen Pax8 en het contract.</Msg> : <div className="hint" style={{ marginTop: 0 }}>{(d.subscriptions || []).some((x) => x.kind === 'lang') ? 'Er loopt een meerjarig contract in Pax8: controleer de aantallen zelf, de app past die niet aan.' : 'Pax8 en het contract komen overeen.'}</div>}
       <table className="vastkop"><thead><tr><th>Licentie</th><th>Termijn</th><th>Pax8</th><th>Contract</th><th>Inkoop / verkoop</th></tr></thead>
         <tbody>{(d.subscriptions || []).map((x) => (
           <tr key={x.id} style={x.delta ? { background: '#fff6e8' } : undefined}>
-            <td><b>{x.product}</b>{!x.mapped && <div className="hint">geen Autotask-dienst gekoppeld (Instellingen &gt; Pax8)</div>}{x.status && x.status !== 'Active' && <Chip k="mu">{x.status}</Chip>}</td>
+            <td><b>{x.product}</b>{x.kind && x.kind !== 'gewoon' ? <div className="hint">{x.kind === 'lang' ? 'meerjarig contract: controleer het contract zelf' : `${x.kind}: hoort niet op het contract`}</div> : !x.mapped && <div className="hint">geen Autotask-dienst gekoppeld (Instellingen &gt; Pax8)</div>}{x.status && x.status !== 'Active' && <Chip k="mu">{x.status}</Chip>}</td>
             <td>{x.termLabel}{x.end ? <div className="hint">tot {x.end}</div> : null}</td>
             <td>{x.qty}</td><td>{x.mapped ? x.contractQty : '-'}{x.delta ? <Chip k="o">{x.delta > 0 ? '+' : ''}{x.delta}</Chip> : null}</td>
             <td>{eur(x.cost)} / {eur(x.price)}</td>

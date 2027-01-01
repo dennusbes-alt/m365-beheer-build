@@ -1,18 +1,21 @@
 // Acties vanuit een ticket: nieuwe gebruiker (servergebruiker via Datto op de domeincontroller + Microsoft 365-account + licentie)
 // en computerinstallatie (Datto-componenten van de klant op een gekozen pc). Instellen per klant: Instellingen > Datto RMM.
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Cloud, HardDrive, KeyRound, Loader2, Megaphone, MonitorDown, Package, Play, RefreshCw, Search, Server, UserMinus, UserPlus, XCircle } from 'lucide-react';
+import { CheckCircle2, Cloud, HardDrive, KeyRound, Megaphone, MonitorDown, Package, Play, RefreshCw, Search, Server, UserMinus, UserPlus } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Check, Chip, Loading, genPw } from './ui.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
 import { LicentieBijKeuze, LicentieOpzegKeuze, LicentieOpzegUitleg, licKlaar, licVelden, opzegKlaar, opzegVelden } from './Licenties.jsx';
 import { ApparaatKiezer } from './Apparaatkiezer.jsx';
+import { jobStand, useJobs } from './DattoJobs.jsx';
 import { useM365 } from './koppelingen.js';
 import { LicentiesNu, useLicentiesNu } from './LicentiesNu.jsx';
 import { ZelfInPax8 } from './Pax8Zelf.jsx';
 import { TelProcHint, telStart, useTelProc, viaProcedure } from './TelProc.jsx';
-import { UitlegVoorstel, useMyGlue } from './NieuwAfronden.jsx';
+import { HtMelding, UitlegVoorstel, htVul, useHandtekening, useMyGlue } from './NieuwAfronden.jsx';
+
+const naamVan = (x) => [x?.given, x?.sur].filter(Boolean).join(' ').trim();
 
 // Welke klanten hebben servergebruikers / computerinstallatie (1 min onthouden)
 let _omg = null; let _omgT = 0;
@@ -29,29 +32,16 @@ const sam = (v, a) => `${v}.${a}`.toLowerCase().normalize('NFD').replace(/[̀-ͯ
 
 // Status van Datto-jobs, ververst elke 4 s tot alles klaar is
 function JobStatus({ jobs }) {
-  const [st, setSt] = useState({});
-  const t = useRef(null);
-  useEffect(() => {
-    const vraag = async () => {
-      try {
-        const r = await api('omg.job', { jobs: jobs.map((j) => ({ uid: j.uid })) }, { quiet: true });
-        const m = Object.fromEntries(r.jobs.map((x) => [x.uid, x]));
-        setSt(m);
-        if (r.jobs.some((x) => !x.done)) t.current = setTimeout(vraag, 4000);
-      } catch { t.current = setTimeout(vraag, 15000); }
-    };
-    vraag();
-    return () => clearTimeout(t.current);
-  }, [jobs]);
+  const st = useJobs(jobs, 4000);
   return (
     <div style={{ display: 'grid', gap: 6, marginTop: 8 }}>
       {jobs.map((j) => {
         const s = st[j.uid];
-        const icoon = !s || !s.done ? <Loader2 size={15} className="draai" /> : s.ok === false ? <XCircle size={15} color="#c0392b" /> : <CheckCircle2 size={15} color="#1b8a55" />;
+        const { k, tekst, icoon } = jobStand(s);
         return (
           <div key={j.uid} className="card" style={{ padding: 8 }}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>{icoon}<b>{j.component || j.name}</b>
-              <Chip k={!s || !s.done ? 'mu' : s.ok === false ? 'r' : 'g'}>{!s ? 'gestart' : !s.done ? (s.status || 'bezig') : s.ok === false ? 'mislukt' : 'gelukt'}</Chip></div>
+              <Chip k={k}>{tekst}</Chip></div>
             {s?.output && <details style={{ marginTop: 4 }}><summary className="hint" style={{ cursor: 'pointer', margin: 0 }}>Uitvoer</summary>
               <pre style={{ whiteSpace: 'pre-wrap', fontSize: 11.5, maxHeight: 180, overflow: 'auto', margin: '4px 0 0' }}>{s.output}</pre></details>}
           </div>);
@@ -119,7 +109,7 @@ export function AdKiezer({ companyId, value, onChange, naam = '', email = '', on
 
 // opts: {runId, vooraf: {given, sur, email}} vanuit de vaste procedure; zonder runId gaat een klant met zo'n procedure eerst daarheen
 export const uitDienst = async (t, omg, opts = {}) => {
-  const p = opts.runId ? null : await viaProcedure(t, 'uit');
+  const p = opts.runId ? null : await viaProcedure(t, 'uit', naamVan(opts.vooraf));
   return p ? p.uit : openModal((close) => <UitDienstVenster t={t} omg={omg} opts={opts} close={close} />, { wide: true });
 };
 
@@ -235,7 +225,7 @@ function UitDienstVenster({ t, omg, opts, close }) {
 // na het bestellen komt er een melding en staat in het ticket 'Gebruiker nu aanmaken'. Ja = direct het Microsoft 365-scherm (ingevuld).
 // opts: {alleenServer, vooraf: {given, sur, title, mobile}, licId, besteld}
 export const nieuweGebruiker = async (t, omg, opts = {}) => {
-  const p = opts.runId || opts.alleenServer || opts.besteld ? null : await viaProcedure(t, 'nieuw');
+  const p = opts.runId || opts.alleenServer || opts.besteld ? null : await viaProcedure(t, 'nieuw', naamVan(opts.vooraf));
   return p ? p.uit : openModal((close) => <NieuweGebruiker t={t} omg={omg} opts={opts} close={close} />, { wide: true });
 };
 export const omgevingenVergeten = () => { _omg = null; _omgT = 0; };
@@ -244,7 +234,9 @@ function NieuweGebruiker({ t, omg, opts, close }) {
   const cfg = (omg?.detail || {})[String(t.companyId)] || {};
   const heeftServer = !opts.alleenM365 && (omg?.server || []).includes(String(t.companyId));   // alleenM365: in de procedure is de server een eigen stap
   const vo = opts.vooraf || {};
-  const [v, setV] = useState({ given: vo.given || '', sur: vo.sur || '', mobile: vo.mobile || '', title: vo.title || '' });
+  const [v, setV] = useState({ given: vo.given || '', sur: vo.sur || '', mobile: vo.mobile || '', title: vo.title || '', dept: vo.dept || '', phone: vo.phone || '' });
+  const ht = useHandtekening({ companyId: t.companyId, company: t.company, ticketId: t.id });
+  useEffect(() => { if (ht) setV((x) => ({ ...x, ...htVul(ht, x) })); }, [ht]);
   const [licKeuze, setLicKeuze] = useState(opts.alleenServer ? 'geen' : opts.besteld ? 'vrij' : '');   // '' = nog kiezen, 'vrij' of 'bestellen'
   const [server, setServer] = useState(heeftServer && (opts.alleenServer || !(opts.besteld && vo.server)));
   const [m365W, setM365] = useState(!opts.alleenServer && !(heeftServer && cfg.sync));
@@ -270,7 +262,7 @@ function NieuweGebruiker({ t, omg, opts, close }) {
   const serverOk = !server || (srv.template.trim() && srv.sam && srv.pw.length >= 10);
   const naarM365 = () => {
     window.dispatchEvent(new CustomEvent('jd-m365-nieuw', { detail: { companyId: t.companyId, company: t.company, ticket: { id: t.id, number: t.number, title: t.title }, licId: opts.licId || null,
-      user: { given: v.given.trim(), sur: v.sur.trim(), mobile: v.mobile.trim(), title: v.title.trim(), skus: licKeuze === 'vrij' && sku ? [sku] : [], pw: server ? srv.pw : '', runId: run.current, company: t.company } } }));
+      user: { given: v.given.trim(), sur: v.sur.trim(), mobile: v.mobile.trim(), title: v.title.trim(), dept: v.dept.trim(), phone: v.phone.trim(), skus: licKeuze === 'vrij' && sku ? [sku] : [], pw: server ? srv.pw : '', runId: run.current, company: t.company } } }));
     close(true);
   };
   const serverStarten = async () => {
@@ -313,9 +305,12 @@ function NieuweGebruiker({ t, omg, opts, close }) {
         <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
           <div style={{ flex: 1, minWidth: 160 }}><label className="f">Voornaam</label><input type="text" value={v.given} onChange={z('given')} autoFocus style={{ width: '100%' }} /></div>
           <div style={{ flex: 1, minWidth: 160 }}><label className="f">Achternaam</label><input type="text" value={v.sur} onChange={z('sur')} style={{ width: '100%' }} /></div>
-          <div style={{ flex: 1, minWidth: 160 }}><label className="f">Functie (optioneel)</label><input type="text" value={v.title} onChange={z('title')} style={{ width: '100%' }} /></div>
-          <div style={{ flex: 1, minWidth: 160 }}><label className="f">Mobiel (optioneel)</label><input type="text" value={v.mobile} onChange={z('mobile')} style={{ width: '100%' }} /></div>
+          <div style={{ flex: 1, minWidth: 160 }}><label className="f">{ht?.ht ? 'Functie' : 'Functie (optioneel)'}</label><input type="text" value={v.title} onChange={z('title')} style={{ width: '100%' }} /></div>
+          <div style={{ flex: 1, minWidth: 160 }}><label className="f">{ht?.ht ? '06-nummer' : 'Mobiel (optioneel)'}</label><input type="text" value={v.mobile} onChange={z('mobile')} style={{ width: '100%' }} /></div>
+          {ht?.ht && <div style={{ flex: 1, minWidth: 160 }}><label className="f">Afdeling</label><input type="text" value={v.dept} onChange={z('dept')} style={{ width: '100%' }} /></div>}
+          {ht?.ht && <div style={{ flex: 1, minWidth: 160 }}><label className="f">Vast nummer</label><input type="text" value={v.phone} onChange={z('phone')} style={{ width: '100%' }} /></div>}
         </div>
+        {!opts.alleenServer && <HtMelding d={ht} v={v} />}
 
         {!opts.alleenServer && !opts.besteld && <>
           <label className="f" style={{ marginTop: 12 }}>1. Is er een Microsoft 365-licentie voor deze medewerker?</label>

@@ -298,6 +298,28 @@ class Gedeeld:
 GEDEELD = Gedeeld()
 
 
+def wijzig_vers(titel: str, fn, leeg=dict, g=None):
+    """Gedeelde stand vers lezen, met fn(stand) aanpassen en wegschrijven; was een collega net eerder, dan opnieuw. Is wat er staat niet te
+    lezen, dan stoppen in plaats van met een lege stand overschrijven (dan was alles van iedereen weg)."""
+    g = g or GEDEELD
+    for poging in range(6):
+        w, tag = g.lees_vers_tag(titel)
+        try:
+            d = (json.loads(w) if isinstance(w, str) else w) if w else leeg()
+        except ValueError:
+            d = None
+        if not isinstance(d, type(leeg())):
+            log.error('Gedeeld: %s is niet leesbaar; niets gewijzigd', titel)
+            raise ApiFout('De gedeelde gegevens hiervan zijn beschadigd. Er is niets gewijzigd; meld dit bij de beheerder van de app.')
+        uit = fn(d)
+        try:
+            g.schrijf_als(titel, json.dumps(d, ensure_ascii=False, separators=(',', ':')), tag)
+            return uit
+        except Botsing:
+            time.sleep(0.3 * (poging + 1))
+    raise ApiFout('Een collega wijzigde dit tegelijk. Probeer het opnieuw.')
+
+
 def _sleutels(bron: str) -> tuple[str, str] | None:
     """Gedeelde koppeling (SharePoint Justdata); staat die er nog niet maar wel in de eigen kluis, dan wordt die gedeeld."""
     if not is_justdata(SimpleNamespace(auth=_AUTH.get('auth'))):
@@ -346,6 +368,8 @@ def bk_keys_set(c: Ctx, b: dict) -> dict:
         log.info('Gedeelde koppeling opslaan niet gelukt (%s), eigen kluis gebruikt', type(e).__name__)
         _kluis().set_password(DIENST, f'backup-{bron}', json.dumps({'a': a, 'b': s}))
         waar = 'opgeslagen in de kluis van deze computer (delen via SharePoint lukte niet)'
+    if bron == 'unitrends':   # het oude token hoort bij de oude sleutels
+        _UT_TOKEN.clear()
     with _job_lock:
         _JOB['bronnen'] = {}
     c.L(f"API-sleutels voor {BRONNEN[bron]['naam']} {waar}.")
@@ -356,12 +380,17 @@ def bk_keys_set(c: Ctx, b: dict) -> dict:
 def bk_keys_delete(c: Ctx, b: dict) -> dict:
     eis_beheerder(c)
     bron = str(b.get('source'))
+    if bron not in BRONNEN:
+        raise ApiFout('Onbekende bron.')
     _zet_auth(c)
-    _kluis_weg(bron)
     try:
         GEDEELD.schrijf(bron, '', None)
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as e:  # noqa: BLE001 - niet melden dat hij weg is terwijl collega's hem nog gebruiken
+        log.info('Gedeelde koppeling verwijderen niet gelukt: %s', str(e)[:200])
+        raise ApiFout(f"De koppeling met {BRONNEN[bron]['naam']} is niet verwijderd: de gedeelde gegevens zijn nu niet te wijzigen. Probeer het opnieuw.") from None
+    _kluis_weg(bron)
+    if bron == 'unitrends':
+        _UT_TOKEN.clear()
     with _job_lock:
         _JOB['bronnen'] = {}
     c.L('Koppeling verwijderd (voor alle collega\'s).')
@@ -470,9 +499,14 @@ def _datto_get(pad: str, params: dict | None = None, sleutels=None) -> Any:
     if r.status_code >= 500:
         log.info('Datto %s bij %s: %s', r.status_code, pad, r.text[:200])
         raise ApiFout(STORING, r.status_code)
+    if r.status_code == 429:
+        raise ApiFout('Datto: te veel aanvragen achter elkaar. Probeer het over een paar minuten opnieuw.', 429)
     if r.status_code >= 400:
         raise ApiFout(f'Datto {r.status_code}: {r.text[:200]}', r.status_code)
-    return r.json() if r.content else {}
+    try:
+        return r.json() if r.content else {}
+    except ValueError:
+        raise ApiFout('Datto gaf een onleesbaar antwoord. Probeer het opnieuw.') from None
 
 
 def _datto_alle(pad: str, params: dict | None = None) -> list[dict]:
@@ -630,7 +664,7 @@ def _bcdr(nu: datetime) -> list[dict]:
         gezien = _tijd(_veld(d, 'lastSeenDate', 'lastSeen', 'lastCheckin'))
         regels = []
         offline = not gezien or (nu - gezien) > timedelta(hours=2)
-        regels.append({'source': 'Datto BCDR', 'customer': klant, 'name': f'{naam} (appliance)', 'kind': 'Appliance',
+        regels.append({'source': 'Datto BCDR', 'customer': klant, 'name': f'{naam} (appliance)', 'kind': 'Appliance', 'serial': serie,
                        'last': gezien.isoformat() if gezien else '', 'lastOk': gezien.isoformat() if gezien else '',
                        'status': 'err' if offline and (not gezien or (nu - gezien) > timedelta(hours=24)) else ('warn' if offline else 'ok'),
                        'message': ('Appliance niet online gezien sinds ' + gezien.strftime('%d-%m %H:%M')) if offline and gezien else
@@ -903,14 +937,42 @@ SEAT_ACTIE = {'activeren': ('License', 'beschermd (actief)'), 'stoppen': ('Unlic
               'archiveren': ('Unlicense', 'uit de back-up gehaald (Datto wist de gegevens na 30 dagen)'), 'pauzeren': ('Pause', 'gepauzeerd (gegevens blijven bewaard, telt nog als licentie)')}
 
 
+SEATS_PER_KEER = 100   # Datto neemt hooguit 100 onderdelen per bulkSeatChange
+
+
+def seats_wijzigen(sid: str, sub: str, soort: str, actie: str, ids: list[str]) -> tuple[int, str]:
+    """Onderdelen in Datto wijzigen, in blokken van 100: (aantal gelukt, foutmelding of ''). Stopt bij het eerste blok dat niet lukt."""
+    import requests
+    sl = _sleutels('datto')
+    n, fout = 0, ''
+    for i in range(0, len(ids), SEATS_PER_KEER):
+        deel = ids[i:i + SEATS_PER_KEER]
+        try:
+            with _DATTO_SLOT:
+                r = _DATTO_SESSIE.put(f'{DATTO}/saas/{sid}/{sub}/bulkSeatChange', json={'seat_type': soort, 'action_type': actie, 'ids': deel}, auth=sl,
+                                      headers={'Accept': 'application/json'}, timeout=60)
+        except requests.exceptions.RequestException as e:
+            log.info('Datto bulkSeatChange %s %s: %s', sid, actie, type(e).__name__)
+            fout = 'Datto gaf geen antwoord. Mogelijk is het toch doorgevoerd: kijk de stand na voordat je het opnieuw doet.'
+            break
+        if r.status_code >= 400:
+            log.info('Datto bulkSeatChange %s %s: %s %s', sid, actie, r.status_code, r.text[:300])
+            fout = f'Datto weigert de wijziging ({r.status_code}): {r.text[:200]}'
+            break
+        n += len(deel)
+    _SEATS.pop(sid, None)
+    return n, fout
+
+
 @api('bk.saas.seat')
 def bk_saas_seat(c: Ctx, b: dict) -> dict:
-    """{id (saasCustomerId), type (User/SharedMailbox/Site/TeamSite/Team), ids: [remoteId], actie: activeren|archiveren|pauzeren}:
-    seats in Datto SaaS Protection beschermen, archiveren of pauzeren (Datto bulkSeatChange; let op: actief kost een licentie)."""
+    """{id (saasCustomerId), type (User/SharedMailbox/Site/TeamSite/Team), ids: [remoteId], actie: activeren|stoppen|pauzeren}:
+    seats in Datto SaaS Protection beschermen, uit de back-up halen of pauzeren (Datto bulkSeatChange; let op: actief kost een licentie).
+    Geeft {ok: aantal gelukt, failed: aantal niet, error}."""
     _zet_auth(c)
     sid = str(b.get('id') or '')
     actie = SEAT_ACTIE.get(b.get('actie'))
-    ids = [str(x) for x in (b.get('ids') or []) if str(x)][:500]
+    ids = list(dict.fromkeys(str(x) for x in (b.get('ids') or []) if str(x)))
     if not sid or not actie or not ids:
         raise ApiFout('Kies de onderdelen en wat er moet gebeuren.')
     sub = (_SAAS_INFO.get(sid) or {}).get('sub')
@@ -921,16 +983,11 @@ def bk_saas_seat(c: Ctx, b: dict) -> dict:
                 break
     if not sub:
         raise ApiFout('Het Datto-abonnement van deze klant is niet gevonden (externalSubscriptionId).')
-    sl = _sleutels('datto')
-    body = {'seat_type': str(b.get('type') or 'User'), 'action_type': actie[0], 'ids': ids}
-    with _DATTO_SLOT:
-        r = _DATTO_SESSIE.put(f'{DATTO}/saas/{sid}/{sub}/bulkSeatChange', json=body, auth=sl, headers={'Accept': 'application/json'}, timeout=60)
-    if r.status_code >= 400:
-        log.info('Datto bulkSeatChange %s: %s %s', sid, r.status_code, r.text[:300])
-        raise ApiFout(f'Datto weigert de wijziging ({r.status_code}): {r.text[:200]}', r.status_code)
-    _SEATS.pop(sid, None)
-    c.L(f"Datto SaaS Protection: {len(ids)} onderdeel/onderdelen {actie[1]}.")
-    return {'ok': len(ids)}
+    n, fout = seats_wijzigen(sid, sub, str(b.get('type') or 'User'), actie[0], ids)
+    if not n:
+        raise ApiFout(fout)
+    c.L(f"Datto SaaS Protection: {n} onderdeel/onderdelen {actie[1]}" + (f'; {len(ids) - n} niet: {fout}' if fout else '') + '.')
+    return {'ok': n, 'failed': len(ids) - n, 'error': fout}
 
 
 # Datto geeft per gebruiker geen back-upresultaat (velden per seat: billable, dateAdded, mainId, name, remoteId, seatState, seatType).
@@ -1197,10 +1254,6 @@ def toewijzingen() -> dict:
         return {}
 
 
-def toewijzingen_opslaan(m: dict) -> None:
-    GEDEELD.schrijf_raw('backup-toewijzing', json.dumps(m) if m else None)
-
-
 # v2.135: wat de app per dag heeft gezien, gedeeld met collega's. Zo blijft de week compleet, ook al geeft Datto alleen de laatste back-ups door.
 DAGEN = 'backup-dagen'
 _LETTER = {'ok': 'o', 'warn': 'w', 'err': 'e'}
@@ -1364,12 +1417,14 @@ class Controles:
             return 'sharepoint'
         except Exception as e:  # noqa: BLE001
             log.info('Back-upcontrole: opslaan in SharePoint niet gelukt (%s), lokaal', str(e)[:200])
-            alle = lokaal.lees(LOKAAL, []) or []
-            alle.append({**rij, 'at': datetime.now(timezone.utc).isoformat(), 'by': (c.staat.auth.account or {}).get('username', '')})
-            lokaal.schrijf(LOKAAL, alle[-3000:])
+            with _LOKAAL_LOCK:   # afvinken gaat voor meer klanten tegelijk
+                alle = lokaal.lees(LOKAAL, []) or []
+                alle.append({**rij, 'at': datetime.now(timezone.utc).isoformat(), 'by': (c.staat.auth.account or {}).get('username', '')})
+                lokaal.schrijf(LOKAAL, alle[-3000:])
             return 'lokaal'
 
 
+_LOKAAL_LOCK = threading.Lock()
 CONTROLES = Controles()
 
 
@@ -1381,17 +1436,14 @@ def bk_toewijzen(c: Ctx, b: dict) -> dict:
     klant = str(b.get('customer') or '').strip()[:120]
     if not sleutels:
         raise ApiFout('Kies eerst een of meer onderdelen.')
-    w = GEDEELD.lees_raw('backup-toewijzing', 0)   # echt vers: een collega kan net iets hebben toegewezen
-    try:
-        m = json.loads(w) if w else {}
-    except ValueError:
-        m = {}
-    for k in sleutels:
-        if klant:
-            m[k] = klant
-        else:
-            m.pop(k, None)
-    toewijzingen_opslaan(m)
+
+    def zet(m):
+        for k in sleutels:
+            if klant:
+                m[k] = klant
+            else:
+                m.pop(k, None)
+    wijzig_vers('backup-toewijzing', zet)   # echt vers: een collega kan net iets hebben toegewezen
     c.L(f'{len(sleutels)} onderdeel/onderdelen toegewezen aan {klant}.' if klant else f'Toewijzing van {len(sleutels)} onderdeel/onderdelen opgeheven.')
     return {'state': _stand()}   # meteen de nieuwe indeling: het onderdeel staat direct onder de klant
 
@@ -1410,15 +1462,18 @@ def bk_afvinken(c: Ctx, b: dict) -> dict:
         raise ApiFout('Kies een klant en een uitkomst.')
     notitie = str(b.get('note') or '')[:2000]
     with ThreadPoolExecutor(max_workers=6) as ex:
-        waar = list(ex.map(lambda k: CONTROLES.toevoegen(c, {'customer': k, 'result': uitkomst, 'note': notitie}), klanten))[-1]
-    c.L(f"Back-upcontrole afgevinkt voor {len(klanten)} klant(en): {uitkomst}" + ('' if waar == 'sharepoint' else ' (op deze computer bewaard)') + '.')
+        plekken = list(ex.map(lambda k: CONTROLES.toevoegen(c, {'customer': k, 'result': uitkomst, 'note': notitie}), klanten))
+    alleen_hier = [k for k, p in zip(klanten, plekken) if p != 'sharepoint']
+    waar = 'lokaal' if alleen_hier else 'sharepoint'
+    c.L(f"Back-upcontrole afgevinkt voor {len(klanten)} klant(en): {uitkomst}"
+        + (f" (let op: {len(alleen_hier)} alleen op deze computer bewaard, SharePoint werkte niet mee)" if alleen_hier else '') + '.')
     geregistreerd = False
     try:
         from .h_autotask import bk_afgevinkt
         geregistreerd = bk_afgevinkt(klanten, uitkomst, notitie)
     except Exception as e:  # noqa: BLE001
         log.info('Back-upcontrole verzamelen: %s', e)
-    return {'storage': waar, 'session': geregistreerd}
+    return {'storage': waar, 'localOnly': alleen_hier, 'session': geregistreerd}
 
 
 def opwarmen(staat) -> None:
@@ -1554,6 +1609,12 @@ def vergeet_koppelingen() -> None:
     except Exception:  # noqa: BLE001
         pass
     try:
+        from . import h_pax8concept, h_rmmmeldingen, h_siemsoc, h_ticketextra
+        for m in (h_rmmmeldingen, h_ticketextra, h_siemsoc, h_pax8concept):
+            m.vergeet()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         from . import h_inky
         h_inky.vergeet()
     except Exception:  # noqa: BLE001
@@ -1627,9 +1688,7 @@ def bk_saas_link(c: Ctx, b: dict) -> dict:
         raise ApiFout('Geen klantnummer van Datto SaaS Protection.')
     if b.get('url'):
         url = saas_link_schoon(b['url'], sid)
-        d = json.loads(GEDEELD.lees_raw('saas-restore', 0) or '{}') or {}
-        d[sid] = url
-        GEDEELD.schrijf_raw('saas-restore', json.dumps(d))
+        wijzig_vers('saas-restore', lambda d: d.__setitem__(sid, url))
         c.L(f'Restore-pagina Datto SaaS Protection vastgelegd voor klantnummer {sid}.')
         return {'url': url}
     return {'url': _saas_links().get(sid) or ''}
@@ -1642,7 +1701,9 @@ def bk_portal(c: Ctx, b: dict) -> dict:
     if b.get('set') is not None:
         from .rechten import eis_beheerder
         eis_beheerder(c)
-        d = {k: str(v).strip() for k, v in (b.get('set') or {}).items() if k in PORTAL_STD and str(v or '').startswith('https://')}
+        if any(str(v or '').strip() and not str(v).strip().startswith('https://') for k, v in b['set'].items() if k in PORTAL_STD):
+            raise ApiFout('Een portal-adres begint met https://. Er is niets gewijzigd.')
+        d = {k: str(v).strip() for k, v in b['set'].items() if k in PORTAL_STD and str(v or '').strip()}
         GEDEELD.schrijf_raw('backup-portal', json.dumps(d) if d else None)
         c.L('Adressen Datto-portal (restore) opgeslagen.')
     return {'portal': _portal()}
@@ -1662,7 +1723,7 @@ def bk_restore_start(c: Ctx, b: dict) -> dict:
     scope = str(b.get('scope') or '').strip()
     naam = str(it.get('name') or '')
     tekst = f"Restore gestart ({it.get('source') or 'back-up'}): {naam}" + (f" - {scope}" if scope else '') + (f". Wat: {wat}" if wat else '') + '.'
-    ticket = None
+    ticket, notitie_fout = None, ''
     if b.get('new'):
         from .h_servicedesk import sd_ticket
         n = b['new']
@@ -1677,6 +1738,7 @@ def bk_restore_start(c: Ctx, b: dict) -> dict:
             A._notitie(at, int(ticket['id']), f'Restore gestart: {naam}'[:250], tekst + '\nTerugzetten gebeurt in de Datto-portal; de tijd loopt in de app tot je op Klaar klikt.', A._instellingen())
         except ApiFout as e:
             log.info('Notitie bij restore: %s', e)
+            notitie_fout = f'De notitie staat nog niet op het ticket: {str(e)[:200]}'
         voeg(int(ticket['id']), tekst[:1500], nummer=ticket.get('number') or '', wacht=True)
     if (it.get('restore') or '') == 'saas':
         url = _saas_links().get(str(it.get('saasId') or ''))
@@ -1687,5 +1749,5 @@ def bk_restore_start(c: Ctx, b: dict) -> dict:
     from urllib.parse import quote
     url = url.replace('{serial}', quote(str(it.get('serial') or ''))).replace('{saas}', quote(str(it.get('saasId') or ''))).replace('{naam}', quote(naam))
     c.L(tekst + (f" Ticket {ticket.get('number') or ticket['id']}." if ticket else ''))
-    return {'ticket': ticket, 'url': url, 'kind': it.get('restore') or 'bcdr'}
+    return {'ticket': ticket, 'url': url, 'kind': it.get('restore') or 'bcdr', 'noteError': notitie_fout}
 

@@ -162,6 +162,9 @@ def uitkomst(x: dict) -> dict | None:
     m = re.search(r'FOUT:?\s*(.+)', t)
     if m or x.get('ok') is False and 'w11' not in uit:
         uit.update(jobOk=False, text=(m[1].strip() if m else 'De Datto-job is mislukt.')[:200])
+    if x.get('ok') is None and 'text' not in uit:   # job klaar zonder uitslag
+        from .h_omgevingen import ONBEKEND
+        return {'jobOk': False, 'onb': True, 'text': ONBEKEND}
     uit.setdefault('text', 'Klaar.')
     return uit
 
@@ -176,7 +179,7 @@ def onthoud(regels: list, nieuw: dict) -> None:
 
 def stand(r: dict, d: dict, x: dict | None) -> tuple[str, str]:
     """Stand van een computer in een ronde (x = de computer in het overzicht van nu)."""
-    if d.get('jobOk') is False:
+    if d.get('jobOk') is False and not (d.get('onb') and x and not x['w10']):
         return 'fout', d.get('text') or 'De Datto-job is mislukt.'
     if r['kind'] == 'w11check':
         return ('klaar', d.get('text') or 'Gecontroleerd.') if d.get('jobOk') else ('bezig', 'Controle loopt.')

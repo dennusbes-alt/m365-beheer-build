@@ -57,7 +57,7 @@ function OpContract({ contracten, bedrijf, close }) {
   const [d, setD] = useState(null);
   const [tel, setTel] = useState(null);
   const [contractId, setContractId] = useState((contracten.find((k) => k.default) || contracten[0] || {}).id || 'nieuw-tm');
-  const [keuze, setKeuze] = useState({});   // key -> {aan, qty}
+  const [keuze, setKeuze] = useState({});   // key -> {aan, qty, zelf}: zelf = aantal met de hand ingevuld
   const [backup, setBackup] = useState('backup-saas');
   useEffect(() => { api('ks.lijst', {}, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, products: [] })); }, []);
   const tellen = () => {
@@ -72,7 +72,7 @@ function OpContract({ contracten, bedrijf, close }) {
       const t = (tel.counts || {})[p.id] || {};
       const op = (tel.onContract || {})[p.id] || 0;
       const verschil = t.qty != null ? t.qty - op : 0;
-      n[p.id] = { aan: (keuze[p.id] || {}).aan ?? false, qty: (keuze[p.id] || {}).qty ?? (verschil || (op ? 0 : 1)) };
+      n[p.id] = { aan: (keuze[p.id] || {}).aan ?? false, ...((keuze[p.id] || {}).zelf ? { qty: keuze[p.id].qty, zelf: true } : { qty: verschil || (op ? 0 : 1) }) };
     }
     setKeuze(n);
     if ((tel.counts?.['backup-endpoint']?.qty || 0) > 0 && !(tel.counts?.['backup-saas']?.qty)) setBackup('backup-endpoint');
@@ -97,7 +97,7 @@ function OpContract({ contracten, bedrijf, close }) {
               {x.id === 'backup-saas' ? 'Microsoft 365 (SaaS)' : 'Endpoint (computer/server)'}</button>)}</div>}</td>
         <td className="hint">{tel ? (t.qty != null ? <b style={{ color: 'var(--text)' }}>{t.qty}</b> : '-') : <Loading />}{tel && <div style={{ margin: 0 }}>{t.note}</div>}</td>
         <td>{op != null ? op : contractId === 'nieuw-tm' ? '-' : 0}</td>
-        <td><input type="number" value={k.qty ?? ''} onChange={(e) => zet(p.id, { qty: e.target.value, aan: true })} style={{ width: 80 }} disabled={!p.serviceId} /></td>
+        <td><input type="number" value={k.qty ?? ''} onChange={(e) => zet(p.id, { qty: e.target.value, aan: true, zelf: true })} style={{ width: 80 }} disabled={!p.serviceId} /></td>
         <td>{eur(p.price)} {d.units[p.unit]}</td>
       </tr>);
   };
@@ -106,7 +106,8 @@ function OpContract({ contracten, bedrijf, close }) {
       <h3><Layers size={18} style={{ verticalAlign: -3 }} /> Losse Kaseya-diensten voor {bedrijf.name}</h3>
       <div className="hint" style={{ marginTop: 0 }}>Vink aan wat de klant los afneemt. Het aantal is een voorstel uit Datto RMM, Datto EDR, de back-up en Pax8, min wat al op het contract staat. Een min-aantal haalt eraf.</div>
       <label className="f">Contract</label>
-      <select value={contractId} onChange={(e) => setContractId(e.target.value === 'nieuw-tm' ? 'nieuw-tm' : +e.target.value)}>
+      <select value={contractId} onChange={(e) => { setTel(null); setKeuze(Object.fromEntries(Object.entries(keuze).map(([k, w]) => [k, { aan: w.aan }])));   // ander contract: aantallen opnieuw voorstellen
+        setContractId(e.target.value === 'nieuw-tm' ? 'nieuw-tm' : +e.target.value); }}>
         {contracten.map((k) => <option key={k.id} value={k.id}>{k.name}{k.type ? ` (${k.type})` : ''}{k.default ? ' · standaard' : ''}</option>)}
         <option value="nieuw-tm">+ Nieuw Time &amp; Materials-contract aanmaken</option></select>
       {contractId === 'nieuw-tm' && <div className="hint">{contracten.length ? '' : 'Deze klant heeft nog geen contract. '}De app maakt een Time &amp; Materials-contract (standaardcontract, tarief L1/L2) en zet de diensten daar los op.</div>}
