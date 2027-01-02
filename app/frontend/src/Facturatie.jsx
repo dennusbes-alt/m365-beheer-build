@@ -418,6 +418,7 @@ function KlantFacturen({ k, lSel, setLSel, goedkeuren, verwerkt, pdf, indeling, 
                       <td>{l.kind === 'product' ? <b>{l.notes.replace(/^Product: /, '')}</b> : l.kind === 'fixed' ? <b>{l.notes}</b> : <>{l.notes || <i>(geen omschrijving)</i>}</>}
                         {l.kind === 'hours' && g.kind === 'project' && l.title && <div className="hint" style={{ margin: 0 }}>Taak: {l.title}</div>}
                         {l.afterHours && <> <Chip k="o">after hours</Chip></>}
+                        {l.overBlock && <> <Chip k="b" title={`De ingekochte uren van ${l.contract} zijn op${l.overPart ? `. ${nl(l.overPart, 2)} uur van deze tijdregel viel nog binnen de blokuren` : ''}`}>blokuren op</Chip></>}
                         {l.productOnContract && <> <Chip k="b" title={`Het ticket valt onder ${l.contract}: de uren zitten in het contract, het product wordt wel gefactureerd`}>uren onder contract</Chip></>}
                         {l.kind === 'fixed' && <> <Chip k="b" title="Na 'Verwerkt in Exact' staat de mijlpaal in Autotask op gefactureerd">vaste prijs · klaar</Chip></>}
                         {l.noCarrier && <> <Chip k="o" title="Bij dit vaste prijs-contract is geen ticket of project gevonden: controleer zelf of het werk klaar is">geen ticket/project</Chip></>}

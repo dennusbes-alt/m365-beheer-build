@@ -1,8 +1,9 @@
 // Back-up (servicedesk): status van Datto BCDR, Datto Endpoint Backup, Datto SaaS Protection en Unitrends per klant,
 // met een gedeelde afvinklijst (SharePoint Justdata). Vervangt de Excel-lijst.
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, XCircle, Archive, History, Pause, Play, Square, Timer, CheckCircle2, ChevronDown, ChevronRight, ClipboardCheck, ExternalLink, HelpCircle, KeyRound, RefreshCw, Search, Settings, ShieldCheck, ShieldPlus, Ticket, UserCheck, Undo2 } from 'lucide-react';
+import { CloudUpload, AlertTriangle, XCircle, Archive, History, Pause, Play, Square, Timer, CheckCircle2, ChevronDown, ChevronRight, ClipboardCheck, ExternalLink, HelpCircle, KeyRound, RefreshCw, Search, Settings, ShieldCheck, ShieldPlus, Ticket, UserCheck, Undo2 } from 'lucide-react';
 import { zetActiefTicket, TicketKiezen } from './ActiefTicket.jsx';
+import { pcBackup } from './PcBackup.jsx';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, csv, dt, Kies, Vernieuw } from './ui.jsx';
@@ -401,7 +402,7 @@ export default function Backup() {
               {v.status === 'bezig' ? <span className="spin" style={{ width: 10, height: 10, borderWidth: 2, display: 'inline-block', verticalAlign: -1, marginRight: 5 }} /> : null}
               {k.replace('Datto ', '')}{v.status === 'klaar' ? ` · ${v.count} · ${v.sec}s` : v.status === 'fout' ? ' · fout' : ''}</Chip>))}
             {admin && !keys.find((x) => x.key === 'unitrends')?.set && <Chip k="mu" title="Koppel UniView via Koppelingen">Unitrends: niet gekoppeld</Chip>}</div></>}
-        acties={<><Btn icon={UserCheck} onClick={() => setSaas(true)} title="Datto SaaS Protection gelijk houden met de mailboxlicenties">SaaS per gebruiker</Btn><Btn onClick={export_}>CSV</Btn>
+        acties={<><Btn icon={CloudUpload} onClick={() => pcBackup()} title="UniView back-up installeren op computers van een klant">Pc-back-up uitrollen</Btn><Btn icon={UserCheck} onClick={() => setSaas(true)} title="Datto SaaS Protection gelijk houden met de mailboxlicenties">SaaS per gebruiker</Btn><Btn onClick={export_}>CSV</Btn>
           <Btn icon={RefreshCw} disabled={d.busy} onClick={() => { laad(true); laadChecks(); }}>{d.busy ? 'Bezig...' : 'Vernieuwen'}</Btn></>}>
         <Tegel icon={ShieldCheck} label="Klanten" n={klanten.length} sub={`${klanten.reduce((s, k) => s + k.items.length, 0)} onderdelen`} on={filter === 'alle'} onClick={() => setFilter('alle')} />
         <Tegel icon={XCircle} label="Met fouten" n={tel.err} kleur={tel.err ? 'rd' : 'gr'} sub="mislukt of te oud" on={filter === 'err'} onClick={() => setFilter(filter === 'err' ? 'alle' : 'err')} />

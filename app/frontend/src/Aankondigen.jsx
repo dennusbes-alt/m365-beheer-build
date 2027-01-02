@@ -14,7 +14,8 @@ export const productInfo = async () => {
 };
 export const producten = async () => (await productInfo()).items || [];
 // Welk product past bij een projecttaak (op de titel)
-export const productVoorTaak = (lijst, titel) => (lijst || []).find((p) => p.eigen && p.taak && new RegExp(p.taak, 'i').test(titel || ''))
+export const productVoorTaak = (lijst, titel) => (/inky/i.test(titel || '') && (lijst || []).find((p) => p.key === (/handtekening/i.test(titel) ? 'w:handtekening' : 'w:inky')))
+  || (lijst || []).find((p) => p.eigen && p.taak && new RegExp(p.taak, 'i').test(titel || ''))
   || (lijst || []).find((p) => !p.eigen && p.taak && new RegExp(p.taak, 'i').test(titel || ''));
 
 const morgen9 = () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d; };

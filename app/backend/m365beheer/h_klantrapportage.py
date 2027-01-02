@@ -9,8 +9,11 @@ Onderdelen (elk een eigen verzamelfunctie, fouten per onderdeel blijven binnen d
 - beveiliging: antivirus/EDR en patches (Datto RMM), Datto EDR-agents en meldingen, Dark Web ID-lekken, SIEM/SaaS Alerts, DMARC
 - m365:        Microsoft 365-gebruikers en licenties (GDAP-tenant via de klantkoppeling)
 - bullphish:   BullPhish ID (training en phishing)
+- blokuren:    blokurencontract: ingekocht, gebruikt en over (h_blokuren.onderdeel, v2.173)
 
-Periodes: maand (M-JJJJ-MM), kwartaal (K-JJJJ-n), halfjaar (H-JJJJ-n), jaar (J-JJJJ).
+Periodes: maand (M-JJJJ-MM), kwartaal (K-JJJJ-n), halfjaar (H-JJJJ-n), jaar (J-JJJJ) en zelf gekozen (V-JJJJMMDD-JJJJMMDD, t/m).
+Versturen (v2.173): automatisch (planning), los (mg.rp.los) of zelf gegeven (mg.rp.gegeven); alles komt in de verzendlijst van de klant
+(h_tevredenheid). Wat voor een klant niet geldt of geen gegevens heeft, gaat niet mee.
 Gedeeld (GEDEELD): 'rapport-bundels' {bundles: [...]} en 'rapport-planning' {plans: [...]}; altijd vers lezen vóór schrijven.
 Planning: elke app met een Justdata-login kijkt elke 15 minuten of er een rapport verstuurd moet worden; per (plan, periode)
 claimt één app het versturen (vers lezen, vastleggen, opnieuw lezen), dan PDF maken en mailen (h_mail, Mail.Send).
@@ -25,7 +28,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from .clients import ApiFout
 from .context import API, Ctx, api
@@ -39,6 +42,7 @@ KORT = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'n
 ONDERDELEN = [
     {'key': 'tickets', 'label': 'Tickets en servicedesk', 'desc': 'Vragen en meldingen, oplostijd, uren, wie u hielp.'},
     {'key': 'projecten', 'label': 'Projecten', 'desc': 'Lopende en afgeronde projecten, voortgang en uren.'},
+    {'key': 'blokuren', 'label': 'Blokuren', 'desc': 'Ingekochte uren, gebruikte uren en wat er over is.'},
     {'key': 'apparaten', 'label': 'Apparaten (Datto RMM)', 'desc': 'Computers en servers in beheer, online, besturingssysteem.'},
     {'key': 'backup', 'label': 'Back-up', 'desc': 'Stand van de back-ups per systeem.'},
     {'key': 'beveiliging', 'label': 'Beveiliging en antivirus', 'desc': 'Antivirus/EDR, updates, meldingen, gelekte gegevens, e-mailbeveiliging.'},
@@ -50,6 +54,7 @@ SOORTEN = {'M': 'Maand', 'K': 'Kwartaal', 'H': 'Halfjaar', 'J': 'Jaar'}
 STANDAARD_BUNDELS = [
     {'id': 'std-maand', 'name': 'Maandrapportage', 'parts': ['tickets', 'beveiliging', 'backup'], 'std': True},
     {'id': 'std-kwartaal', 'name': 'Kwartaalrapportage (compleet)', 'parts': list(SLEUTELS), 'std': True},
+    {'id': 'std-blokuren', 'name': 'Blokurenrapportage', 'parts': ['tickets', 'projecten', 'blokuren'], 'std': True},
     {'id': 'std-security', 'name': 'Beveiligingsrapport', 'parts': ['beveiliging', 'apparaten', 'bullphish'], 'std': True},
 ]
 _CACHE: dict = {}
@@ -84,8 +89,25 @@ def _bouw(soort: str, j: int, n: int) -> dict:
             'months': lijst, 'van': van, 'tot': tot, 'dit': woord[0], 'het': woord[1]}
 
 
+def _eigen(a: date, z: date) -> dict:
+    """Zelf gekozen periode, beide dagen meegerekend. Maanden = de kalendermaanden die erin vallen."""
+    if z < a:
+        raise ApiFout('De einddatum ligt voor de begindatum.')
+    if (z - a).days > 1100:
+        raise ApiFout('Kies een periode van hoogstens drie jaar.')
+    van, tot = datetime(a.year, a.month, a.day), datetime(z.year, z.month, z.day) + timedelta(days=1)
+    maanden = [_mnd(a.year, a.month + i) for i in range((z.year - a.year) * 12 + z.month - a.month + 1)]
+    lijst = [MAANDEN[d.month - 1] if len(maanden) <= 6 else f'{KORT[d.month - 1]} {d.year % 100}' if a.year != z.year else KORT[d.month - 1] for d in maanden]
+    label = f"{a.day} {MAANDEN[a.month - 1]}{f' {a.year}' if a.year != z.year else ''} t/m {z.day} {MAANDEN[z.month - 1]} {z.year}"
+    return {'key': f'V-{a:%Y%m%d}-{z:%Y%m%d}', 'kind': 'V', 'kindLabel': 'Eigen periode', 'year': a.year, 'n': 1, 'label': label, 'short': f'{a:%d-%m-%Y} t/m {z:%d-%m-%Y}',
+            'range': label, 'months': lijst, 'van': van, 'tot': tot, 'dit': 'deze periode', 'het': 'de periode'}
+
+
 def _vorige(p: dict) -> dict:
     s, j, n = p['kind'], p['year'], p['n']
+    if s == 'V':   # even lang, direct ervoor
+        z = p['van'].date() - timedelta(days=1)
+        return _eigen(z - (p['tot'] - p['van']) + timedelta(days=1), z)
     if s == 'J':
         return _bouw('J', j - 1, 1)
     maxn = {'M': 12, 'K': 4, 'H': 2}[s]
@@ -100,6 +122,16 @@ def _huidig(soort: str, d: datetime | None = None) -> dict:
 
 def periode(sleutel: str) -> dict:
     """Uit de sleutel; onbekend = het vorige (volledige) kwartaal. Met 'vorig' voor h_klantrapport.cijfers."""
+    if str(sleutel or '').startswith('V'):
+        m = re.fullmatch(r'V-(\d{8})-(\d{8})', str(sleutel))
+        try:
+            p = _eigen(*(datetime.strptime(x, '%Y%m%d').date() for x in m.groups()))
+        except (AttributeError, ValueError):
+            raise ApiFout('Kies een begindatum en een einddatum.') from None
+        if p['van'] > datetime.now():
+            raise ApiFout('Deze periode moet nog beginnen.')
+        p['vorig'] = _vorige(p)
+        return p
     m = re.fullmatch(r'([MKHJ])-(\d{4})(?:-(\d{1,2}))?', str(sleutel or ''))
     if m and (m[1] == 'J' or m[3]):
         n = int(m[3] or 1)
@@ -176,10 +208,21 @@ def _bewaar(sleutel, fn, vers: bool = False):
     return w
 
 
+def _ids(comp: int) -> list[int]:
+    """Het bedrijf zelf, plus de onderliggende organisaties als die bij deze klant meetellen (h_tevredenheid.organisatie)."""
+    try:
+        from .h_tevredenheid import organisatie
+        return organisatie(comp)['ids']
+    except Exception as e:  # noqa: BLE001
+        log.info('Klantrapportage onderliggende organisaties: %s', str(e)[:160])
+        return [int(comp)]
+
+
 # ---------------------------------------------------------------- onderdelen
 def _tickets(c: Ctx, comp: int, naam: str, p: dict, vers: bool) -> dict:
     from . import h_klantrapport as KR
-    raw = _bewaar(('raw', comp, p['key']), lambda: KR.ophalen(comp, p['vorig']['van'], p['tot']), vers)
+    ids = _ids(comp)
+    raw = _bewaar(('raw', tuple(ids), p['key']), lambda: KR.ophalen(comp if len(ids) == 1 else ids, p['vorig']['van'], p['tot']), vers)
     d = KR.cijfers(raw, p)
     zinnen = KR.samenvatting({**d, 'extra': {}})
     vervang = [('In dit kwartaal', 'In ' + p['dit']), ('Dit kwartaal', p['dit'][0].upper() + p['dit'][1:]),
@@ -195,9 +238,11 @@ def _projecten(c: Ctx, comp: int, naam: str, p: dict, vers: bool) -> dict:
     from . import h_autotask as A
     from .h_klantrapport import _blokken, _iso, _utc
 
+    ids_ = _ids(comp)
+
     def haal():
         at = A._at()
-        pr = at.query('Projects', [{'op': 'eq', 'field': 'companyID', 'value': comp}],
+        pr = at.query('Projects', [{'op': 'eq', 'field': 'companyID', 'value': comp} if len(ids_) == 1 else {'op': 'in', 'field': 'companyID', 'value': ids_}],
                       ['id', 'projectName', 'projectNumber', 'status', 'startDateTime', 'endDateTime', 'completedDateTime', 'projectLeadResourceID',
                        'projectType', 'description'], 500)
         lab = {str(x['value']): x.get('label') or '' for x in at.picklists('Projects').get('status', [])}
@@ -228,7 +273,7 @@ def _projecten(c: Ctx, comp: int, naam: str, p: dict, vers: bool) -> dict:
                 pass
         return {'projects': pr, 'tasks': taken, 'time': uren, 'labels': lab, 'doneP': list(klaar_p), 'doneT': list(klaar_t), 'leads': namen}
 
-    raw = _bewaar(('proj', comp), haal, vers)
+    raw = _bewaar(('proj', tuple(ids_), p['vorig']['van']), haal, vers)
     van, tot, nu = _utc(p['van']), _utc(p['tot']), datetime.now(timezone.utc)
     taak_proj = {t['id']: t['projectID'] for t in raw['tasks']}
     in_p = [x for x in raw['time'] if (d := _tijd(x.get('dateWorked'))) and van <= d < tot]
@@ -492,7 +537,13 @@ def _bullphish(c: Ctx, comp: int, naam: str, p: dict, vers: bool) -> dict:
     return {'kpi': kp, 'trend': trend, 'summary': z, 'note': (f"Laatste rapport: {kp['period']}" if kp.get('period') else '')}
 
 
-VERZAMEL = {'tickets': _tickets, 'projecten': _projecten, 'apparaten': _apparaten, 'backup': _backup, 'beveiliging': _beveiliging, 'm365': _m365, 'bullphish': _bullphish}
+def _blokuren(c: Ctx, comp: int, naam: str, p: dict, vers: bool) -> dict:
+    from .h_blokuren import onderdeel
+    ids = _ids(comp)
+    return _bewaar(('blok', tuple(ids), p['key']), lambda: onderdeel(comp, ids, p), vers)
+
+
+VERZAMEL = {'tickets': _tickets, 'projecten': _projecten, 'blokuren': _blokuren, 'apparaten': _apparaten, 'backup': _backup, 'beveiliging': _beveiliging, 'm365': _m365, 'bullphish': _bullphish}
 
 
 def _bedrijfsnaam(comp: int) -> str:
@@ -541,12 +592,17 @@ def _lees(titel: str, vers: bool = False) -> dict:
         return {}
 
 
+def _met_standaard(lijst) -> list[dict]:
+    """De voorbeeldbundels altijd zoals ze nu zijn (ook als de lijst is bewaard voordat er een onderdeel bij kwam), dan de eigen bundels."""
+    return [dict(b) for b in STANDAARD_BUNDELS] + [b for b in (lijst if isinstance(lijst, list) else []) if not b.get('std')]
+
+
 def _zet_bundels(fn) -> list[dict]:
     """fn(lijst) -> nieuwe lijst; met versiecontrole, zodat een collega die tegelijk opslaat niets kwijtraakt."""
     from .h_afwijkingen import muteer
 
     def doe(d):
-        d['bundles'] = fn(d['bundles'] if isinstance(d.get('bundles'), list) else [dict(b) for b in STANDAARD_BUNDELS])
+        d['bundles'] = fn(_met_standaard(d.get('bundles')))
         return d['bundles']
     with _lk:
         return muteer('rapport-bundels', doe)
@@ -563,8 +619,7 @@ def _zet_plannen(fn) -> list[dict]:
 
 
 def bundels(vers: bool = False) -> list[dict]:
-    d = _lees('rapport-bundels', vers)
-    return d['bundles'] if isinstance(d.get('bundles'), list) else [dict(b) for b in STANDAARD_BUNDELS]
+    return _met_standaard(_lees('rapport-bundels', vers).get('bundles'))
 
 
 def plannen(vers: bool = False) -> list[dict]:
@@ -599,6 +654,14 @@ def mg_rp_data(c: Ctx, b: dict) -> dict:
     return rapport(c, int(b['companyId']), str(b.get('period') or ''), list(b.get('parts') or SLEUTELS), bool(b.get('fresh')), str(b.get('company') or ''))
 
 
+def _titel(soort: str) -> str:
+    return f'{SOORTEN[soort]}rapportage' if soort in SOORTEN else 'Rapportage'
+
+
+def _leeg(k: str, x: dict) -> bool:
+    return not x.get('error') and (bool(x.get('none')) or (k == 'projecten' and not x.get('projects')))
+
+
 def _bestandsnaam(d: dict, titel: str) -> str:
     naam = re.sub(r'[^\w\- ]+', '', d['company']['name']).strip().replace(' ', '-')[:60] or 'Klant'
     t = re.sub(r'[^\w\- ]+', '', titel).strip().replace(' ', '-')[:40] or 'Rapportage'
@@ -608,8 +671,14 @@ def _bestandsnaam(d: dict, titel: str) -> str:
 def maak(c: Ctx, comp: int, sleutel: str, delen: list[str], titel: str = '', naam: str = '', door: str = '', mail: bool = False) -> tuple[dict, bytes, str]:
     from .h_klantrapportage_pdf import maak_pdf
     d = rapport(c, comp, sleutel, delen, naam=naam)
-    titel = titel or (d['labels'][delen[0]] if len(delen) == 1 else f"{d['period']['kindLabel']}rapportage")
+    titel = titel or (d['labels'][delen[0]] if len(delen) == 1 else _titel(d['period']['kind']))
     d['title'] = titel
+    if mail:   # alleen wat er voor deze klant is; een storing blijft erin staan, zodat die niet stil verdwijnt
+        weg = [k for k in d['order'] if _leeg(k, d['parts'][k])]
+        d['order'] = [k for k in d['order'] if k not in weg]
+        d['skipped'] = [{'label': d['labels'][k], 'why': d['parts'].pop(k).get('none') or 'In deze periode is er niets te melden.'} for k in weg]
+        if not [k for k in d['order'] if not d['parts'][k].get('error')]:
+            raise ApiFout('Er is niets verstuurd. ' + ('De gegevens zijn nu niet op te halen. Probeer het later opnieuw.' if d['order'] else 'Voor deze klant zijn er in deze periode geen gegevens bij deze onderdelen.'))
     for k, x in d['parts'].items() if mail else ():   # de klant krijgt geen technische foutmelding te lezen; de collega wel
         if x.get('error'):
             c.L(f"FOUT: {d['labels'][k]} kon niet worden opgehaald en ontbreekt in het rapport: {x['none']}")
@@ -733,21 +802,65 @@ def mg_rp_plan_nu(c: Ctx, b: dict) -> dict:
     return {**r, 'to': [ik] if test else pl['to']}
 
 
+def _adressen(v) -> list[str]:
+    from .h_mail import ADRES
+    r = [a.strip().lower() for a in re.split(r'[;,\s]+', ', '.join(v) if isinstance(v, list) else str(v or '')) if a.strip()]
+    fout = next((a for a in r if not ADRES.match(a)), None)
+    if fout:
+        raise ApiFout(f'{fout} is geen geldig e-mailadres.')
+    return r
+
+
+@api('mg.rp.los')
+def mg_rp_los(c: Ctx, b: dict) -> dict:
+    """{companyId, company, period, parts|bundleId, title, to, cc, contactName, message, sender, test}: één keer versturen, over elke periode."""
+    from . import h_mail as M
+    if b.get('companyId') in (None, ''):
+        raise ApiFout('Kies eerst een klant.')
+    p, test, ik = periode(str(b.get('period') or '')), bool(b.get('test')), M.afzender(c.staat)
+    aan = [ik] if test else _adressen(b.get('to'))
+    if not aan or not aan[0]:
+        raise ApiFout('Je e-mailadres is onbekend; log opnieuw in.' if test else 'Vul een e-mailadres van de contactpersoon in.')
+    pl = {'companyId': int(b['companyId']), 'company': str(b.get('company') or '')[:120], 'parts': [d for d in SLEUTELS if d in (b.get('parts') or [])], 'bundleId': str(b.get('bundleId') or ''),
+          'title': str(b.get('title') or '').strip()[:80], 'contactName': str(b.get('contactName') or '')[:120], 'to': aan, 'cc': _adressen(b.get('cc')),
+          'message': str(b.get('message') or '').strip()[:2000], 'sender': str(b.get('sender') or 'servicedesk'), 'from': ik, 'by': _wie(c)}
+    return {**versturen(c, pl, p['key'], aan, test), 'to': aan}
+
+
+@api('mg.rp.gegeven')
+def mg_rp_gegeven(c: Ctx, b: dict) -> dict:
+    """{companyId, company, period, parts, note}: rapport zelf gegeven of besproken (bijv. in een gesprek): alleen in de verzendlijst zetten."""
+    from .h_tevredenheid import verstuurd
+    delen = [d for d in SLEUTELS if d in (b.get('parts') or [])]
+    if b.get('companyId') in (None, '') or not delen:
+        raise ApiFout('Kies een klant en minstens één onderdeel.')
+    p = periode(str(b.get('period') or ''))
+    verstuurd(int(b['companyId']), str(b.get('company') or ''), p, delen, str(b.get('note') or '').strip()[:200] or 'Zelf gegeven of besproken', [], _wie(c), 'zelf')
+    c.L(f"Rapport over {p['label']} genoteerd als gegeven.")
+    return {'ok': True}
+
+
 @api('mg.rp.mailvoorbeeld')
 def mg_rp_mailvoorbeeld(c: Ctx, b: dict) -> dict:
     """HTML van de e-mail zoals de klant hem krijgt (zonder gegevens op te halen)."""
     pl = {'company': str(b.get('company') or 'Voorbeeld B.V.'), 'contactName': str(b.get('contactName') or ''), 'message': str(b.get('message') or ''),
           'title': str(b.get('title') or ''), 'kind': str(b.get('kind') or 'M')}
-    if pl['kind'] not in SOORTEN:
+    if b.get('period'):   # los versturen: geen vaste frequentie
+        p, pl['kind'] = periode(str(b['period'])), ''
+    elif pl['kind'] not in SOORTEN:
         raise ApiFout('Kies hoe vaak (maand, kwartaal, halfjaar of jaar).')
-    p = laatst_afgerond(pl['kind'])
-    titel = pl['title'] or f"{SOORTEN[pl['kind']]}rapportage"
+    else:
+        p = laatst_afgerond(pl['kind'])
+    titel = pl['title'] or _titel(pl['kind'])
     delen = [o['label'] for o in ONDERDELEN if o['key'] in (b.get('parts') or [])] or ['(onderdelen van de bundel)']
     return {'html': mail_html(pl, p, titel, delen, ['Hier komen de belangrijkste punten uit het rapport.'], _wie(c)),
             'subject': f"{titel} {p['label']} - {pl['company']}"}   # zelfde onderwerp als bij versturen
 
 
 # ---------------------------------------------------------------- e-mail
+FREQ = {'M': 'elke maand', 'K': 'elk kwartaal', 'H': 'elk halfjaar', 'J': 'elk jaar'}
+
+
 def mail_html(pl: dict, p: dict, titel: str, delen: list[str], punten: list[str], door: str) -> str:
     import html as H
     from .h_mail import KLEUR, LEI
@@ -777,8 +890,9 @@ def mail_html(pl: dict, p: dict, titel: str, delen: list[str], punten: list[str]
             f'Beantwoord deze e-mail, dan nemen wij contact met u op.</p>'
             f'<p style="margin:18px 0 0;color:{LEI};font-size:15px">Met vriendelijke groet,<br><b>{e(door or "Team Justdata")}</b><br>Justdata</p>'
             f'</td></tr><tr><td style="padding:14px 28px;background:#f7f9fb;color:#8a97a5;font-size:11px;line-height:1.5">'
-            f'Dit rapport wordt automatisch {e({"M": "elke maand", "K": "elk kwartaal", "H": "elk halfjaar", "J": "elk jaar"}.get(pl.get("kind"), ""))} verstuurd. '
-            f'Wilt u het niet meer ontvangen of naar iemand anders laten sturen? Laat het ons weten.</td></tr>'
+            + (f'Dit rapport wordt automatisch {e(FREQ[pl["kind"]])} verstuurd. Wilt u het niet meer ontvangen of naar iemand anders laten sturen? Laat het ons weten.'
+               if pl.get('kind') in FREQ else 'Justdata - Full service ICT-beheer')
+            + '</td></tr>'
             f'</table></td></tr></table></body></html>')
 
 
@@ -793,7 +907,9 @@ def versturen(c: Ctx, pl: dict, sleutel: str, aan: list[str] | None = None, test
             if bu.get('intro') and not pl.get('message'):
                 pl = {**pl, 'message': bu['intro']}
     if not delen:
-        raise ApiFout('Deze planning heeft geen onderdelen (bundel verwijderd?).')
+        raise ApiFout('Kies minstens één onderdeel (of de bundel is verwijderd).')
+    from .h_tevredenheid import verstuurd as vastleggen, zonder_uitgezet
+    delen = zonder_uitgezet(int(pl['companyId']), delen)
     inst = M.instellingen()
     van = (inst.get('klantCc') if pl.get('sender', 'servicedesk') == 'servicedesk' else '') or pl.get('from') or M.afzender(c.staat)
     door = pl.get('by') or 'Team Justdata'
@@ -812,7 +928,13 @@ def versturen(c: Ctx, pl: dict, sleutel: str, aan: list[str] | None = None, test
     M.verstuur(van, aan or pl['to'], onderwerp, html_, cc=[] if test else (pl.get('cc') or []),   # geen kopie naar de servicedesk (Autotask maakt er anders een ticket van)
                antwoord=inst.get('klantCc') or '', bijlagen=[{'name': f'{basis}.pdf', 'type': 'application/pdf', 'data': base64.b64encode(pdf).decode()}])
     log.info('Klantrapportage verstuurd: %s %s naar %d ontvanger(s)%s', d['company']['name'], sleutel, len(aan or pl['to']), ' (proef)' if test else '')
-    return {'sent': True, 'period': p['label'], 'subject': onderwerp, 'size': len(pdf)}
+    if not test:
+        try:   # de mail is weg: vastleggen mag het versturen niet laten mislukken
+            vastleggen(int(pl['companyId']), d['company']['name'], p, [k for k in d['order'] if not d['parts'][k].get('error')], titel, aan or pl['to'], door, 'auto' if pl.get('id') else 'los')
+        except ApiFout as e:
+            log.info('Klantrapportage niet in de verzendlijst gezet: %s', str(e)[:160])
+            c.L('FOUT: het rapport is verstuurd, maar staat niet in de verzendlijst van de klant. Stuur het niet opnieuw; zet het daar zelf bij met Zelf gegeven.')
+    return {'sent': True, 'period': p['label'], 'subject': onderwerp, 'size': len(pdf), 'parts': [d['labels'][k] for k in d['order']], 'skipped': d.get('skipped') or []}
 
 
 def _resultaat(pid: str, sleutel: str, r: dict | None, fout: str = '') -> None:
@@ -851,6 +973,10 @@ def _lus() -> None:
     while True:
         try:
             controleer()
+            from .rechten import is_directie
+            if _PLANNER['staat'] and is_directie(_PLANNER['staat']):   # metingen van verbeterplannen
+                from . import h_tevredenheid
+                h_tevredenheid.controleer(_PLANNER['staat'])
         except Exception as e:  # noqa: BLE001
             log.info('Klantrapportage planner: %s', e)
         time.sleep(ELKE)

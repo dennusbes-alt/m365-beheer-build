@@ -165,20 +165,20 @@ export function MeldingenBlok({ uid }) {
     </div>);
 }
 
-export function SoftwareBlok({ uid, naam }) {
-  const [open, setOpen] = useState(false);
+export function SoftwareBlok({ uid, naam, begin = false }) {   // begin: meteen open (eigen tabblad)
+  const [open, setOpen] = useState(begin);
   const [d, setD] = useState(null);
   const [fout, setFout] = useState('');
   const [q, setQ] = useState('');
   const nu = useRef(uid);
   nu.current = uid;
-  useEffect(() => { setOpen(false); setD(null); setFout(''); setQ(''); }, [uid]);
+  useEffect(() => { setOpen(begin); setD(null); setFout(''); setQ(''); if (begin) laad(); }, [uid]); // eslint-disable-line react-hooks/exhaustive-deps
   const laad = (fresh) => { setFout(''); return api('rmm.software', { uid, fresh: !!fresh }, { quiet: true }).then((r) => { if (nu.current === uid) setD(r); }).catch((e) => { if (nu.current === uid) setFout(e.message); }); };
   const klik = () => { if (!open && !d) laad(); setOpen(!open); };
   const lijst = (d?.software || []).filter((s) => norm(`${s.name} ${s.version}`).includes(norm(q).trim()));
   return (
     <div className="edr-blok">
-      <button type="button" className="linkknop" onClick={klik} aria-expanded={open} style={{ fontWeight: 700 }}>{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />} <Package size={15} style={{ verticalAlign: -2 }} /> Geïnstalleerde software{d?.software?.length ? ` (${d.software.length})` : ''}</button>
+      {!begin && <button type="button" className="linkknop" onClick={klik} aria-expanded={open} style={{ fontWeight: 700 }}>{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />} <Package size={15} style={{ verticalAlign: -2 }} /> Geïnstalleerde software{d?.software?.length ? ` (${d.software.length})` : ''}</button>}
       {open && <div style={{ marginTop: 8 }}>
         {fout ? <Msg kind="err">{fout} <button type="button" className="linkknop" onClick={() => laad()}>Opnieuw proberen</button></Msg> : !d ? <Loading text="Software ophalen uit Datto RMM..." /> : !d.software.length ? <div className="hint">{d.note}</div> : <>
           <SearchBox value={q} onChange={setQ} placeholder="Zoek een programma..." autoFocus />

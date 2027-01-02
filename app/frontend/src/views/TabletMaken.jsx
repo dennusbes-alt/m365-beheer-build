@@ -1,11 +1,12 @@
 // Android-tablets: een set maken of een bestaand profiel volledig bewerken (v2.170, tablet.zet).
 // Bij wijzigen stuurt de server alleen wat echt anders is naar Intune; ook profielen die met de hand zijn gemaakt, kunnen hier.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bluetooth, Camera, Check as Vink, ExternalLink, Flashlight, FolderOpen, FolderPlus, Globe, LayoutGrid, LogIn, Package, Pencil, Plus, RefreshCw, Save, ShieldCheck, Smartphone, TabletSmartphone, Users, Volume2, Wifi, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bluetooth, Camera, Check as Vink, ExternalLink, Flashlight, FolderOpen, FolderPlus, Globe, LayoutGrid, Lock, LogIn, Package, Pencil, Plus, RefreshCw, Save, ShieldCheck, Smartphone, TabletSmartphone, Users, Volume2, Wifi, X } from 'lucide-react';
 import { act, api } from '../api.js';
 import { Msg, ask, openModal, toast } from '../overlays.jsx';
 import { Btn, Check, Field, Kies, Loading, Picker, SearchBox, SubNav } from '../ui.jsx';
 import { toonKlus } from '../Klus.jsx';
+import { BEELDEN, Beeld, Merken, Vergrendeling, slotTekst } from './TabletDelen.jsx';
 
 const n = (x, een, veel) => `${x} ${x === 1 ? een : veel}`;
 const NIEUW = { name: '', titel: '', apps: [], tegels: [], eigenVolgorde: false, kolommen: '', rijen: '', wifi: true, ssids: [], zaklamp: true, volume: true, bluetooth: false, camera: 'tegel', bestanden: false, info: true, meldingen: true, vanzelf: true, scherm: 'autoRotate', icoon: 'regular', exit: '' };
@@ -57,7 +58,7 @@ function EigenVenster({ url, close }) {
 }
 
 // ---------------------------------------------------------------- apps en startscherm
-function Apps({ d, s, setS, zet, klaarzetten, stand, bron, setBron }) {
+function Apps({ d, s, setS, zet, klaarzetten, stand, bron, setBron, vb }) {
   const [q, setQ] = useState(''); const [winkel, setWinkel] = useState(null);   // null = niet gezocht
   const [sleep, setSleep] = useState(null); const [doel, setDoel] = useState(null);
   const vraag = useRef(0);
@@ -142,7 +143,7 @@ function Apps({ d, s, setS, zet, klaarzetten, stand, bron, setBron }) {
     </div>
     <div>
       <label className="f" style={{ marginTop: 0 }}>Dit ziet de medewerker ({tegels.length})</label>
-      {tegels.length > 0 && <div className={`tbm-toestel${s.scherm === 'portrait' ? ' staand' : ''}`} style={{ gridTemplateColumns: `repeat(${kol}, minmax(0, 1fr))` }} aria-hidden="true">{tegels.map((x) => <div key={sleutel(x)}>{x.k === 'm' ? <span className="map">{x.items.slice(0, 4).map((i) => <i key={sleutel(i)} />)}</span> : <Icoon a={perPkg[x.pkg]} web={x.k === 'w'} />}<small>{naamVan(x)}</small></div>)}</div>}
+      {tegels.length > 0 && <div className={`tbm-toestel${s.scherm === 'portrait' ? ' staand' : ''}`} style={{ gridTemplateColumns: `repeat(${kol}, minmax(0, 1fr))`, ...(vb ? { background: `center / cover url("${vb}")` } : {}) }} aria-hidden="true">{tegels.map((x) => <div key={sleutel(x)}>{x.k === 'm' ? <span className="map">{x.items.slice(0, 4).map((i) => <i key={sleutel(i)} />)}</span> : <Icoon a={perPkg[x.pkg]} web={x.k === 'w'} />}<small>{naamVan(x)}</small></div>)}</div>}
       <div className="btns"><Kies on={!vast} disabled={bijzonder} title={bijzonder ? 'Met een website of map is een eigen volgorde nodig' : undefined} onClick={() => zet({ eigenVolgorde: false })}>Op alfabet</Kies><Kies on={vast} onClick={() => setS((v) => ({ ...v, eigenVolgorde: true, tegels: v.eigenVolgorde ? v.tegels : tegels }))}>Eigen volgorde</Kies><Btn s icon={FolderPlus} disabled={!s.tegels.some((x) => x.k !== 'm')} onClick={() => map()}>Map maken</Btn></div>
       {vast && <div className="tab-velden" style={{ marginTop: 8 }}><Field label="Kolommen" type="number" min={1} max={12} value={s.kolommen ?? ''} onChange={(v) => zet({ kolommen: v })} placeholder="Vanzelf" /><Field label="Rijen" type="number" min={1} max={12} value={s.rijen ?? ''} onChange={(v) => zet({ rijen: v })} placeholder="Vanzelf" /></div>}
       {vast && Number(s.kolommen) * Number(s.rijen) > 0 && Number(s.kolommen) * Number(s.rijen) < tegels.length && <Msg kind="warn">Er passen {Number(s.kolommen) * Number(s.rijen)} tegels op één scherm en het zijn er {tegels.length}. Kies meer rijen of maak een map.</Msg>}
@@ -154,10 +155,10 @@ function Apps({ d, s, setS, zet, klaarzetten, stand, bron, setBron }) {
 }
 
 // ---------------------------------------------------------------- de overige instellingen van Microsoft
-function Velden({ groep, s, zet }) {
+function Velden({ groep, s, zet, zonder = {} }) {
   const w = s.velden; const op = (v, x) => zet({ velden: { ...w, [v]: x } });
   const vink = (f) => ['mag', 'aan', 'lader'].includes(f.s);
-  const zicht = groep.velden.filter((f) => !f.als || w[f.als[0]] === f.als[1]);
+  const zicht = groep.velden.filter((f) => !zonder[f.v] && (!f.als || w[f.als[0]] === f.als[1]));
   return [zicht.filter(vink), zicht.filter((f) => !vink(f))].map((l, i) => l.length > 0 && (<div key={i} className={`tbm-velden${i ? '' : ' vink'}`}>{l.map((f) => (<div key={f.v}>
     {vink(f) ? <Check checked={!!w[f.v]} onChange={(x) => op(f.v, x)}><b>{f.l}</b></Check>
       : f.s === 'keuze' ? <><label className="f" htmlFor={f.v}>{f.l}</label><select id={f.v} value={w[f.v]} onChange={(e) => op(f.v, e.target.value)}>{f.o.map((o) => <option key={o.v} value={o.v}>{o.l}</option>)}</select></>
@@ -198,12 +199,15 @@ function verschillen(oud, s, d, x) {
   if (oud.scherm !== s.scherm) uit.push(`Scherm: ${d.schermen.find((y) => y.v === s.scherm)?.l}`);
   if (oud.icoon !== s.icoon) uit.push(`Grootte van de apps: ${d.iconen.find((y) => y.v === s.icoon)?.l}`);
   if (s.exit) uit.push('Nieuwe beheercode');
+  if (JSON.stringify(oud.slot) !== JSON.stringify(s.slot)) uit.push(oud.slot?.soort === s.slot.soort ? `Eisen aan de ${s.slot.soort === 'pin' ? 'pincode' : 'wachtwoorden'} (${slotTekst(s.slot)})` : `Openen: ${slotTekst(s.slot)}`);
+  if (x.merken) uit.push(x.merken.length ? `Rechten vanzelf voor ${x.merken.join(' en ')}` : 'Merkprofiel voor de rechten weg');
+  for (const v of Object.keys(x.beelden)) uit.push(`${BEELDEN[v]}: ${x.beelden[v].naam}`);
   if ((oud.ssids || []).join('\n') !== x.ssids) uit.push(x.ssids ? 'Alleen bepaalde wifi-netwerken' : 'Elk wifi-netwerk mag');
   if (x.net) uit.push(`Vast wifi-netwerk: ${x.net}`);
   if (x.netWeg) uit.push('Vast wifi-netwerk weg');
   for (const f of d.instellingen.flatMap((g) => g.velden)) {
     const [a, b] = [oud.velden[f.v], s.velden[f.v]];
-    if (String(a) !== String(b)) uit.push(`${f.l}: ${f.s === 'mag' ? (b ? 'mag' : 'mag niet') : typeof b === 'boolean' ? ja(b) : f.s === 'keuze' ? f.o.find((o) => o.v === b)?.l : b === '' ? 'niet ingesteld' : b}`);
+    if (String(a) !== String(b) && !x.beelden[f.v]) uit.push(`${f.l}: ${f.s === 'mag' ? (b ? 'mag' : 'mag niet') : typeof b === 'boolean' ? ja(b) : f.s === 'keuze' ? f.o.find((o) => o.v === b)?.l : b === '' ? 'niet ingesteld' : b}`);
   }
   if (x.wie) uit.push('Voor welke tablets het geldt');
   return uit;
@@ -223,6 +227,9 @@ export default function TabletMaken({ d, set, terug, klaar }) {
   const beginDoelen = set?.toewijzing || []; const [doelen, setDoelen] = useState(beginDoelen);
   const [deel, setDeel] = useState(set ? 'apps' : 'naam');
   const [stand, setStand] = useState({}); const [bron, setBron] = useState(d.apps);
+  const [beelden, setBeelden] = useState({});   // gekozen afbeeldingen, pas bij opslaan geplaatst
+  const merkenWas = start.merken || []; const [merken, setMerken] = useState(merkenWas);
+  const merkAnders = [...merkenWas].sort().join() !== [...merken].sort().join();
   const zet = (x) => setS((v) => ({ ...v, ...x }));
   const klaarzetten = async (a) => {   // meteen in Intune zetten: dan weet je direct of de app er bij deze klant op kan
     setStand((v) => ({ ...v, [a.pkg]: { bezig: true } }));
@@ -234,10 +241,10 @@ export default function TabletMaken({ d, set, terug, klaar }) {
   const bestanden = (v) => { zet({ bestanden: v }); if (!v) eruit(d.bestanden); else if (!s.apps.some((a) => d.bestanden.includes(a.pkg))) erbij(d.bestanden[0], 'Mijn bestanden'); };
   const wieAnders = JSON.stringify(beginDoelen.map((a) => `${a.kind}${a.groupId}`).sort()) !== JSON.stringify(doelen.map((a) => `${a.kind}${a.groupId}`).sort());
   const schoon = ssids.split('\n').map((x) => x.trim()).filter(Boolean).join('\n');
-  const anders = set ? verschillen(start, s, d, { titel: titel.trim(), ssids: schoon, net: net.ssid.trim(), netWeg, wie: wieAnders }) : [];
+  const anders = set ? verschillen(start, s, d, { titel: titel.trim(), ssids: schoon, net: net.ssid.trim(), netWeg, wie: wieAnders, beelden, merken: merkAnders ? merken.map((k) => d.merken.find((m) => m.v === k)?.l) : null }) : [];
   const mislukt = s.apps.filter((a) => stand[a.pkg]?.fout);
-  const nog = [!(set ? titel : s.name).trim() && 'een naam', !s.apps.length && 'een app', set && !doelen.some((a) => a.kind !== 'exclude') && 'een groep tablets'].filter(Boolean);
-  const DELEN = [!set && ['naam', 'Naam', Pencil], ['apps', 'Apps en startscherm', LayoutGrid, s.tegels.length], ['mag', 'Wat de medewerker kan', Wifi], ['scherm', 'Uiterlijk', TabletSmartphone], ['veilig', 'Beveiliging', ShieldCheck], ['update', 'Bijwerken', RefreshCw], ['aanmelden', 'Aanmelden', LogIn], set && ['wie', 'Naam en tablets', Users]].filter(Boolean);
+  const nog = [!(set ? titel : s.name).trim() && 'een naam', !s.apps.length && 'een app', !s.slot && 'hoe de tablet open gaat', set && !doelen.some((a) => a.kind !== 'exclude') && 'een groep tablets'].filter(Boolean);
+  const DELEN = [!set && ['naam', 'Naam', Pencil], ['apps', 'Apps en startscherm', LayoutGrid, s.tegels.length], ['mag', 'Wat de medewerker kan', Wifi], ['slot', 'Vergrendeling', Lock], ['scherm', 'Uiterlijk', TabletSmartphone], ['merk', 'Merk en rechten', Smartphone], ['veilig', 'Beveiliging', ShieldCheck], ['update', 'Bijwerken', RefreshCw], ['aanmelden', 'Aanmelden', LogIn], set && ['wie', 'Naam en tablets', Users]].filter(Boolean);
   const volgende = DELEN[DELEN.findIndex(([k]) => k === deel) + 1];
   const groep = (k) => d.instellingen.find((g) => g.key === k);
   const weg = async () => { if ((!anders.length && set) || (!set && !s.name.trim() && s.apps.length < 2) || await ask('Teruggaan zonder op te slaan? Je wijzigingen gaan verloren.', 'Teruggaan')) terug(); };
@@ -250,7 +257,14 @@ export default function TabletMaken({ d, set, terug, klaar }) {
       <div className="foot"><Btn onClick={() => close(false)}>Annuleren</Btn><Btn v="p" icon={Save} onClick={() => close(true)}>Bijwerken</Btn></div></>))
       : await ask([`De set '${s.name.trim()}' maken? De app maakt een inschrijfprofiel met QR-code, een groep en het kioskprofiel, en zet de apps klaar. Bestaande tablets veranderen hierdoor niet.`, let_].filter(Boolean).join('\n\n'), 'Maken');
     if (!goed) return;
-    const spec = { ...s, apps: s.apps.map(({ icon, ...a }) => a), titel: set && titel.trim() !== start.titel ? titel.trim() : '', ssids: schoon.split('\n'), netwerk: net.ssid.trim() ? net : null, netwerkWeg: netWeg };
+    const velden = { ...s.velden };
+    for (const [v, x] of Object.entries(beelden)) {   // eerst de afbeelding op een adres dat de tablet kan openen
+      const r = await act('tablet.beeld.zet', { images: x.images }, { msg: 'Afbeelding klaarzetten bij de klant...' });
+      if (!r) return;
+      velden[v] = r.url;
+    }
+    if (Object.keys(beelden).length) { zet({ velden }); setBeelden({}); }
+    const spec = { ...s, velden, merken: !set || merkAnders ? merken : null, apps: s.apps.map(({ icon, ...a }) => a), titel: set && titel.trim() !== start.titel ? titel.trim() : '', ssids: schoon.split('\n'), netwerk: net.ssid.trim() ? net : null, netwerkWeg: netWeg };
     const k = await act('tablet.zet', { id: set?.id || '', inschrijf, dagen: Number(dagen), spec, ...(wieAnders ? { doelen: doelen.map(({ kind, groupId }) => ({ kind, groupId })) } : {}) }, { msg: 'Starten...' });
     if (!k) return;
     const r = await toonKlus(k, { kolommen: [['tekst', 'Uitkomst']] });
@@ -267,7 +281,7 @@ export default function TabletMaken({ d, set, terug, klaar }) {
         {!inschrijf && <div><label className="f" htmlFor="tab-dag">QR-code geldig</label><select id="tab-dag" value={dagen} onChange={(e) => setDagen(e.target.value)}><option value="30">30 dagen</option><option value="90">90 dagen</option><option value="365">1 jaar</option><option value="1825">5 jaar</option></select></div>}
       </div>
       {inschrijf && <Msg kind="warn">Alle tablets die al met dit profiel zijn ingeschreven, krijgen deze set.</Msg>}</section>}
-    {deel === 'apps' && <section className="kio-deel tbm-deel"><Apps {...{ d, s, setS, zet, klaarzetten, stand, bron, setBron }} /></section>}
+    {deel === 'apps' && <section className="kio-deel tbm-deel"><Apps {...{ d, s, setS, zet, klaarzetten, stand, bron, setBron }} vb={beelden.kioskModeWallpaperUrl?.vb} /></section>}
     {deel === 'mag' && <section className="kio-deel tbm-deel"><h3>Wat de medewerker kan</h3>
       <div className="tab-rechten">
         {Recht('wifi', Wifi, 'Zelf een wifi-netwerk kiezen', 'Nodig zodra de tablet ergens anders wordt gebruikt.')}
@@ -291,13 +305,19 @@ export default function TabletMaken({ d, set, terug, klaar }) {
         <Field label="Wachtwoord" type="password" autoComplete="new-password" value={net.wachtwoord} onChange={(v) => setNet({ ...net, wachtwoord: v })} /></div>
       {net.ssid && <Check checked={net.hidden} onChange={(v) => setNet({ ...net, hidden: v })}>Dit is een verborgen netwerk</Check>}
       <div className="hint">De tablet verbindt hier vanzelf mee. Andere netwerken kiezen blijft gewoon mogelijk.</div></section>}
+    {deel === 'slot' && <section className="kio-deel tbm-deel"><Vergrendeling d={d.slot} s={s.slot} was={set ? start.slot : null} zet={zet} />{groep('slot') && <><h4>Scherm</h4><Velden groep={groep('slot')} s={s} zet={zet} /></>}</section>}
+    {deel === 'merk' && <section className="kio-deel tbm-deel"><Merken d={d.merken} set={set} merken={merken} zet={setMerken} /></section>}
     {deel === 'scherm' && <section className="kio-deel tbm-deel"><h3>Uiterlijk en gedrag</h3>
       <div className="tab-velden">
         <div><label className="f" htmlFor="tab-sch">Scherm</label><select id="tab-sch" value={s.scherm} onChange={(e) => zet({ scherm: e.target.value })}>{d.schermen.map((x) => <option key={x.v} value={x.v}>{x.l}</option>)}</select></div>
         <div><label className="f" htmlFor="tab-ico">Grootte van de apps</label><select id="tab-ico" value={s.icoon} onChange={(e) => zet({ icoon: e.target.value })}>{d.iconen.map((x) => <option key={x.v} value={x.v}>{x.l}</option>)}</select></div>
         <Field label="Beheercode om de kiosk te verlaten" value={s.exit} onChange={(v) => zet({ exit: v.replace(/\D/g, '').slice(0, 6) })} inputMode="numeric" placeholder={s.exitSet ? 'Ingesteld, leeg laten = zo houden' : '4 tot 6 cijfers, mag leeg'} />
       </div>
-      <div className="hint">Op grote tablets met Android 16 of nieuwer bepaalt de tablet zelf of het scherm meedraait.</div><Velden groep={groep('scherm')} s={s} zet={zet} /></section>}
+      <div className="hint">Op grote tablets met Android 16 of nieuwer bepaalt de tablet zelf of het scherm meedraait.</div>
+      <h4>Afbeeldingen</h4>
+      <div className="tbm-beelden">{Object.keys(BEELDEN).filter((v) => v === 'kioskModeWallpaperUrl' || s.velden.kioskModeScreenSaverConfigurationEnabled !== false).map((v) => <Beeld key={v} v={v} url={s.velden[v] || ''} nieuw={beelden[v]} setNieuw={(x) => setBeelden((l) => { const { [v]: _, ...rest } = l; return x ? { ...rest, [v]: x } : rest; })} setUrl={(x) => setS((l) => ({ ...l, velden: { ...l.velden, [v]: x } }))} />)}</div>
+      <div className="hint">De app zet de afbeelding op een adres van Microsoft dat bij deze klant hoort; de tablet haalt hem daar op. Iedereen met dat adres kan hem zien, dus gebruik geen vertrouwelijke afbeelding.</div>
+      <h4>Gedrag</h4><Velden groep={groep('scherm')} s={s} zet={zet} zonder={BEELDEN} /></section>}
     {deel === 'veilig' && <section className="kio-deel tbm-deel"><h3>{groep('veilig').titel}</h3><div className="hint">Aangevinkt betekent: dit mag op de tablet.</div><Velden groep={groep('veilig')} s={s} zet={zet} /></section>}
     {deel === 'update' && <section className="kio-deel tbm-deel"><h3>Bijwerken</h3><Velden groep={groep('update')} s={s} zet={zet} /></section>}
     {deel === 'aanmelden' && <section className="kio-deel tbm-deel"><h3>Aanmelden op de tablet</h3><Velden groep={groep('aanmelden')} s={s} zet={zet} /></section>}

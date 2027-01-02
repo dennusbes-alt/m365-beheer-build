@@ -98,7 +98,7 @@ def maak_pdf(k: dict, dagen: str, door: str = '') -> bytes:   # dagen = periode 
     kop()
     p.set_font('Lato', '', 8.3)
     for n, l in enumerate(k['lines']):
-        omschrijving = (l['title'] + (': ' + l['notes'] if l['notes'] else ''))[:240]
+        omschrijving = (('Boven de ingekochte blokuren: ' if l.get('overBlock') else '') + l['title'] + (': ' + l['notes'] if l['notes'] else ''))[:240]
         p.set_font('Lato', '', 8.3)
         regels = p.multi_cell(kol[2][1] - 2, 4.2, omschrijving, dry_run=True, output='LINES', align='L')
         h = max(6.5, 4.2 * len(regels) + 2.2)
@@ -147,7 +147,7 @@ def maak_pdf(k: dict, dagen: str, door: str = '') -> bytes:   # dagen = periode 
     p.ln(6)
     p.set_font('Lato', '', 8.5)
     p.set_text_color(*GRIJS)
-    p.multi_cell(B, 4.5, 'Deze specificatie hoort bij de factuur uit Exact en bevat de werkzaamheden buiten het full-service-contract. '
+    p.multi_cell(B, 4.5, 'Deze specificatie hoort bij de factuur uit Exact en bevat de werkzaamheden buiten het contract. '
                          f'Bedragen exclusief en inclusief 21% btw. Opgesteld door Justdata{(" (" + door + ")") if door else ""}.',
                  new_x='LMARGIN', new_y='NEXT')
     p.ln(2)

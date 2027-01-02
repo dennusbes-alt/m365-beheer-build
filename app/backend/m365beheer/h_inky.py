@@ -21,7 +21,7 @@ en de handleidingen):
 - /v1/usage (postvakken per team) en /beta/teams/{team}/billable_users.
 - Onbekende query-parameters of velden in de body geven een 400. De rechten van een bestaande sleutel zijn in INKY aan te passen
   (Settings > API Keys > Edit permissions), de sleutel zelf blijft gelijk.
-Kan NIET via de API: mail verwijderen of vrijgeven uit quarantaine, de inhoud lezen, beleid/banners instellen, een klant aanmaken.
+Kan NIET via de API: mail verwijderen of vrijgeven uit quarantaine, de inhoud lezen, een klant aanmaken. Beleid en banners ook niet; dat gaat via het INKY-venster (h_inkybeleid.py).
 DMARC-monitoring van INKY zit NIET in de API: het DMARC-tabblad controleert daarom live de DNS-records (DMARC, SPF, DKIM, MX)
 van de beschermde domeinen per team. Koppeling gedeeld ('inky' in de verborgen SharePoint-lijst), alleen de app-beheerder.
 NIET getest met een echte INKY-sleutel: veldnamen worden bij de eerste opvraging gelogd ('INKY ...: velden').

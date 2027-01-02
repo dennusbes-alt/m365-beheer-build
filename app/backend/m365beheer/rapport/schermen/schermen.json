@@ -68,6 +68,30 @@
 "soort": "pc",
 "slots": []
 },
+"inky-blauw": {
+"w": 620,
+"h": 131,
+"soort": "pc",
+"slots": []
+},
+"inky-geel": {
+"w": 620,
+"h": 131,
+"soort": "pc",
+"slots": []
+},
+"inky-grijs": {
+"w": 620,
+"h": 131,
+"soort": "pc",
+"slots": []
+},
+"inky-rood": {
+"w": 620,
+"h": 131,
+"soort": "pc",
+"slots": []
+},
 "ms-authenticator-qr": {
 "w": 900,
 "h": 660,

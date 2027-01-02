@@ -22,6 +22,7 @@ import base64
 import hashlib
 import re
 
+from . import h_kiosksso as S
 from .clients import ApiFout
 
 TAAK = 'Justdata - Kiosk aanmelden'
@@ -115,7 +116,7 @@ function BeeldUit {
     foreach ($x in 'beeld', 'beeldgezien') { Remove-ItemProperty -Path $merk -Name $x -ErrorAction SilentlyContinue }
 }
 function TaakUit { Unregister-ScheduledTask -TaskName $aantaak -Confirm:$false -ErrorAction SilentlyContinue }
-""".replace('{TAAK}', TAAK)
+""".replace('{TAAK}', TAAK) + S.DELEN
 
 # De geplande taak: bij opstarten, na elke aanmelding en elk uur. Leest de kiosk drie keer voordat hij besluit dat die weg is.
 _TAAKSCRIPT = "$ErrorActionPreference = 'Stop'\n" + DELEN + r"""
@@ -131,25 +132,30 @@ if ($er) {
     if ($naam) { AanZet $naam }
     $beeld = [string](Get-ItemProperty -Path $merk -ErrorAction SilentlyContinue).beeld
     if ($beeld) { [void](BeeldZet $beeld) }
+    Sso
 }
-else { if ($naam) { AanUit }; BeeldUit; TaakUit }
+else { if ($naam) { AanUit }; BeeldUit; BeleidUit; TaakUit }
 """
 
 
 def taak_b64() -> str:
-    return base64.b64encode(_TAAKSCRIPT.replace('\r\n', '\n').encode('utf-16-le')).decode('ascii')
+    return base64.b64encode(_TAAKSCRIPT.replace('\r\n', '\n').encode('ascii')).decode('ascii')
 
 
 # Stap 4 van het controlescript. $rijen = 'vingerafdruk,computer,nummer van het account,versleuteld wachtwoord;...'
 STAP = r"""
 # 4. vanzelf aanmelden. Het wachtwoord hieronder is versleuteld en alleen op de computer zelf te openen.
 $rijen = '{AAN}'
+$sso = '{SSO}'
 function TaakAan {
+    # als bestand: de opdracht is te lang voor een opdrachtregel. In Program Files kan alleen een beheerder hem wijzigen.
+    New-Item -ItemType Directory -Force -Path $beeldmap | Out-Null
+    [IO.File]::WriteAllBytes((Join-Path $beeldmap 'kiosktaak.ps1'), [Convert]::FromBase64String('{TAAKB64}'))
     $start = New-ScheduledTaskTrigger -AtStartup
     $elk = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(30) -RepetitionInterval (New-TimeSpan -Hours 1)
-    $doe = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand {TAAKB64}'
+    $doe = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f (Join-Path $beeldmap 'kiosktaak.ps1'))
     $als = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
-    $hoe = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 15)
+    $hoe = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances Queue -ExecutionTimeLimit (New-TimeSpan -Minutes 30)
     Register-ScheduledTask -TaskName $aantaak -Trigger $start, (New-ScheduledTaskTrigger -AtLogOn), $elk -Action $doe -Principal $als -Settings $hoe -Force | Out-Null
 }
 $namen = @((Tekst '{NAMEN}') | ConvertFrom-Json | ForEach-Object { $_ })
@@ -209,9 +215,9 @@ try {
     if (-not (Test-Path $merk)) { New-Item -Path $merk -Force | Out-Null }
     Set-ItemProperty -Path $merk -Name sids -Value ($sids -join ',')
     if ($beeld) { if ($u.c -eq 'ok' -and (BeeldZet $beeld)) { $u.bg = $beeld; $u.bz = [int]([string](Get-ItemProperty -Path $merk).beeldgezien -eq $beeld); TaakAan } }
-    else { BeeldUit; if (-not $u.af) { TaakUit } }
+    else { BeeldUit; if (-not $u.af -and -not $sso) { TaakUit } }
 } catch { $u.be = ([string]$_.Exception.Message -replace '\s+', ' ').Trim(); if ($u.be.Length -gt 150) { $u.be = $u.be.Substring(0, 150) } }
-"""
+""" + S.STAP
 
 # Eén deel van de afbeelding. Wie als laatste binnenkomt, voegt ze samen.
 _DEEL = "$ErrorActionPreference = 'Stop'\n" + DELEN + r"""

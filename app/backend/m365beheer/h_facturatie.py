@@ -5,7 +5,7 @@ Wat er te factureren is (v2.124, afspraak Justdata; maandkeuze, standaard de vor
 1. Producten voor klanten: TicketCharges en ProjectCharges met een product, factureerbaar en nog niet gefactureerd. Ook op een
    ticket onder een Full Service-contract (het toetsenbord wordt gefactureerd, de uren niet).
 2. Tickets uurtje factuurtje: factureerbare tijdregels (isNonBillable = false) zonder contract of op een Time & Materials-contract.
-   Tijd op Full Service / vaste prijs / blokuren valt erbuiten; tijd die bewust 'buiten het contract' is geboekt telt wel.
+   Tijd op Full Service / vaste prijs valt erbuiten; blokuren ook (abonnement in Exact), tot ze op zijn: uren daarboven staan hier wel (v2.173, h_blokuren); tijd die bewust 'buiten het contract' is geboekt telt wel.
    Uren met een BillingItem (in Autotask al gefactureerd of via Approve & Post geboekt) vallen weg.
 3. Tickets met een vaste prijs en 4. projecten met een vaste prijs: de mijlpaal van het Fixed Price-contract, PAS als het ticket of
    project waarop het werk loopt is afgerond (keuze Justdata: 'als het klaar is'). Tot dan staat hij onder 'Vaste prijs, loopt nog'.
@@ -124,7 +124,7 @@ def _bedragen(lines: list) -> dict:
 def _tekst(d: dict) -> str:
     grens = (datetime.now() - timedelta(days=400)).isoformat()
     lang = (datetime.now() - timedelta(days=1100)).isoformat()   # een vaste prijs kan lang na het afvinken nog in Autotask openstaan
-    d['verwerkt'] = [v for v in d['verwerkt'] if v.get('at', '') >= (lang if any(str(i).startswith('m') for i in v.get('ids') or []) else grens)]
+    d['verwerkt'] = [v for v in d['verwerkt'] if v.get('at', '') >= (lang if v.get('blok') or any(str(i).startswith('m') for i in v.get('ids') or []) else grens)]
     d['nul'] = [v for v in d.get('nul') or [] if v.get('at', '') >= grens][-500:]
     d['afgekeurd'] = {k: v for k, v in (d.get('afgekeurd') or {}).items() if v.get('at', '') >= grens}
     oud = (datetime.now() - timedelta(days=400)).strftime('%Y-%m')
@@ -387,6 +387,14 @@ def ophalen(van: str, tot: str) -> dict:
     bedrijven = {x['id']: x.get('companyName') or '' for x in _in(at, 'Companies', {t.get('companyID') for t in tickets.values()} | {p.get('companyID') for p in projecten.values()}
                                                                    | {v.get('companyID') for v in vaste.values()},
                                                                    ['id', 'companyName'])}
+    blok, blok_fout = {}, False   # blokurencontracten met uren in deze periode: wat boven de ingekochte uren valt, wordt gefactureerd
+    try:
+        from . import h_blokuren as BU
+        srt = {str(s) for s in BU.soort(at)}
+        blok = BU.bron(at, {x['contractID'] for x in tijd if x.get('contractID') and str((contracten.get(x['contractID']) or {}).get('contractType')) in srt}) if srt else {}
+    except ApiFout as e:
+        log.info('Facturatie: blokuren niet opgehaald (%s)', e)
+        blok_fout = True
     from .h_servicedesk import _link
     try:
         from .h_tarieven import standaard_contracten
@@ -398,7 +406,7 @@ def ophalen(van: str, tot: str) -> dict:
         klaar_p = {str(w) for w in A._klaar(at, 'Projects')}
     except ApiFout:
         klaar_p = {'5'}
-    return {'gedekt': gedekt, 'tijd': tijd, 'rti': [t['id'] for t in rti], 'contracten': contracten, 'tm': tm, 'tickets': tickets, 'taken': taken, 'projecten': projecten,
+    return {'gedekt': gedekt, 'blok': blok, 'blokFout': blok_fout, 'tijd': tijd, 'rti': [t['id'] for t in rti], 'contracten': contracten, 'tm': tm, 'tickets': tickets, 'taken': taken, 'projecten': projecten,
             'bedrijven': bedrijven, 'mensen': mensen, 'rollen': rollen, 'link': lambda tid: _link(at, tid), 'eind': eind,
             'alGeboekt': al_geboekt, 'geboektBekend': gb is not None, 'charges': charges, 'pcharges': pcharges,
             'mijlpalen': [{**m, 'contract': vaste.get(m.get('contractID')) or {}, 'ticketId': vast_ticket.get(m.get('contractID')),
@@ -469,6 +477,18 @@ def _overzicht(p: dict, vers: bool) -> dict:
     zoek = [0]   # regels waarvan Autotask het ticket, project of contract niet gaf
     gedaan = {str(i) for v in st['verwerkt'] for i in v.get('ids') or []}
     inr = inrichting()
+    boven: dict = {}   # tijdregels (deels) boven de blokuren: {id: uren}
+    zonder_blok: set = set()
+    if r.get('blok'):
+        from .h_blokuren import verdeel
+        al = {str(i): float(u or 0) for v in st['verwerkt'] for i, u in (v.get('blok') or {}).items()}
+        for b in r['blok'].values():
+            o, z = verdeel(b['blocks'], b['lines'], al)
+            boven.update(o)
+            zonder_blok |= z
+    if r.get('blokFout'):
+        meldingen.append('De stand van de blokuren kon niet worden opgehaald. Uren boven de blokuren ontbreken nu op de facturen. Ververs het overzicht.')
+    buiten_blok = 0.0
     klanten: dict = {}
     afgekeurd: list = []   # afgekeurd en (nog) niet gecorrigeerd: niet op de factuur
     loopt: list = []       # vaste prijs waarvan het ticket/project nog niet is afgerond
@@ -544,6 +564,7 @@ def _overzicht(p: dict, vers: bool) -> dict:
         return f"P{pr['id']}", {'kind': 'project', 'projectId': pr['id'], 'ref': pr.get('projectName') or '', 'title': f"Project {pr.get('projectName') or ''}",
                                 'open': str(pr.get('status')) not in klaar_p}
     from .h_tarieven import is_na_uren, na_uren_tarief
+    uren_van = lambda x: float(x.get('hoursToBill') if x.get('hoursToBill') is not None else x.get('hoursWorked') or 0)  # noqa: E731
     for x in r['tijd']:
         if str(x['id']) in gedaan:
             continue
@@ -556,8 +577,10 @@ def _overzicht(p: dict, vers: bool) -> dict:
         cid_con = None if buiten else (x.get('contractID') or (t or {}).get('contractID') or (proj or {}).get('contractID'))
         con = r['contracten'].get(cid_con)
         if cid_con and (not con or con.get('contractType') not in r['tm']):
-            zoek[0] += not con   # contract niet doorgegeven: dan is niet te zeggen of deze uren eronder vallen
-            continue   # Full Service, vaste prijs, blokuren (of onbekend contract): uren vallen binnen het contract, nooit factureren
+            buiten_blok += uren_van(x) if x['id'] in zonder_blok else 0
+            if x['id'] not in boven:
+                zoek[0] += not con   # contract niet doorgegeven: dan is niet te zeggen of deze uren eronder vallen
+                continue   # Full Service, vaste prijs, blokuren die nog niet op zijn (of onbekend contract): valt binnen het contract, nooit factureren
         cid = (t or {}).get('companyID') if t else (proj or {}).get('companyID')
         if cid in (None, ''):
             zoek[0] += bool(x.get('ticketID') or x.get('taskID'))
@@ -570,7 +593,7 @@ def _overzicht(p: dict, vers: bool) -> dict:
                                  'ref': t.get('ticketNumber') or '', 'title': t.get('title') or '', 'employee': r['mensen'].get(x.get('resourceID'), ''),
                                  'hours': round(float(x.get('hoursToBill') if x.get('hoursToBill') is not None else x.get('hoursWorked') or 0), 2)})
             continue
-        uren = float(x.get('hoursToBill') if x.get('hoursToBill') is not None else x.get('hoursWorked') or 0)
+        uren = boven.get(x['id'], uren_van(x))
         notities = re.sub(r'\s+', ' ', str(x.get('summaryNotes') or '')).strip()[:500]
         ak = st['afgekeurd'].get(str(x['id']))
         gecorrigeerd = False
@@ -584,6 +607,8 @@ def _overzicht(p: dict, vers: bool) -> dict:
         rn = str(rol.get('name') or '')
         n = 'l1' if re.search(r'(level|niveau|tier)\s*(1|i|one|een)\b|\bl1\b', rn, re.I) else 'l2' if re.search(r'(level|niveau|tier)\s*(2|ii|two|twee)\b|\bl2\b', rn, re.I) else niveau(x.get('resourceID'))
         tarief = (inr['tariefL1'] if n in ('l1', 'l1lead') else inr['tariefL2'] if n == 'l2' else None) or float(rol.get('hourlyRate') or 0)
+        if x['id'] in boven:
+            tarief = r['blok'][cid_con]['rate'] or tarief
         if na_uren:
             tarief = na_uren_tarief()
         if not _tijd_ok({'kind': 'hours', 'id': x['id'], 'resourceId': x.get('resourceID'), 'date': str(x.get('dateWorked') or '')[:10]}):
@@ -601,7 +626,10 @@ def _overzicht(p: dict, vers: bool) -> dict:
                   'role': rol.get('name') or '', 'notes': notities, 'resourceId': x.get('resourceID'),
                   'hours': round(uren, 2), 'rate': round(tarief, 2), 'amount': _rond(uren * tarief),
                   'contract': (con or {}).get('contractName') or '', 'open': open_t(t) if t else False,
+                  **({'overBlock': True, 'overPart': round(uren_van(x) - uren, 2)} if x['id'] in boven else {}),
                   **({'corrected': True, 'rejectReason': ak.get('reason') or ''} if gecorrigeerd else {})}, sl, **info)
+    if buiten_blok:
+        meldingen.append(f"{f'{buiten_blok:g}'.replace('.', ',')} uur staat op een blokurencontract waarvan de looptijd voorbij is of nog niet begon. Die uren staan niet op de facturen: zet ze in Autotask op het juiste contract.")
     for x in r.get('charges') or []:   # producten op tickets: verkoopprijs x aantal, ook op een contract
         lid = f"p{x['id']}"
         t = r['tickets'].get(x.get('ticketID'))
@@ -921,7 +949,7 @@ def _verwerk(c: Ctx, at, d: dict, k: dict, f: dict, ref: str, sluiten: bool) -> 
         if not nog or nog['changed']:
             raise ApiFout('De goedkeuring is intussen ingetrokken of gewijzigd. Ververs het overzicht; er is niets afgevinkt.')
         st['verwerkt'].append({'id': vid, 'company': k['id'], 'name': k['name'], 'invoice': f['n'], 'label': f['label'], 'groups': f['groups'],
-                               'ids': f['ids'], 'tickets': [t['id'] for t in f['tickets']], 'projects': f.get('projects') or [],
+                               'ids': f['ids'], 'blok': {str(l['id']): l['hours'] for l in f['lines'] if l.get('overBlock')}, 'tickets': [t['id'] for t in f['tickets']], 'projects': f.get('projects') or [],
                                'hours': f['hours'], 'total': f['total'], 'subtotal': f['subtotal'], 'ref': ref[:60], 'period': _bereik(f['lines']),
                                'periodCode': code, 'by': wie, 'at': datetime.now().isoformat(timespec='minutes'), 'fixed': 0, 'closedTickets': []})
         st['goedgekeurd'].pop(f"{k['id']}@{code}#{f['n']}", None)
@@ -1096,6 +1124,8 @@ def fa_nul(c: Ctx, b: dict) -> dict:
         try:
             if l.get('kind') == 'fixed':
                 raise ApiFout('een vaste prijs haal je niet weg met Niet factureren; pas het contract of de mijlpaal aan in Autotask')
+            if l.get('overPart'):
+                raise ApiFout('deze tijdregel valt voor een deel binnen de blokuren. Splits de tijd in Autotask in twee regels en haal dan alleen het deel erboven weg')
             if l.get('kind') == 'product' and str(l['id']).startswith('q'):   # product op een project
                 cid = int(str(l['id'])[1:])
                 try:

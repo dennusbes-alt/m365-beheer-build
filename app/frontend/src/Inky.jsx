@@ -3,7 +3,7 @@
 // Alles te filteren op klant en periode en te sorteren per kolom.
 import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, FileText, Flag, Globe, Inbox, KeyRound, ListChecks, Mail,
-  Paperclip, PenLine, Pencil, Plus, RefreshCw, Search, ShieldAlert, ShieldCheck, Star, ThumbsDown, ThumbsUp, Trash2, Users, XCircle } from 'lucide-react';
+  Paperclip, PenLine, Pencil, Plus, RefreshCw, Search, ShieldAlert, ShieldCheck, SlidersHorizontal, Star, ThumbsDown, ThumbsUp, Trash2, Users, XCircle } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, SearchBox, Tabs, csv } from './ui.jsx';
@@ -11,6 +11,7 @@ import { Avatar, Hero, Kpi, KpiRij, Samenvatting, TeDoen } from './Rijk.jsx';
 import { Lijn, Staven, nl } from './Grafiek.jsx';
 
 const Handtekening = lazy(() => import('./Handtekening.jsx'));
+const InkyInstellingen = lazy(() => import('./InkyInstellingen.jsx'));
 
 const DREIG = { neutral: ['Veilig', 'g'], caution: ['Verdacht', 'o'], danger: ['Gevaarlijk', 'r'] };
 const BEZORGD = { inbox: 'Inbox', junk: 'Ongewenste e-mail', user_quarantine: 'Quarantaine (gebruiker)', admin_quarantine: 'Quarantaine (beheer)' };
@@ -98,16 +99,18 @@ export default function Inky() {
             <input type="date" value={eigen.since} max={eigen.until} onChange={(e) => setEigen({ ...eigen, since: e.target.value })} style={{ width: 150 }} />
             <span className="hint" style={{ margin: 0 }}>t/m</span>
             <input type="date" value={eigen.until} min={eigen.since} onChange={(e) => setEigen({ ...eigen, until: e.target.value })} style={{ width: 150 }} /></>}
+          <Btn s icon={Mail} onClick={() => uitlegVersturen(klant)} title="E-mail met handleiding (PDF): wat betekenen de kleuren en de knoppen boven een e-mail">Medewerkers uitleg sturen</Btn>
           <Btn s icon={FileText} onClick={rapport} title="PDF-rapport voor de gekozen klant (of alle klanten) en periode">Rapport (PDF)</Btn>
           {st.console && <Btn s icon={ExternalLink} onClick={() => openUrl(st.console)}>INKY-console</Btn>}</>} />
       <Tabs value={tab} onChange={setTab} tabs={[['overzicht', 'Overzicht', ShieldCheck], ['gemeld', `Gemelde e-mails${gemeldN != null ? ` (${gemeldN})` : ''}`, Flag],
-        ['berichten', 'Observaties', Inbox], ['lijsten', 'Allow / block', ListChecks], ['vips', "VIP's", Star], ['handtekening', 'Handtekeningen', PenLine], ['dmarc', 'DMARC & DNS', Globe],
+        ['instellingen', 'Instellingen', SlidersHorizontal], ['berichten', 'Observaties', Inbox], ['lijsten', 'Allow / block', ListChecks], ['vips', "VIP's", Star], ['handtekening', 'Handtekeningen', PenLine], ['dmarc', 'DMARC & DNS', Globe],
         ['admins', 'Beheerders', Users], ['gebruik', 'Gebruik', KeyRound]]} />
       {ti.missing?.length > 0 && <Msg kind="warn">De INKY-sleutel mag nog niet alles. Niet mogelijk: {ti.missing.slice(0, 6).join(', ').toLowerCase()}{ti.missing.length > 6 ? ` en nog ${ti.missing.length - 6}` : ''}. Welke vinkjes er in INKY aan moeten staat bij Instellingen &gt; E-mailbeveiliging.</Msg>}
       <div style={{ marginTop: 10 }}>
         {tab === 'overzicht' && <Overzicht periode={periode} klant={klant} setKlant={setKlant} naar={naar} gemeld={gemeld} />}
         {tab === 'gemeld' && <Gemeld periode={periode} klant={klant} setAantal={(n) => setGemeldKlant((o) => ({ ...o, [klant || '*']: n }))} naWijziging={laadGemeld} info={info} />}
         {tab === 'berichten' && <Berichten key={JSON.stringify(beginF)} periode={periode} klant={klant} info={info} begin={beginF} />}
+        {tab === 'instellingen' && <Suspense fallback={<Loading />}><InkyInstellingen {...{ klant, setKlant, teams, naar }} /></Suspense>}
         {tab === 'lijsten' && <Lijsten klant={klant} info={info} />}
         {tab === 'vips' && <Vips klant={klant} info={info} />}
         {tab === 'admins' && <Beheerders klant={klant} info={info} />}
@@ -116,6 +119,33 @@ export default function Inky() {
         {tab === 'dmarc' && <DnsTab klant={klant} />}
       </div>
     </>);
+}
+
+// ---------------------------------------------------------------- uitleg aan medewerkers: gekleurde balken en knoppen (Aankondigen, onderwerp w:inky)
+const uitlegVersturen = (klant) => openModal((close) => <UitlegVersturen begin={klant} close={close} />, { wide: true });
+function UitlegVersturen({ begin, close }) {
+  const [d, setD] = useState(null); const [q, setQ] = useState(''); const [fout, setFout] = useState('');
+  const open = async (t) => { const m = await import('./Aankondigen.jsx'); await m.aankondigen({ product: 'w:inky', klant: { tid: t.tid, company: t.klant } }); };
+  useEffect(() => {
+    api('ik.uitleg', { fresh: true }, { quiet: true }).then(setD).catch((e) => setFout(e.message));
+  }, []);
+  const lijst = (d?.teams || []).filter((t) => (begin && !q ? t.id === begin : `${t.name} ${t.klant}`.toLowerCase().includes(q.trim().toLowerCase())));
+  return (
+    <div>
+      <h3><Mail size={18} style={{ verticalAlign: -3 }} /> Uitleg over INKY naar de medewerkers</h3>
+      <p>Een e-mail met een handleiding (PDF): wat de blauwe, grijze, gele en rode balk betekent, wat de knoppen doen, wat Graymail is en wat je doet bij een verdachte mail. Verstuur hem voordat INKY bij de klant aangaat. Je ziet eerst een voorbeeld en kiest zelf wie hem krijgt en wanneer.</p>
+      {fout && <Msg kind="warn">{fout}</Msg>}
+      {!d && !fout && <Loading text="Klanten ophalen..." />}
+      {d && <>
+        <div className="ts-zoek"><Search size={14} /><input aria-label="Klant zoeken" value={q} onChange={(e) => setQ(e.target.value)} placeholder={begin ? 'Andere klant zoeken...' : 'Klant zoeken...'} /></div>
+        <div className="iku-lijst">{lijst.map((t) => (
+          <div key={t.id} className="iku-rij">
+            <span><b>{t.name}</b><small>{t.sent ? `${t.sent.status === 'gepland' ? 'Ingepland voor' : 'Verstuurd op'} ${new Date(t.sent.when * 1000).toLocaleDateString('nl-NL')} aan ${t.sent.n} medewerker${t.sent.n === 1 ? '' : 's'}${t.sent.by ? `, door ${t.sent.by}` : ''}` : !t.tid ? 'Geen Microsoft 365-klant met deze naam gevonden' : t.access ? 'Nog niet verstuurd' : 'Geen toegang tot Microsoft 365 van deze klant'}</small></span>
+            {t.sent && <CheckCircle2 size={17} color="#1b8a55" />}
+            <Btn s v={t.sent || !t.access ? undefined : 'p'} disabled={!t.access} onClick={() => open(t)}>{t.sent ? 'Nog een keer' : 'Bekijken en versturen'}</Btn>
+          </div>))}{!lijst.length && <p className="hint">Geen klant gevonden.</p>}</div></>}
+      <div className="foot"><Btn onClick={() => close(null)}>Sluiten</Btn></div>
+    </div>);
 }
 
 // ---------------------------------------------------------------- overzicht

@@ -1496,7 +1496,8 @@ def _kiosk_melden(g):
         rij = [d for d in g.dev if 'obj-' + d['azureADDeviceId'] in leden]
         s['deviceRunStates'] = [{'id': f"{i}:{d['id']}", 'runState': 'success', 'lastStateUpdateDateTime': datetime.now(timezone.utc).isoformat(), 'managedDevice': {'id': d['id'], 'deviceName': d['deviceName']},
                                  'resultMessage': _KI.UIT + json.dumps({'v': _KI.maak_xml(spec)[1], 'n': spec['ronde'], 'c': 'ok', 'z': 0, 'e': '', 'mis': [len(spec['apps']) - 1] if n == 1 else [], 'lnk': [], 'id': [],
-                                                                        'adm': [0] if n == 2 else [], 'ses': [0] if n == 0 else [], 'wie': [0], **_kiosk_aan(spec, d, n), **({'bg': spec['beeld']['af'], 'bz': int(n == 0)} if spec['beeld'] and n != 1 else {})})} for n, d in enumerate(rij[:3])]
+                                                                        'adm': [0] if n == 2 else [], 'ses': [0] if n == 0 else [], 'wie': [0], **_kiosk_aan(spec, d, n), **({'bg': spec['beeld']['af'], 'bz': int(n == 0)} if spec['beeld'] and n != 1 else {}),
+                                                                        'sa': [f"0,{int(n == 0)},{int(n < 2)},{len(spec['mappen']) if n == 0 else 0}"] if n < 2 else [], 'sb': [], 'sc': '50076' if n == 1 else '', 'se': '', 'ic': []})} for n, d in enumerate(rij[:3])]
 
 
 def _kiosk(fn):
@@ -1511,10 +1512,14 @@ def _kiosk(fn):
     return doe
 
 
+from . import h_sharepoint as _SPH  # noqa: E402
+_KI_SITES = _SPH.sp_sites
+_SPH.sp_sites = lambda c, b: {'sites': [{'url': u, 'title': u.rsplit('/', 1)[-1], 'groupId': i} for i, u in _MI.sites(c.g).items()]} if isinstance(getattr(c, 'g', None), _MI.NepIntune) else _KI_SITES(c, b)
 _KI._opslaan = lambda naam, data: 'C:\\Users\\test\\Downloads\\' + naam
 _KI._uitvoeren = lambda c, *a: (time.sleep(0.4), _KI_DOE(_kiosk_ctx(c), *a))[1]
 for _k, _fn in {'stand': _KI.kiosk_stand, 'keuzes': _KI.kiosk_keuzes, 'overnemen': _KI.kiosk_overnemen, 'lijst': _KI.kiosk_lijst, 'voorbeeld': _KI.kiosk_voorbeeld, 'zet': _KI.kiosk_zet, 'controle': _KI.kiosk_controle,
-                'herstart': _KI.kiosk_herstart, 'weg': _KI.kiosk_weg, 'aanmelden': _KI.kiosk_aanmelden, 'achtergrond': _KI.kiosk_achtergrond, 'proef': _KI.kiosk_proef}.items():
+                'herstart': _KI.kiosk_herstart, 'weg': _KI.kiosk_weg, 'aanmelden': _KI.kiosk_aanmelden, 'achtergrond': _KI.kiosk_achtergrond, 'proef': _KI.kiosk_proef,
+                'sites': _KI.kiosk_sites, 'bibliotheken': _KI.kiosk_bibliotheken, 'mappen': _KI.kiosk_mappen}.items():
     API['kiosk.' + _k] = _kiosk(_fn)
 # Bureaubladachtergrond (v2.172): er staat al een achtergrond via een gewoon Intune-profiel; computers melden zich stap voor stap.
 from . import h_achtergrond as _AC  # noqa: E402
@@ -1546,6 +1551,8 @@ _TB_DOE = _TB._uitvoeren
 
 def _tablet_ctx(c):
     x = _std_ctx(c)
+    _STD_G[0] = x.g
+    x.g._token = lambda: 'test'
     if 'tabel' not in x.g.d['dc']:
         G = '#microsoft.graph.'
         doel = {'@odata.type': G + 'groupAssignmentTarget', 'groupId': 'gtab'}
@@ -1568,8 +1575,24 @@ _TB_WINKEL = [('com.fullykiosk.emm', 'Fully Kiosk Browser & App Lockdown', 'Full
               ('com.adobe.reader', 'Adobe Acrobat Reader', 'Adobe'), ('nl.voorbeeld.zorg', 'Voorbeeld Zorg', 'Voorbeeld B.V.'), ('com.microsoft.office.outlook', 'Microsoft Outlook', 'Microsoft Corporation')]
 _TB.PL.zoek = lambda q: (time.sleep(0.5), [{'pkg': p, 'name': n, 'maker': m, 'icon': ''} for p, n, m in _TB_WINKEL if q.lower() in f'{n} {p}'.lower()])[1]   # nooit echt naar Google in de testmodus
 _TB.PL.app_info = lambda p: next(({'name': n, 'maker': m, 'icon': ''} for k, n, m in _TB_WINKEL if k == p), None)
+
+
+def _tablet_plaats(s, m, url, data=None, **k):   # uploaden van een achtergrond: blijft in het geheugen
+    import types
+    taal = url.split('/localizations/')[1].split('/')[0]
+    nr = len(_TB_BEELD) + 1
+    _TB_BEELD[f'https://aadcdn.voorbeeld.test/tablet{nr}'] = data
+    _STD_G[0].talen[taal].update(cdnList=['aadcdn.voorbeeld.test/'], backgroundImageRelativeUrl=f'tablet{nr}')
+    return types.SimpleNamespace(status_code=204)
+
+
+_TB_BEELD: dict = {}
+_STD_G: list = [None]
+_TB.h_tablets_beeld._verstuur = _tablet_plaats
+_TB.h_tablets_beeld._org = lambda c: 'org'
+_TB.h_tablets_beeld.HS._haal = (lambda echt: lambda url, *a: (_TB_BEELD[url], 'image/jpeg', url) if url in _TB_BEELD else echt(url, *a))(_TB.h_tablets_beeld.HS._haal)
 _TB._uitvoeren = lambda c, *a: (time.sleep(0.4), _TB_DOE(_tablet_ctx(c), *a))[1]
-for _k, _fn in {'stand': _TB.tablet_stand, 'alles': _TB.tablet_alles, 'app': _TB.tablet_app, 'zoek': _TB.tablet_zoek, 'app.erbij': _TB.tablet_app_erbij, 'sync': _TB.tablet_sync, 'zet': _TB.tablet_zet, 'herstel': _TB.tablet_herstel, 'weg': _TB.tablet_weg, 'qr': _TB.tablet_qr, 'pdf': _TB.tablet_pdf}.items():
+for _k, _fn in {'stand': _TB.tablet_stand, 'alles': _TB.tablet_alles, 'app': _TB.tablet_app, 'zoek': _TB.tablet_zoek, 'app.erbij': _TB.tablet_app_erbij, 'sync': _TB.tablet_sync, 'zet': _TB.tablet_zet, 'herstel': _TB.tablet_herstel, 'weg': _TB.tablet_weg, 'qr': _TB.tablet_qr, 'pdf': _TB.tablet_pdf, 'beeld': _TB.h_tablets_beeld.tablet_beeld, 'beeld.zet': _TB.h_tablets_beeld.tablet_beeld_zet}.items():
     API['tablet.' + _k] = (lambda fn: lambda c, b: (time.sleep(0.3), fn(_tablet_ctx(c), b))[1])(_fn)
 # Bewerkprinter (v2.169): zelfde nagebootste Intune, met een paar ARM-laptops. Na het aanvinken melden de laptops zich na elkaar.
 from . import h_bewerkprinter as _BW  # noqa: E402
@@ -4854,7 +4877,7 @@ _HVK._verslag = lambda v, t: None
 _RUIMTE = {'t0': 0.0, 'stop': False}
 
 
-_NEP = ('schijven', 'ruimte', 'ruimtestand', 'ruimtestop', 'netten', 'netscan', 'sessies', 'taken', 'taakeind', 'taakprio', 'sessiedoe', 'opstart', 'opstartzet', 'alsstart', 'alslees', 'alsstop', 'pfx', 'certs')
+_NEP = ('schijven', 'ruimte', 'ruim', 'ruimtestand', 'ruimtestop', 'netten', 'netscan', 'sessies', 'taken', 'taakeind', 'taakprio', 'sessiedoe', 'opstart', 'opstartzet', 'alsstart', 'alslees', 'alsstop', 'pfx', 'certs')
 _TAAK = {'t0': time.time() - 20, 'weg': set(), 'prio': {}, 'als': {}, 'ses': [{'z': 2, 'aan': True, 'u': 'VOORBEELD\\a.jansen', 'sid': 'S-1-5-21-1000-2000-3000-1104', 'st': 'Console'}, {'z': 3, 'aan': False, 'u': 'VOORBEELD\\p.devries', 'sid': 'S-1-5-21-1000-2000-3000-1107', 'st': ''}],
          'op': [{'id': 'a', 'u': '', 'n': 'SecurityHealth', 'c': r'C:\Windows\System32\SecurityHealthSystray.exe', 'aan': True}, {'id': 'b', 'u': 'VOORBEELD\\a.jansen', 'n': 'OneDrive', 'c': r'"C:\Program Files\Microsoft OneDrive\OneDrive.exe" /background', 'aan': True},
                 {'id': 'c', 'u': 'VOORBEELD\\a.jansen', 'n': 'Oude scannerhulp', 'c': r'C:\Program Files (x86)\Scanner\hulp.exe -tray', 'aan': True}, {'id': 'd', 'u': '', 'n': 'Muziekspeler', 'c': r'C:\Program Files\Muziek\speler.exe --min', 'aan': False}],
@@ -4924,7 +4947,7 @@ def _taak_doe(v, o):
 
 def _hulp_doe(v, o, sec):
     gb, nu = 2 ** 30, int(time.time())
-    if o['a'] in _NEP[6:]:
+    if o['a'] in _NEP[7:]:
         return _taak_doe(v, o)
     if o['a'] == 'schijven':
         return {'l': [{'p': 'C:', 'n': 'Windows', 'g': 237 * gb, 'v': 9 * gb, 'f': 'NTFS'}, {'p': 'D:', 'n': 'Data', 'g': 931 * gb, 'v': 512 * gb, 'f': 'NTFS'}]}
@@ -4932,6 +4955,10 @@ def _hulp_doe(v, o, sec):
         _RUIMTE['stop'] = _RUIMTE['stop'] or o['a'] == 'ruimtestop'
         x = min(1.0, (time.time() - _RUIMTE['t0']) / 5)
         return {'fase': 'meten', 'n': int(412000 * x), 'm': int(96000 * x), 'g': int(214 * gb * x)}
+    if o['a'] == 'ruim':
+        _RUIMTE.update(t0=time.time(), stop=False)
+        time.sleep(2)
+        return {'l': [{'p': p, 'er': p in o['leeg'], 'g': 7 * gb} for p in o['l']], 'n': 1840 * len(o['l']), 'm': 60, 'g': 7 * gb * len(o['l']), 'niet': 3 if o['leeg'] else 0, 'f': ['setup.log: het bestand wordt door een ander programma gebruikt'] if o['leeg'] else [], 'stop': False}
     if o['a'] == 'ruimte':
         _RUIMTE.update(t0=time.time(), stop=False)
         while time.time() - _RUIMTE['t0'] < 5 and not _RUIMTE['stop']:
@@ -4941,7 +4968,7 @@ def _hulp_doe(v, o, sec):
                 (11, 10, 'WinSxS', 13, 90000, 30000, 0), (12, 10, 'SoftwareDistribution', 9, 1200, 300, 0), (13, 12, 'Download', 8, 1100, 290, 0), (14, 0, 'Program Files', 21, 30000, 9000, 0), (15, 0, '$Recycle.Bin', 6, 800, 40, 0)]
         gr = [(38.2, r'C:\Users\a.jansen\AppData\Local\Microsoft\Outlook\a.jansen@voorbeeld.nl.ost'), (12.7, r'C:\hiberfil.sys'), (11.4, r'C:\Users\a.jansen\Downloads\opname-vergadering.mp4'), (8.0, r'C:\pagefile.sys'), (4.1, r'C:\Users\p.devries\Videos\uitleg.mkv')]
         return {'l': '\n'.join(f'{i}\t{u}\t{n}\t{g * gb}\t{c}\t{d}\t{w * gb}\t{nu - i * 86400}' for i, u, n, g, c, d, w in boom), 'b': '\n'.join(f'{int(g * gb)}\t{nu - 86400 * 9}\t{p}' for g, p in gr),
-                'n': 412000, 'm': 96000, 'g': 214 * gb, 'totaal': 237 * gb, 'vrij': 9 * gb, 'dicht': 12, 'over': 0, 'half': _RUIMTE['stop'], 'sec': 5}
+                'wolk': 'C:\\Users\\a.jansen\\OneDrive - Voorbeeld', 'n': 412000, 'm': 96000, 'g': 214 * gb, 'totaal': 237 * gb, 'vrij': 9 * gb, 'dicht': 12, 'over': 0, 'half': _RUIMTE['stop'], 'sec': 5}
     if o['a'] == 'netten':
         return {'l': [{'ip': '192.168.10.24', 'mask': '255.255.255.0', 'gw': '192.168.10.1', 'n': 'Ethernet', 'd': 'Intel Ethernet'}, {'ip': '10.8.0.6', 'mask': '255.255.255.0', 'gw': '', 'n': 'OpenVPN', 'd': 'TAP'}]}
     time.sleep(3)
@@ -8298,3 +8325,81 @@ _MIV.zet()
 # ---------- Livetest 'Werkt alles?' (zie mock_livetest; als laatste, legt zich over de nep-koppelingen heen) ----------
 from . import mock_livetest as _MLT  # noqa: E402
 _MLT.zet()
+
+
+# ---------- v2.173: UniView pc-back-up uitrollen (de echte h_uniuitrol op nagebootste computers) ----------
+from . import h_uniuitrol as _HUU, h_omgevingen as _OMU  # noqa: E402
+_UNI_NU = _sdt.now(_stz.utc)
+_UNI_T = lambda uren: (_UNI_NU - _std(hours=uren)).isoformat()  # noqa: E731
+_UNI_ASS = [{'id': 'A1', 'name': 'KOR-PC-RECEPTIE', 'customerName': 'Bakkerij De Korenaar', 'backupEnabled': True, 'createdTimestamp': _UNI_T(900), 'lastSuccessfulBackupTimestamp': _UNI_T(5)}]
+_ut_oud = _HBK._ut_alle
+_HBK._ut_alle = lambda pad, params=None: list(_UNI_ASS) if 'epb' in pad else [{'id': 'k1', 'name': 'Bakkerij De Korenaar'}, {'id': 'k2', 'name': 'Installatiebedrijf Bos'}] if pad.endswith('/customers') else _ut_oud(pad, params)
+_sl_oud = _HBK._sleutels
+_HBK._sleutels = lambda bron: _sl_oud(bron) or (('a', 'b') if bron == 'unitrends' else None)
+_cl_oud = _OMU._componentenlijst
+_OMU._componentenlijst = lambda vers=False: [*_cl_oud(vers), {'uid': 'c-unib', 'name': 'Datto Endpoint Backup Agent v2 [WIN]', 'description': '', 'variables': ['usrAction', 'usrDEBToken', 'usrDEBEncryption']}]
+
+# ---------- v2.173: beheerdersrollen per gebruiker (de echte h_gebruikersrollen op een nagebootste Entra ID) ----------
+from . import h_gebruikersrollen as _HGR  # noqa: E402
+_GR_DEF = [{'id': _HGR.GA if n == 'Global Administrator' else f'rol-{i:02d}', 'templateId': _HGR.GA if n == 'Global Administrator' else f'rol-{i:02d}', 'displayName': n, 'description': '', 'isEnabled': True}
+           for i, n in enumerate(k for k in _HGR.BEKEND if not k.startswith('Azure AD'))] + [
+    {'id': 'rol-90', 'templateId': 'rol-90', 'displayName': 'Attribute Assignment Reader', 'description': 'Read custom security attribute keys and values.', 'isEnabled': True},
+    {'id': 'rol-91', 'templateId': 'rol-91', 'displayName': 'Partner Tier1 Support', 'description': 'Do not use', 'isEnabled': True}]
+_GR_TOE = {'u1': [{'id': 'toe-1', 'principalId': 'u1', 'roleDefinitionId': _HGR.GA, 'directoryScopeId': '/'}], 'u2': [{'id': 'toe-2', 'principalId': 'u2', 'roleDefinitionId': 'rol-02', 'directoryScopeId': '/'}]}
+_GR_IN = {'wie': ''}
+
+
+class _NepRollen:
+    def _token(self):
+        if not _GR_IN['wie']:
+            raise _HGR.RolLoginNodig('Rollen wijzigen mag van Microsoft alleen met een Global Administrator van de klant zelf. Log daar een keer mee in; dat blijft alleen deze sessie.')
+        return 'x'
+
+    def all(self, pad):
+        if '/roleDefinitions' in pad:
+            return [dict(d) for d in _GR_DEF]
+        if '/roleAssignments?' in pad:
+            return [dict(a) for a in _GR_TOE.get(pad.split("'")[1], [])]
+        if pad.startswith('/directoryRoles('):
+            return [{'id': u, 'accountEnabled': True, '@odata.type': '#microsoft.graph.user'} for u, l in _GR_TOE.items() if any(a['roleDefinitionId'] == _HGR.GA for a in l)]
+        return []
+
+    def req(self, m, pad, body=None, headers=None):
+        self._token()
+        if m == 'POST':
+            if set(body) != {'@odata.type', 'principalId', 'roleDefinitionId', 'directoryScopeId'} or not any(d['id'] == body['roleDefinitionId'] for d in _GR_DEF):
+                raise ApiFout('Graph 400: (testmodus) onvolledige toewijzing', 400)
+            a = {'id': f'toe-{time.time_ns()}', **{k: v for k, v in body.items() if k[0] != '@'}}
+            _GR_TOE.setdefault(body['principalId'], []).append(a)
+            return dict(a)
+        aid = pad.rsplit('/', 1)[1]
+        for l in _GR_TOE.values():
+            for a in [a for a in l if a['id'] == aid]:
+                l.remove(a)
+                return None
+        raise ApiFout('Graph 404: (testmodus) toewijzing niet gevonden', 404)
+
+
+def _gr_met(fn):
+    def doe(c, b):
+        nep = _NepRollen()
+        cx = SimpleNamespace(tid=c.tid, g=nep, L=c.L, t=SimpleNamespace(cache=lambda k, f, ttl=0: f()), staat=SimpleNamespace(auth=SimpleNamespace(
+            home_tenant='', rol_account=lambda t: (_GR_IN['wie'], 'x' if _GR_IN['wie'] else ''), rol_oid=lambda t: 'u-beheer', rol_vergeet=lambda t: _GR_IN.update(wie=''),
+            rol_login=lambda t, ander=True: _GR_IN.update(wie='beheer@korenaar.onmicrosoft.com') or _GR_IN['wie'])))
+        return fn(cx, b)
+    return doe
+
+
+_HGR._graph = lambda c: c.g
+for _k in ('user.rollen', 'user.rollen.login', 'user.rollen.zet'):
+    API[_k] = _gr_met(API[_k])
+
+
+# ---------------------------------------------------------------- v2.173 Datto RMM: alle apparaatgegevens en beleid per klant
+from . import mock_rmminfo as _MRI  # noqa: E402
+_MRI.zet(_HRMM, _NEP_DEV)
+
+
+# ---------------------------------------------------------------- v2.173 klanttevredenheid, rapporten en blokuren
+from . import mock_tevredenheid as _MKT  # noqa: E402
+_MKT.zet(_V, _KIND, _RAW, _HKR, _NEP_AT)

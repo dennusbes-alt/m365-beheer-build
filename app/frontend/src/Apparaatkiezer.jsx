@@ -14,7 +14,7 @@ const gebruiker = (u) => String(u || '').split('\\').pop();
 const patchOk = (p) => /fullypatched|no ?missing|up ?to ?date/i.test(String(p || '').replace(/\s/g, ''));
 const PATCH = { FullyPatched: 'bijgewerkt', ApprovedPending: 'updates klaar', NoPolicy: 'geen beleid', NoData: 'geen gegevens', InstallError: 'installatiefout', RebootRequired: 'herstart nodig' };
 const patchNL = (p) => PATCH[p] || p || '';
-const KOLOMMEN = [['name', 'Computer'], ['user', 'Ingelogde gebruiker'], ['os', 'Besturingssysteem'], ['ip', 'IP-adres'], ['av', 'Beveiliging'], ['patch', 'Updates'], ['lastSeen', 'Laatst gezien'], ['online', 'Status']];
+const KOLOMMEN = [['name', 'Computer'], ['user', 'Ingelogde gebruiker'], ['os', 'Besturingssysteem'], ['ip', 'Intern IP'], ['extIp', 'Publiek IP'], ['av', 'Beveiliging'], ['patch', 'Updates'], ['lastSeen', 'Laatst gezien'], ['online', 'Status']];
 const datumSleutel = (s) => { const m = String(s || '').match(/^(\d\d)-(\d\d)-(\d{4})(.*)$/); return m ? `${m[3]}${m[2]}${m[1]}${m[4]}` : String(s || ''); };
 
 export function ApparaatKiezer({ companyId, company, meer = false, value, onChange, onKies, hoogte = '56vh' }) {
@@ -45,7 +45,7 @@ export function ApparaatKiezer({ companyId, company, meer = false, value, onChan
   const zicht = useMemo(() => {
     const w = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const l = lijst.filter((x) => (!soort || (soort === 'server') === isServer(x)) && (!status || (status === 'online' ? x.online : status === 'offline' ? !x.online : x.reboot || (x.patch && !patchOk(x.patch))))
-      && w.every((t) => `${x.name} ${x.user} ${x.os} ${x.ip} ${x.site} ${x.description} ${x.type}`.toLowerCase().includes(t)));
+      && w.every((t) => `${x.name} ${x.user} ${x.os} ${x.ip} ${x.extIp} ${x.site} ${x.description} ${x.type}`.toLowerCase().includes(t)));
     const [k, r] = sort;
     const val = (x) => (k === 'online' ? (x.online ? 0 : 1) : k === 'lastSeen' ? datumSleutel(x.lastSeen) : k === 'user' ? gebruiker(x.user) : x[k] || '');
     return l.sort((a, b) => { const va = val(a); const vb = val(b); const c = typeof va === 'number' ? va - vb : String(va).localeCompare(String(vb), 'nl', { numeric: true }); return c * r || String(a.name).localeCompare(String(b.name), 'nl', { numeric: true }); });
@@ -81,7 +81,7 @@ export function ApparaatKiezer({ companyId, company, meer = false, value, onChan
                     <tr key={x.uid} className={(aan(x) ? 'on' : '') + (x.online ? '' : ' uit')} onClick={() => kies(x)} onDoubleClick={() => !meer && onKies && onKies(x)}>
                       {meer && <td><input type="checkbox" checked={aan(x)} readOnly /></td>}
                       <td><span className="ak-naam">{isServer(x) ? <Server size={14} /> : <Laptop size={14} />}<b>{x.name}</b></span>{x.description && x.description !== x.name && <small>{x.description}</small>}</td>
-                      <td title={x.user}>{gebruiker(x.user)}</td><td title={x.os}>{osKort(x.os)}</td><td>{x.ip}</td><td>{x.av}</td>
+                      <td title={x.user}>{gebruiker(x.user)}</td><td title={x.os}>{osKort(x.os)}</td><td>{x.ip}</td><td>{x.extIp}</td><td>{x.av}</td>
                       <td>{x.patch ? <Chip k={patchOk(x.patch) ? 'g' : 'o'}>{patchNL(x.patch)}</Chip> : ''}{x.reboot && <Chip k="o">herstart</Chip>}</td><td>{x.lastSeen}</td>
                       <td>{x.online ? <Chip k="g"><Wifi size={11} /> online</Chip> : <Chip k="mu"><WifiOff size={11} /> offline</Chip>}</td></tr>))}
                 </Fragment>))}</tbody></table>
@@ -90,7 +90,7 @@ export function ApparaatKiezer({ companyId, company, meer = false, value, onChan
           {det && <div className="ak-det" style={{ maxHeight: hoogte }}>
             <div className="headrow" style={{ margin: 0 }}><b className="ak-dn">{isServer(det) ? <Server size={17} /> : <Laptop size={17} />} {det.name}</b>{det.online ? <Chip k="g">online</Chip> : <Chip k="mu">offline</Chip>}</div>
             {det.description && <div className="hint" style={{ margin: '2px 0 6px' }}>{det.description}</div>}
-            {[['Klant', det.site], ['Gebruiker', det.user], ['Besturingssysteem', det.os], ['Soort', det.type], ['Domein', det.domain], ['Intern IP', det.ip], ['Extern IP', det.extIp], ['Beveiliging', [det.av, det.avStatus && det.avStatus !== det.av ? det.avStatus : ''].filter(Boolean).join(' · ')],
+            {[['Klant', det.site], ['Gebruiker', det.user], ['Besturingssysteem', det.os], ['Soort', det.type], ['Domein', det.domain], ['Intern IP', det.ip], ['Publiek IP', det.extIp], ['Beveiliging', [det.av, det.avStatus && det.avStatus !== det.av ? det.avStatus : ''].filter(Boolean).join(' · ')],
               ['Updates', patchNL(det.patch)], ['Herstart nodig', det.reboot ? 'ja' : ''], ['Laatst gezien', det.lastSeen]].filter(([, w]) => w).map(([l, w]) => <div key={l} className="mk-rij"><span>{l}</span><b>{w}</b></div>)}
             <EdrBlok hostname={det.name} />
           </div>}

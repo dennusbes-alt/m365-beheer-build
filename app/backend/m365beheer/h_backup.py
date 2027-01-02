@@ -1609,14 +1609,16 @@ def vergeet_koppelingen() -> None:
     except Exception:  # noqa: BLE001
         pass
     try:
-        from . import h_pax8concept, h_rmmmeldingen, h_siemsoc, h_ticketextra
-        for m in (h_rmmmeldingen, h_ticketextra, h_siemsoc, h_pax8concept):
+        from . import h_pax8concept, h_rmminfo, h_rmmmeldingen, h_siemsoc, h_ticketextra
+        for m in (h_rmminfo, h_rmmmeldingen, h_ticketextra, h_siemsoc, h_pax8concept):
             m.vergeet()
     except Exception:  # noqa: BLE001
         pass
     try:
         from . import h_inky
         h_inky.vergeet()
+        from . import h_inkybeleid
+        h_inkybeleid.sluit()
     except Exception:  # noqa: BLE001
         pass
     g = GEDEELD

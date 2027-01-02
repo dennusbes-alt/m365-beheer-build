@@ -15,7 +15,7 @@ instructie voor de medewerker (h_tablets_pdf). NIET getest op een echte tablet.
 Indeling ('tegels'): zonder eigen indeling zet de tablet alles op alfabet; de volgorde van kioskModeApps doet dan niets. Een eigen indeling vraagt van Microsoft
 een vastgezet startscherm, een raster, kioskModeAppOrderEnabled en voor elke tegel een plek (kioskModeAppPositions, telt vanaf 1). Een tegel is een app ('a'), een
 website ('w') of een map ('m') met apps en websites. Een website opent in een browser: Edge of Chrome moet dan ook op de tablet staan.
-Overige instellingen: h_tablets_velden. Zoeken in Google Play: h_tablets_play.
+Overige instellingen: h_tablets_velden. Zoeken in Google Play: h_tablets_play. Vergrendeling: h_tablets_slot. Achtergrond: h_tablets_beeld. Merkprofiel en rechten: h_tablets_merk.
 """
 from __future__ import annotations
 
@@ -24,7 +24,8 @@ import re
 import time
 import uuid
 
-from . import h_klantstandaard as K, h_kiosk as KI, h_printbeheer as P, h_tablets_play as PL, h_tablets_velden as V, klussen
+from . import h_tablets_beeld  # noqa: F401  (registreert tablet.beeld)
+from . import h_klantstandaard as K, h_kiosk as KI, h_printbeheer as P, h_tablets_merk as M, h_tablets_play as PL, h_tablets_slot as S, h_tablets_velden as V, klussen
 from .clients import ApiFout, parallel
 from .context import Ctx, VERS, api
 from .h_macapple import _opslaan
@@ -35,6 +36,7 @@ log = logging.getLogger('m365beheer')
 G = '#microsoft.graph.'
 SOORT = G + 'androidDeviceOwnerGeneralDeviceConfiguration'
 WIFI = G + 'androidDeviceOwnerWiFiConfiguration'
+NALEVING = G + 'androidDeviceOwnerCompliancePolicy'
 VOOR = 'Justdata - Tablets '
 UITLEG = 'Gemaakt door Justdata beheer (Android-tablets).'
 DC = BETA + '/deviceManagement/deviceConfigurations'
@@ -182,7 +184,7 @@ def keur(b: dict) -> dict:
     if not _NAAM.match(naam) and not b.get('id'):
         raise ApiFout('Geef de set een naam van hooguit 40 letters, cijfers, spaties, punten of streepjes.')
     kol, rij = _raster(b, len(tegels)) if eigen else (None, None)
-    return {'name': naam, 'titel': nieuwe_naam, 'apps': apps, 'tegels': tegels, 'eigenVolgorde': eigen, 'kolommen': kol, 'rijen': rij, 'velden': V.keur(b.get('velden')), **{k: bool(b.get(k)) for k in ('wifi', 'zaklamp', 'volume', 'bluetooth', 'bestanden', 'info', 'meldingen', 'vanzelf')}, 'camera': cam,
+    return {'name': naam, 'titel': nieuwe_naam, 'apps': apps, 'tegels': tegels, 'eigenVolgorde': eigen, 'kolommen': kol, 'rijen': rij, 'velden': V.keur(b.get('velden')), 'slot': S.keur(b.get('slot')), 'merken': M.keur(b.get('merken')), **{k: bool(b.get(k)) for k in ('wifi', 'zaklamp', 'volume', 'bluetooth', 'bestanden', 'info', 'meldingen', 'vanzelf')}, 'camera': cam,
             'ssids': ssids[:50] if b.get('wifi') else [], 'exit': code, 'netwerk': {'ssid': ssid, 'wachtwoord': ww, 'hidden': bool(net.get('hidden'))} if ssid else None, 'netwerkWeg': bool(b.get('netwerkWeg')) and not ssid,
             'scherm': b.get('scherm') if b.get('scherm') in STANDEN else 'autoRotate', 'icoon': b.get('icoon') if b.get('icoon') in ICONEN else 'regular'}
 
@@ -229,7 +231,7 @@ def lees_spec(p: dict) -> dict:
     heeft = {a['pkg'] for a in apps}
     naam = str(p.get('displayName') or '')
     return {'name': naam.removeprefix(VOOR), 'apps': apps, 'tegels': lees_tegels(p, apps), 'eigenVolgorde': bool(p.get('kioskModeAppOrderEnabled')), 'kolommen': p.get('kioskModeGridWidth'),
-            'rijen': p.get('kioskModeGridHeight'), 'velden': V.lees(p), 'wifi': bool(p.get('kioskModeWiFiConfigurationEnabled')), 'ssids': list(p.get('kioskModeWifiAllowedSsids') or []),
+            'rijen': p.get('kioskModeGridHeight'), 'velden': V.lees(p), 'slot': S.lees(p), 'wifi': bool(p.get('kioskModeWiFiConfigurationEnabled')), 'ssids': list(p.get('kioskModeWifiAllowedSsids') or []),
             'zaklamp': bool(p.get('kioskModeFlashlightConfigurationEnabled')), 'volume': bool(p.get('kioskModeMediaVolumeConfigurationEnabled')) and not p.get('volumeBlockAdjustment'),
             'bluetooth': bool(p.get('kioskModeBluetoothConfigurationEnabled')) and not p.get('bluetoothBlockConfiguration'),
             'camera': 'uit' if p.get('cameraBlocked') else 'tegel' if heeft & CAMERA else 'apps', 'bestanden': bool(heeft & BESTANDEN), 'info': bool(p.get('kioskModeShowDeviceInfo')),
@@ -304,7 +306,7 @@ def naar_intune(s: dict, oud: dict | None = None) -> dict:
     extra = V.wijziging(s.get('velden') or {}, oud)
     if s['meldingen'] and extra.get('kioskCustomizationSystemNavigation') == 'notConfigured':
         extra.pop('kioskCustomizationSystemNavigation')   # zonder startknop kan Android geen meldingen tonen
-    b |= extra
+    b |= extra | S.wijziging(s.get('slot'), oud)
     if s['exit']:
         b['kioskModeExitCode'] = s['exit']
     if not oud:
@@ -315,7 +317,7 @@ def naar_intune(s: dict, oud: dict | None = None) -> dict:
 def wijziging(s: dict, oud: dict) -> dict:
     """Alleen wat de collega echt verandert, plus wat nodig is om een gekozen knop te laten werken. De rest van het profiel raakt de app niet aan."""
     nieuw, was = naar_intune(s, oud), naar_intune(lees_spec(oud) | {'exit': ''}, oud)
-    was = {**was, **{k: oud.get(k) for k in nieuw if k in V.REGELS}}
+    was = {**was, **{k: oud.get(k) for k in nieuw if k in V.REGELS or k.startswith('password')}}
     if s.get('titel') and s['titel'] not in (oud.get('displayName'), str(oud.get('displayName') or '').removeprefix(VOOR)):
         nieuw['displayName'] = (VOOR if str(oud.get('displayName') or '').startswith(VOOR) else '') + s['titel'].removeprefix(VOOR)
     return {k: v for k, v in nieuw.items() if k == '@odata.type' or v != was.get(k) or isinstance(v, bool) and bool(oud.get(k)) != v}
@@ -359,11 +361,13 @@ def _is_set(p: dict) -> bool:
 
 
 def _basis(c: Ctx) -> dict:
-    r = parallel({'dc': lambda: c.g.all(DC + '?$expand=assignments'), 'apps': lambda: _apps(c), 'prof': lambda: c.g.all(INSCHRIJF + '?$top=100'), 'store': lambda: c.g.get(STORE),
+    r = parallel({'dc': lambda: c.g.all(DC + '?$expand=assignments'), 'apps': lambda: _apps(c), 'prof': lambda: c.g.all(INSCHRIJF + '?$top=100'), 'store': lambda: c.g.get(STORE), 'oem': lambda: M.ophalen(c), 'naleving': lambda: c.g.all(BETA + '/deviceManagement/deviceCompliancePolicies?$expand=assignments'),
                   'dev': lambda: c.g.all(BETA + '/deviceManagement/managedDevices?$select=id,deviceName,azureADDeviceId,operatingSystem,osVersion,model,manufacturer,serialNumber,lastSyncDateTime,enrollmentProfileName')})
     for k in ('dc', 'apps', 'dev'):
         if isinstance(r[k], Exception):
             raise r[k]
+    r['oem'] = None if isinstance(r['oem'], Exception) else r['oem']
+    r['naleving'] = [] if isinstance(r['naleving'], Exception) else r['naleving']   # alleen voor een waarschuwing
     r['dev'] = [d for d in r['dev'] if 'android' in str(d.get('operatingSystem') or '').lower()]
     st = r['store'] if isinstance(r['store'], dict) else {}
     r['gekoppeld'] = str(st.get('bindStatus') or '').startswith('bound')
@@ -403,6 +407,17 @@ def _tablets(c: Ctx, p: dict, ins: dict | None, f: dict) -> list[dict]:
              'sync': d.get('lastSyncDateTime') or '', 'state': {'succeeded': 'ok', 'compliant': 'ok', 'error': 'fout', 'conflict': 'botst', 'notApplicable': 'nvt'}.get(st.get(str(d.get('deviceName') or '').lower()), 'wacht')} for d in dev]
 
 
+def _slotpunten(p: dict, s: dict, f: dict, doelen: set) -> list[dict]:
+    """Ander beleid voor dezelfde tablets dat een pincode eist, terwijl deze set zonder pincode moet werken."""
+    if S.eist(p):
+        return []
+    alle = doelen | {('allDevicesAssignmentTarget', '', '')}
+    raakt = lambda q: bool(alle & {_sleutel(t) for t in _doelen(q)})  # noqa: E731
+    uit = [q.get('displayName') for q in f['dc'] if q['id'] != p['id'] and q.get('@odata.type') == SOORT and S.eist(q) and raakt(q)]
+    uit += [q.get('displayName') for q in f['naleving'] if q.get('@odata.type') == NALEVING and q.get('passwordRequired') and raakt(q)]
+    return [{'text': f"'{n}' eist voor deze tablets wel een pincode of wachtwoord. De tablet kan er dan toch om vragen, of als onveilig worden gemeld.", 'fix': False} for n in uit]
+
+
 def _problemen(p: dict, s: dict, f: dict) -> list[dict]:
     """Wat klopt er niet aan deze set, in gewone taal. fix: kan de app het herstellen door opnieuw op te slaan."""
     uit = []
@@ -418,6 +433,7 @@ def _problemen(p: dict, s: dict, f: dict) -> list[dict]:
                 uit.append({'text': f"Het profiel '{q.get('displayName')}' geldt ook voor deze tablets en blokkeert het wijzigen van wifi.", 'fix': False})
             if _is_set(q):
                 uit.append({'text': f"Het profiel '{q.get('displayName')}' richt dezelfde tablets ook als kiosk in. Twee kioskprofielen zitten elkaar in de weg.", 'fix': False})
+    uit += _slotpunten(p, s, f, doelen)
     per = {a['pkg']: a for a in f['apps']}
     nodig = [(MHS, 'Managed Home Screen')] + [(a['pkg'], a['name']) for a in s['apps']]
 
@@ -441,8 +457,11 @@ def _een(c: Ctx, p: dict, f: dict, groepen: dict, namen: dict) -> dict:
         if a['pkg'] in per:
             a.update(name=per[a['pkg']]['name'], soort=per[a['pkg']]['soort'])
     alle, wie = K._voor(p.get('assignments'), namen)
-    return {'id': p['id'], 'toewijzing': _toewijzingen(p.get('assignments'), namen), 'name': p.get('displayName') or p['id'], 'eigen': str(p.get('displayName') or '').startswith(VOOR), 'spec': s, 'enkel': p.get('kioskModeUseManagedHomeScreenApp') == 'singleAppMode',
-            'wie': 'alle apparaten' if alle else wie, 'inschrijving': ins, 'tablets': _tablets(c, p, ins, f), 'problemen': _problemen(p, s, f), 'gewijzigd': p.get('lastModifiedDateTime') or '',
+    tablets = _tablets(c, p, ins, f)
+    merken = M.stand(f, doelen, tablets) if doelen and f['oem'] is not None else []
+    s['merken'] = M.gekozen(f, doelen) if doelen else []
+    return {'id': p['id'], 'toewijzing': _toewijzingen(p.get('assignments'), namen), 'name': p.get('displayName') or p['id'], 'eigen': str(p.get('displayName') or '').startswith(VOOR), 'spec': s, 'slot': S.zin(s['slot']), 'enkel': p.get('kioskModeUseManagedHomeScreenApp') == 'singleAppMode',
+            'wie': 'alle apparaten' if alle else wie, 'inschrijving': ins, 'tablets': tablets, 'merken': merken, 'problemen': _problemen(p, s, f) + M.punten(merken), 'gewijzigd': p.get('lastModifiedDateTime') or '',
             'netwerken': [q.get('ssid') or q.get('networkName') or '' for q in f['dc'] if q.get('@odata.type') == WIFI and doelen & {_sleutel(t) for t in _doelen(q)}]}
 
 
@@ -469,7 +488,7 @@ def _stand(c: Ctx) -> dict:
             'profielen': [{'id': x['id'], 'name': x.get('displayName') or '', 'devices': x.get('enrolledDeviceCount') or 0, 'vrij': x['id'] not in gebruikt} for x in f['prof']],
             'bekend': [{'pkg': k, 'name': n, 'groep': g, 'system': k in SYSTEEM} for bron in (PLAY, SYSTEEM) for k, (n, g) in bron.items()],
             'camera': sorted(CAMERA, key=lambda x: x not in SYSTEEM), 'bestanden': sorted(BESTANDEN, key=lambda x: x != 'com.sec.android.app.myfiles'),
-            'intuneUrl': f'https://intune.microsoft.com/{c.tid}/#view/Microsoft_Intune_DeviceSettings/AppsMenu/~/allApps', 'browsers': BROWSERS, 'instellingen': V.definitie(), 'standaard': V.lees({}), 'schermen': [{'v': k, 'l': t} for k, t in STANDEN.items()], 'iconen': [{'v': k, 'l': t} for k, t in ICONEN.items()]}
+            'intuneUrl': f'https://intune.microsoft.com/{c.tid}/#view/Microsoft_Intune_DeviceSettings/AppsMenu/~/allApps', 'browsers': BROWSERS, 'instellingen': V.definitie(), 'slot': S.definitie(), 'merken': M.definitie(), 'standaard': V.lees({}), 'schermen': [{'v': k, 'l': t} for k, t in STANDEN.items()], 'iconen': [{'v': k, 'l': t} for k, t in ICONEN.items()]}
 
 
 @api('tablet.stand')
@@ -503,7 +522,10 @@ NAMEN = (
                      ('statusBarBlocked', 'Statusbalk'), ('systemWindowsBlocked', 'Meldingsvensters van Android'), ('kioskCustomizationDeviceSettingsBlocked', 'Instellingen van Android'),
                      ('kioskCustomizationPowerButtonActionsBlocked', 'Menu van de aan-uitknop'), ('factoryResetBlocked', 'Terugzetten naar fabrieksinstellingen'), ('storageBlockExternalMedia', 'Geheugenkaart'),
                      ('storageBlockUsbFileTransfer', 'Bestanden overzetten via usb'), ('cellularBlockWiFiTethering', 'Internet delen'), ('dataRoamingBlocked', 'Internet in het buitenland'), ('usersBlockAdd', 'Gebruikers toevoegen'),
-                     ('usersBlockRemove', 'Gebruikers verwijderen'), ('accountsBlockModification', 'Accounts wijzigen'), ('dateTimeConfigurationBlocked', 'Datum en tijd wijzigen'), ('nfcBlockOutgoingBeam', 'Delen via nfc'), ('passwordBlockKeyguard', 'Vergrendelscherm'))),
+                     ('usersBlockRemove', 'Gebruikers verwijderen'), ('accountsBlockModification', 'Accounts wijzigen'), ('dateTimeConfigurationBlocked', 'Datum en tijd wijzigen'), ('nfcBlockOutgoingBeam', 'Delen via nfc'))),
+    ('Vergrendeling', (('passwordRequiredType', 'Wat de tablet vraagt'), ('passwordMinimumLength', 'Minimale lengte'), ('passwordBlockKeyguard', 'Vergrendelscherm overslaan'), ('passwordBlockKeyguardFeatures', 'Niet toegestaan op het vergrendelscherm'),
+                       ('passwordMinutesOfInactivityBeforeScreenTimeout', 'Scherm uit na (minuten)'), ('passwordSignInFailureCountBeforeFactoryReset', 'Tablet wissen na foute pogingen'), ('passwordExpirationDays', 'Opnieuw kiezen na (dagen)'),
+                       ('passwordPreviousPasswordCountToBlock', 'Aantal vorige dat niet opnieuw mag'), ('passwordRequireUnlock', 'Pincode naast biometrie'))),
     ('Apps en updates', (('appsDefaultPermissionPolicy', 'Rechten van apps'), ('appsAutoUpdatePolicy', 'Apps bijwerken'), ('appsAllowInstallFromUnknownSources', 'Apps buiten Google Play'), ('playStoreMode', 'Google Play'),
                          ('systemUpdateInstallType', 'Android bijwerken'), ('systemUpdateWindowStartMinutesAfterMidnight', 'Bijwerken vanaf (minuten na middernacht)'), ('systemUpdateWindowEndMinutesAfterMidnight', 'Bijwerken tot (minuten na middernacht)'),
                          ('securityDeveloperSettingsEnabled', 'Ontwikkelaarsopties en veilige modus'), ('securityRequireVerifyApps', 'Apps controleren op virussen'), ('stayOnModes', 'Scherm blijft aan bij opladen'))),
@@ -512,7 +534,10 @@ WOORD = {'multiAppMode': 'Meerdere apps', 'singleAppMode': 'Een app', 'dedicated
          'smallest': 'Heel klein', 'small': 'Klein', 'regular': 'Normaal', 'large': 'Groot', 'largest': 'Extra groot', 'notificationsAndSystemInfoEnabled': 'Met meldingen', 'systemInfoOnly': 'Alleen tijd, wifi en batterij',
          'homeButtonOnly': 'Alleen de startknop', 'navigationEnabled': 'Alle knoppen', 'autoGrant': 'Vanzelf toestaan', 'autoDeny': 'Vanzelf weigeren', 'prompt': 'De tablet vraagt het', 'wiFiOnly': 'Alleen via wifi', 'always': 'Altijd',
          'never': 'Nooit', 'userChoice': 'De gebruiker kiest', 'allowList': 'Alleen toegestane apps', 'blockList': 'Alles behalve geblokkeerde apps', 'automatic': 'Vanzelf', 'postpone': '30 dagen uitstellen', 'windowed': 'Alleen in een vast tijdvak',
-         'deviceDefault': 'Standaard van het toestel'}
+         'deviceDefault': 'Standaard van het toestel', 'numericComplex': 'Pincode zonder makkelijke reeks', 'numeric': 'Pincode', 'alphanumeric': 'Wachtwoord met letters en cijfers', 'alphabetic': 'Wachtwoord met letters',
+         'alphanumericWithSymbols': 'Wachtwoord met letters, cijfers en leestekens', 'required': 'Pincode, wachtwoord of patroon', 'lowSecurityBiometric': 'Eenvoudige biometrie', 'customPassword': 'Wachtwoord met eigen eisen',
+         'daily': 'Minstens een keer per dag', 'fingerprint': 'vingerafdruk', 'face': 'gezicht', 'iris': 'oogscan', 'biometrics': 'alle biometrie', 'unredactedNotifications': 'inhoud van meldingen', 'notifications': 'meldingen',
+         'trustAgents': 'Smart Lock', 'remoteInput': 'antwoorden vanuit een melding', 'camera': 'camera', 'allFeatures': 'alles'}
 
 
 def _tekst(v) -> str:
@@ -766,8 +791,10 @@ def _uitvoeren(c: Ctx, s: dict, pid: str, inschrijf: str, dagen: int, wie: list 
         patch = wijziging(s, oud)
         if len(patch) > 1:   # meer dan alleen het soort profiel
             _probeer(c, lambda: c.g.patch(f'{DC}/{pid}', patch))
-        if patch.get('displayName') and naam.startswith(VOOR):
-            _hernoem(c, f, oud, naam, patch['displayName'])
+        if patch.get('displayName'):
+            if naam.startswith(VOOR):
+                _hernoem(c, f, oud, naam, patch['displayName'])
+            M.hernoem(c, f, naam, patch['displayName'])
         naam = patch.get('displayName') or naam
         if wie is not None and {_sleutel(t) for t in wie} != {_sleutel(_doel(a)) for a in oud.get('assignments') or []}:
             klussen.stap(c, 'Toewijzen aan de tablets', 0.6)
@@ -784,15 +811,18 @@ def _uitvoeren(c: Ctx, s: dict, pid: str, inschrijf: str, dagen: int, wie: list 
         except ApiFout:   # niets half achterlaten
             c.g.delete(f'{DC}/{pid}')
             raise
+    toew = (wie if wie is not None else [_doel(a) for a in oud.get('assignments') or []]) if oud else doelen
     for i, a in enumerate(nodig):
         klussen.stap(c, f"Verplicht stellen: {a['name']}", 0.65 + 0.25 * i / len(nodig))
         _probeer(c, lambda a=a: _verplicht(c, per[a['pkg']], doelen))
+    klussen.stap(c, 'Merkprofiel voor de rechten', 0.9)
+    merktekst = M.uitvoeren(c, s['merken'], naam, doelen, toew, {_sleutel(t) for t in was} if oud else set(), f, per)
     if oud and naam.startswith(VOOR):   # alleen in onze eigen groep: een app die eraf is, hoeft daar ook niet meer verplicht te zijn
         weg = {pakket(a.get('appId')) for a in oud.get('kioskModeApps') or []} - {a['pkg'] for a in nodig}
         ander = {_sleutel(t) for p in f['dc'] if p['id'] != pid and _is_set(p) for t in _doelen(p)}   # groepen die nog bij een andere set horen
         blijft = {_sleutel(t) for t in doelen}
         af = {_sleutel(t) for t in was} - blijft - ander
-        for k in [x for x in {*weg, *(a['pkg'] for a in nodig)} if x in per]:
+        for k in [x for x in {*weg, *(a['pkg'] for a in nodig), *M.PAKKETTEN} if x in per]:
             a = per[k]
             houd = [t for t in a['assignments'] if _sleutel(_doel(t)) not in (af | blijft if k in weg else af)]
             if len(houd) != len(a['assignments']):
@@ -809,7 +839,8 @@ def _uitvoeren(c: Ctx, s: dict, pid: str, inschrijf: str, dagen: int, wie: list 
             _probeer(c, lambda: _toewijzen(c, vast['id'], doelen))
     c.t.weg('tablet.stand', 'in.profielen', 'in.apps', 'in.inschrijving', 'groepen')
     c.L(f"Tabletset '{s['name'] or naam}' {'bijgewerkt' if oud else 'aangemaakt'} met {len(s['apps'])} apps.")
-    return {'id': pid, 'tekst': 'Bijgewerkt. Tablets die aan staan, nemen het meestal binnen een paar uur over; opnieuw opstarten gaat sneller.' if oud else 'Klaar. Maak nu de instructie met de QR-code en schrijf eerst één tablet in.'}
+    return {'id': pid, 'merk': merktekst, 'tekst': ' '.join(['Bijgewerkt. Tablets die aan staan, nemen het meestal binnen een paar uur over; opnieuw opstarten gaat sneller.' if oud else
+                                                                'Klaar. Maak nu de instructie met de QR-code en schrijf eerst één tablet in.', *merktekst])}
 
 
 @api('tablet.zet')
@@ -831,7 +862,9 @@ def tablet_herstel(c: Ctx, b: dict) -> dict:
     """{id, wifi?}: dezelfde keuzes opnieuw opslaan zodat ontbrekende onderdelen worden aangevuld; wifi = medewerkers mogen zelf een netwerk kiezen."""
     p = _profiel(c, b.get('id'))
     s = lees_spec(p)
-    return tablet_zet(c, {'id': p['id'], 'spec': {**s, 'velden': {}, 'wifi': s['wifi'] or bool(b.get('wifi'))}})
+    nu = next((x for x in tablet_stand(c, {})['sets'] if x['id'] == p['id']), None)
+    mist = [y['merk'] for y in (nu or {}).get('problemen') or [] if y.get('merk')]
+    return tablet_zet(c, {'id': p['id'], 'spec': {**s, 'velden': {}, 'merken': nu['spec']['merken'] + mist if mist else None, 'wifi': s['wifi'] or bool(b.get('wifi'))}})
 
 
 @api('tablet.weg')
@@ -852,6 +885,7 @@ def tablet_weg(c: Ctx, b: dict) -> dict:
     for q in f['dc']:
         if q.get('displayName') == naam + ' wifi' and q.get('@odata.type') == WIFI:
             _probeer(c, lambda q=q: c.g.delete(f"{DC}/{q['id']}"))
+    M.weg(c, f, naam)
     _probeer(c, lambda: c.g.delete(f"{DC}/{p['id']}"))
     leeg = not ins or not any(d.get('enrollmentProfileName') == ins['name'] for d in f['dev'])
     if leeg:
@@ -879,6 +913,8 @@ def tablet_pdf(c: Ctx, b: dict) -> dict:
     """{id, inschrijf}: instructie voor de medewerker met de QR-code en de stappen, ook voor afw#setup. Komt in Downloads."""
     from .h_tablets_pdf import maak_pdf
     s = lees_spec(_profiel(c, b.get('id')))
+    nu = next((x for x in tablet_stand(c, {})['sets'] if x['id'] == b.get('id')), None) or {}
+    s['rechtenZelf'] = not nu.get('merken') or not all(x['geregeld'] for x in nu['merken'])
     q = tablet_qr(c, b)
     if not q['qr'] or not q['token']:
         raise ApiFout('De QR-code is verlopen of ingetrokken. Maak eerst een nieuwe code.')

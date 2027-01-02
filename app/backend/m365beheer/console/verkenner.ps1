@@ -84,6 +84,19 @@ $acties = {
         if ($f -is [IO.DirectoryInfo]) { if (-not ([int]$f.Attributes -band 0x400)) { foreach ($x in $f.GetFileSystemInfos()) { Weg $x.FullName } }; if ([int]$f.Attributes -band 1) { $f.Attributes = 'Directory' }; [IO.Directory]::Delete($f.FullName, $false) }
         else { if ([int]$f.Attributes -band 1) { $f.Attributes = 'Normal' }; $f.Delete() }
     }
+    function Ruim([string]$p, [bool]$houd) {   # opruimen in Schijfruimte: wat in gebruik is blijft staan en telt mee als niet gelukt; nooit door een koppeling heen
+        if ($s.stop) { return }
+        try {
+            if ([IO.Directory]::Exists($p)) {
+                $d = New-Object IO.DirectoryInfo $p; $mis = $s.niet
+                if (-not ([int]$d.Attributes -band 0x400)) { foreach ($x in $d.GetFileSystemInfos()) { Ruim $x.FullName $false } }
+                if (-not $houd -and -not $s.stop -and $s.niet -eq $mis) { if ([int]$d.Attributes -band 1) { $d.Attributes = 'Directory' }; [IO.Directory]::Delete($p, $false); $s.m++ }
+            } else {
+                $b = New-Object IO.FileInfo $p; $g = if ([int]$b.Attributes -band 0x401000) { 0L } else { $b.Length }
+                if ([int]$b.Attributes -band 1) { $b.Attributes = 'Normal' }; $b.Delete(); $s.n++; $s.g += $g
+            }
+        } catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; $s.niet++; if ($s.f.Count -lt 5) { [void]$s.f.Add("$([IO.Path]::GetFileName($p)): $($e.Message)") } }
+    }
     function Kopie([string]$v, [string]$n) {
         if ([IO.Directory]::Exists($v)) {
             if ([int](New-Object IO.DirectoryInfo $v).Attributes -band 0x400) { return }
@@ -433,12 +446,21 @@ public static class JdWts {
             }
             'ruimtestand' { $s = [AppDomain]::CurrentDomain.GetData('jdRuimte'); if ($s) { foreach ($q in 'n', 'm', 'g', 'fase') { $r[$q] = $s[$q] } } else { $r.fase = '' } }
             'ruimtestop' { $s = [AppDomain]::CurrentDomain.GetData('jdRuimte'); if ($s) { $s.stop = $true } }
+            'ruim' {   # v2.173: l = wat weg mag, leeg = mappen waarvan alleen de inhoud weggaat
+                $s = [hashtable]::Synchronized(@{ n = 0L; m = 0L; g = 0L; niet = 0; f = (New-Object System.Collections.ArrayList); fase = 'ruimen'; stop = $false }); [AppDomain]::CurrentDomain.SetData('jdRuimte', $s)
+                $r.l = @(foreach ($x in @($o.l)) {
+                        if ($s.stop) { break }
+                        $g = $s.g; $p = (Pad "$x").TrimEnd('\'); Beschermd $p
+                        if (Bestaat $p) { Ruim $p (@($o.leeg) -contains "$x") }
+                        @{ p = "$x"; er = [bool](Bestaat $p); g = $s.g - $g } })
+                foreach ($q in 'n', 'm', 'g', 'niet', 'stop') { $r[$q] = $s[$q] }; $r.f = @($s.f)
+            }
             'ruimte' {
                 $top = (Pad "$($o.p)").TrimEnd('\'); if (-not [IO.Directory]::Exists("$top\")) { throw 'Deze map of schijf bestaat niet (meer).' }
                 $s = [hashtable]::Synchronized(@{ n = 0L; m = 0L; g = 0L; fase = 'meten'; stop = $false }); [AppDomain]::CurrentDomain.SetData('jdRuimte', $s)
                 # OneDrive- en SharePoint-synchronisatiemappen: als laatste en met een tijdslimiet (Windows haalt mappen die nog niet lokaal staan eerst van internet)
                 $wolk = @(); try { foreach ($q in Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager' -ErrorAction Stop) { $u = Get-Item "$($q.PSPath)\UserSyncRoots" -ErrorAction SilentlyContinue; if ($u) { foreach ($w in $u.GetValueNames()) { $wolk += "$($u.GetValue($w))".TrimEnd('\') } } } } catch { }
-                $wolk = [string[]]@($wolk | Where-Object { $_ } | Select-Object -Unique)
+                $wolk = [string[]]@($wolk | Where-Object { $_ } | Select-Object -Unique); $r.wolk = $wolk -join "`n"
                 $snel = $true
                 if (-not ('JdSchijf1' -as [type])) { try { Add-Type -TypeDefinition @"
 using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text; using System.Threading;

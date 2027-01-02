@@ -1,13 +1,14 @@
 // Microsoft 365 > Apparaten > Kioskcomputers: Windows 11-computers met alleen de gekozen programma's (kiosk.*, v2.167).
 // De computer meldt zelf of het werkt; daarom staat hier per computer wat er goed is en wat er nog moet gebeuren.
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowLeft, ArrowUp, CheckCircle2, CircleAlert, CircleDashed, ClipboardCopy, ClipboardPaste, Download, Image as Plaatje, ImageUp, Import, KeyRound, Laptop, Pencil, Plus, Presentation, RefreshCw, RotateCw, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, CheckCircle2, CircleAlert, CircleDashed, ClipboardCopy, ClipboardPaste, Download, FolderSync, Image as Plaatje, ImageUp, Import, KeyRound, Laptop, Pencil, Plus, Presentation, RefreshCw, RotateCw, Sparkles, Trash2, X } from 'lucide-react';
 import { act, api } from '../api.js';
 import { Msg, ask, askType, openModal, toast } from '../overlays.jsx';
 import { Btn, Check, CheckList, Field, Kies, Leeg, Loading, SearchBox, dt } from '../ui.jsx';
 import { Hero, Kpi } from '../Rijk.jsx';
 import { toonKlus } from '../Klus.jsx';
 import { opMaat } from './Huisstijl.jsx';
+import { metKlantlogin } from '../klantlogin.js';
 
 const STAAT = { werkt: ['ok', 'Werkt'], bijna: ['deels', 'Staat klaar, meld aan'], wacht: ['mist', 'Wacht op de computer'], fout: ['anders', 'Actie nodig'] };
 const P_IC = { ok: CheckCircle2, fout: CircleAlert, wacht: CircleDashed };
@@ -235,6 +236,46 @@ function Achtergrond({ k, close }) {
   </>);
 }
 
+// ---------------------------------------------------------------- SharePoint-mappen in Verkenner
+function Mappen({ k, close }) {
+  const [sites, setSites] = useState(null);
+  const [fout, setFout] = useState('');
+  const [q, setQ] = useState('');
+  const [site, setSite] = useState(null);
+  const [lib, setLib] = useState(null);       // bibliotheken van de gekozen site
+  const [houd, setHoud] = useState(k.spec.mappen || []);
+  const [erbij, setErbij] = useState([]);
+  const [bezig, setBezig] = useState(false);
+  useEffect(() => { api('kiosk.sites', {}, { quiet: true }).then((r) => setSites(r.sites)).catch((e) => setFout(e.message)); }, []);
+  const open = async (s) => { setSite(s); setLib(null); const r = await metKlantlogin('kiosk.bibliotheken', { id: k.id, url: s.url }); if (r) setLib(r); else setSite(null); };
+  const er = new Set([...houd.map((m) => m.f), ...erbij.map((m) => m.folder)]);
+  const gewijzigd = erbij.length > 0 || houd.length !== (k.spec.mappen || []).length;
+  const zet = async () => {
+    setBezig(true);
+    const r = await metKlantlogin('kiosk.mappen', { id: k.id, keep: houd.map((m) => m.f), add: erbij.map((m) => ({ url: m.url, listId: m.listId })) }, { msg: 'Instellen...' });
+    setBezig(false);
+    if (r) close(true);
+  };
+  const gevonden = (sites || []).filter((s) => `${s.title} ${s.url}`.toLowerCase().includes(q.trim().toLowerCase()));
+  return (<>
+    <h3>SharePoint-mappen in Verkenner</h3>
+    <div className="hint" style={{ marginTop: 0 }}>De gekozen mappen staan na het aanmelden vanzelf in Verkenner. Niemand hoeft op Synchroniseren te klikken. Het kioskaccount moet wel bij de site mogen.</div>
+    <div className="kio-mappen">{houd.map((m) => <div key={m.f}><FolderSync size={17} /><b>{m.n}</b><Btn s icon={X} onClick={() => setHoud(houd.filter((x) => x !== m))}>Weghalen</Btn></div>)}
+      {erbij.map((m) => <div key={m.folder} className="nieuw"><FolderSync size={17} /><b>{m.name}</b><em>nieuw</em><Btn s icon={X} onClick={() => setErbij(erbij.filter((x) => x !== m))}>Weghalen</Btn></div>)}
+      {!houd.length && !erbij.length && <p>Nog geen map gekozen.</p>}</div>
+    {fout ? <Msg kind="warn">{fout}</Msg> : site ? (<>
+      <label className="f">{site.title} <Btn s icon={ArrowLeft} onClick={() => { setSite(null); setLib(null); }}>Andere site</Btn></label>
+      {!lib ? <Loading text="Mappen van deze site ophalen..." /> : <>
+        {lib.noAccess.length > 0 && <Msg kind="warn">{lib.noAccess.join(', ')} {lib.noAccess.length === 1 ? 'is' : 'zijn'} geen lid van deze site. Maak {lib.noAccess.length === 1 ? 'dit account' : 'deze accounts'} eerst lid bij Groepen, anders komt de map er niet.</Msg>}
+        <div className="kio-sites">{lib.libs.map((l) => <button type="button" key={l.listId} disabled={er.has(l.folder)} onClick={() => setErbij([...erbij, { ...l, url: site.url }])}><b>{l.name}</b><small>{er.has(l.folder) ? 'Gekozen' : `${l.count.toLocaleString('nl-NL')} bestanden en mappen${l.count > lib.many ? '. Dat is veel: openen kan traag zijn' : ''}`}</small></button>)}</div></>}
+    </>) : (<>
+      <SearchBox value={q} onChange={setQ} placeholder="Zoek een site..." />
+      {!sites ? <Loading text="Sites ophalen..." /> : <div className="kio-sites">{gevonden.slice(0, 60).map((s) => <button type="button" key={s.url} onClick={() => open(s)}><b>{s.title}</b><small>{s.url.replace(/^https:\/\//, '')}</small></button>)}{!gevonden.length && <p>Geen site gevonden.</p>}</div>}
+    </>)}
+    <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn><Btn v="p" icon={Sparkles} disabled={!gewijzigd || bezig} onClick={zet}>Uitrollen</Btn></div>
+  </>);
+}
+
 // ---------------------------------------------------------------- stand per kiosk
 function Computer({ d }) {
   const [k, l] = STAAT[d.state];
@@ -259,6 +300,7 @@ function Kaart({ k, laad, aanpassen }) {
   };
   const aanmelden = async () => { if (await openModal((close) => <Aanmelden k={k} close={close} />, { wide: true })) laad(true); };
   const achtergrond = async () => { if (await openModal((close) => <Achtergrond k={k} close={close} />, { wide: true })) laad(true); };
+  const mappen = async () => { if (await openModal((close) => <Mappen k={k} close={close} />, { wide: true })) laad(true); };
   const weg = async () => {
     if (!await askType(`De kiosk '${k.name}' verwijderen? De computers worden na een herstart weer gewone computers. De groep met computers blijft in Entra staan.`, 'VERWIJDER')) return;
     if (await act('kiosk.weg', { id: k.id }, { msg: 'Verwijderen...' })) laad(true);
@@ -266,8 +308,8 @@ function Kaart({ k, laad, aanpassen }) {
   return (<section className="stdi-groep">
     <h3>{k.name}<small>{werkt === k.devices.length && werkt ? 'Werkt op alle computers' : `Werkt op ${werkt} van ${n(k.devices.length, 'computer', 'computers')}`}. {n(k.spec.apps.length, 'programma', "programma's")}, {k.spec.users.map((u) => u.upn).join(', ')}</small></h3>
     <div className="btns kio-knoppen"><Btn icon={RefreshCw} onClick={controle}>Opnieuw controleren</Btn><Btn icon={RotateCw} disabled={!k.devices.length} onClick={herstart}>Opnieuw opstarten</Btn>
-      <Btn icon={KeyRound} disabled={!k.devices.length} onClick={aanmelden}>Vanzelf aanmelden</Btn><Btn icon={Plaatje} disabled={!k.devices.length} onClick={achtergrond}>Achtergrond</Btn><Btn icon={Pencil} onClick={() => aanpassen({ edit: true, spec: k.spec, computers: k.devices.map((d) => d.id) })}>Aanpassen</Btn><Btn icon={Trash2} onClick={weg}>Verwijderen</Btn></div>
-    {k.outdated && !k.broken && <Msg kind="info">De app kan deze kiosk nu beter opzetten{k.spec.apps.some((a) => a.key === 'whiteboard') ? ': Whiteboard opent voortaan in Edge, omdat Microsoft met de losse app is gestopt' : ''}. Je keuzes blijven gelijk. Start de computers daarna opnieuw op.
+      <Btn icon={KeyRound} disabled={!k.devices.length} onClick={aanmelden}>Vanzelf aanmelden</Btn><Btn icon={Plaatje} disabled={!k.devices.length} onClick={achtergrond}>Achtergrond</Btn><Btn icon={FolderSync} disabled={!k.devices.length} onClick={mappen}>SharePoint-mappen</Btn><Btn icon={Pencil} onClick={() => aanpassen({ edit: true, spec: k.spec, computers: k.devices.map((d) => d.id) })}>Aanpassen</Btn><Btn icon={Trash2} onClick={weg}>Verwijderen</Btn></div>
+    {k.outdated && !k.broken && <Msg kind="info">De app kan deze kiosk nu beter opzetten: Edge en OneDrive melden vanzelf aan met het kioskaccount{k.spec.apps.some((a) => a.url) ? ', en Whiteboard en andere websites krijgen hun eigen logo op de taakbalk' : ''}. Je keuzes blijven gelijk. Start de computers daarna opnieuw op.
       <div className="btns" style={{ marginTop: 8 }}><Btn s v="p" icon={Sparkles} onClick={controle}>Bijwerken</Btn></div></Msg>}
     {k.broken && <Msg kind="warn">{k.broken}</Msg>}{k.unread && <Msg kind="warn">{k.unread}</Msg>}
     {k.devices.length ? <div className="stdi-raster">{k.devices.map((d) => <Computer key={d.id} d={d} />)}</div> : <div className="hint">Er staan geen computers in deze kiosk. Klik op Aanpassen om ze te kiezen.</div>}

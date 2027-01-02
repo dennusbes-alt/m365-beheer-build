@@ -135,10 +135,58 @@ def maak_pdf(h: dict, t: dict, klant: str) -> bytes:
         mc(B, 5.6, v)
         p.ln(2)
 
+    # ---------------------------------------------------------------- overzicht op een pagina (INKY: kleuren en knoppen)
+    from . import h_handleiding_beeld as beeld
+    if h.get('kleuren'):
+        p.add_page()
+        kop('Wat betekent de kleur?')
+        bw, tx = 84, 109
+        for k in h['kleuren']:
+            hb = beeld.hoogte(k['b'], bw) if beeld.bestaat(k['b']) else 0
+            n = regels(B - 89, 4.9, k['x'], 9.8)
+            hoog = max(hb, 6.5 + n * 4.9)
+            ruimte(hoog + 5)
+            y = p.get_y()
+            if hb:
+                beeld.plaats(p, k['b'], 20, y, None, bw)
+            p.set_xy(tx, y - 0.5)
+            p.set_font('Lato', 'B', 11.5)
+            p.set_text_color(*NAVY)
+            p.cell(B - 89, 6, k['t'])
+            p.set_xy(tx, y + 6)
+            p.set_font('Lato', '', 9.8)
+            p.set_text_color(*LEI)
+            p.multi_cell(B - 89, 4.9, k['x'], align='L')
+            p.set_y(y + hoog + 5)
+    if h.get('knoppen'):
+        kop('Wat doen de knoppen in de balk?')
+        for naam, uitleg in h['knoppen']:
+            n = regels(B - 42, 5, uitleg, 10)
+            hoog = max(7.5, n * 5 + 1.5)
+            ruimte(hoog + 1.5)
+            y = p.get_y()
+            p.set_fill_color(*ACCENT)
+            p.rect(20, y, 35, 7, style='F', round_corners=True, corner_radius=1.5)
+            p.set_xy(20, y + 0.8)
+            p.set_font('Lato', 'B', 10)
+            p.set_text_color(*NAVY)
+            p.cell(35, 5.4, naam, align='C')
+            p.set_xy(61, y + 1)
+            p.set_font('Lato', '', 10)
+            p.set_text_color(*LEI)
+            p.multi_cell(B - 42, 5, uitleg, align='L')
+            p.set_y(y + hoog + 1.2)
+        if h.get('knoppen_noot'):
+            p.set_font('Lato', '', 9.5)
+            p.set_text_color(*GRIJS)
+            mc(B, 5, h['knoppen_noot'])
+        p.ln(3)
+    if h.get('blok'):
+        kader(h['blok'][1], h['blok'][0])
+
     # ---------------------------------------------------------------- stappen
     p.add_page()
-    kop('Stap voor stap')
-    from . import h_handleiding_beeld as beeld
+    kop(h.get('stappen_kop') or 'Stap voor stap')
     for i, s in enumerate(h['stappen'], 1):
         b = beeld.kies(s.get('b'))                    # v2.155: echt schermvoorbeeld (PNG); geen afbeelding = alleen tekst
         tel = bool(b) and beeld.is_tel(b[0])

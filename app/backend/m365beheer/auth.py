@@ -77,6 +77,7 @@ KOPPELING_CODES = ('AADSTS90099', 'AADSTS650052', 'AADSTS700016', 'AADSTS65001',
 # De SharePoint-beheertool van Microsoft zelf (SharePoint Online Management Shell). OneDrive vooraf aanmaken vraagt het interne recht
 # AllProfiles.Manage; dat zit alleen in tokens van deze tool en is voor een eigen app-registratie niet te krijgen.
 SPO_BEHEERTOOL = '9bc3ab49-b65d-410a-85ad-de819febfddc'
+GRAPH_BEHEERTOOL = '14d82eec-204b-4c2f-b7e8-296a70dab67e'   # Microsoft Graph Command Line Tools (van Microsoft zelf): alleen voor beheerdersrollen
 
 SUCCES_HTML = ('<html><head><meta charset="utf-8"><title>Ingelogd</title></head>'
                '<body style="font-family:Segoe UI,Helvetica,sans-serif;background:#f2f6f9;color:#003f6b;text-align:center;padding-top:80px">'
@@ -137,6 +138,7 @@ class Auth:
         self.naam: str = ''
         self._memo: dict[tuple[str, str], tuple[str, float]] = {}   # (soort, tenant) -> (token, verloopt)
         self._spo: dict[str, dict] = {}         # tenant -> aanmelding bij Microsofts SharePoint-beheertool (OneDrive aanmaken)
+        self._rol: dict[str, dict] = {}         # tenant -> aanmelding voor beheerdersrollen
         self._http_cache: dict = {}                                  # MSAL-discovery, gedeeld door alle klanten
         self._token_sloten: dict[tuple[str, str], threading.Lock] = {}
         self._app_sloten: dict[tuple[str, str], threading.Lock] = {}
@@ -363,6 +365,38 @@ class Auth:
     def spo_vergeet(self, tenant: str) -> None:
         self._spo.pop(tenant, None)
 
+    # ---------- beheerdersrollen geven en weghalen (v2.173, h_gebruikersrollen) ----------
+    # Microsofts eigen Graph-beheertool met alleen RoleManagement.ReadWrite.Directory: dat recht zit bewust niet in de app zelf. Eigen MSAL-cache, alleen geheugen.
+    def rol_login(self, tenant: str, ander: bool = True) -> str:
+        app = msal.PublicClientApplication(GRAPH_BEHEERTOOL, authority=AUTHORITY + tenant, token_cache=msal.TokenCache(), http_client=_sessie(False))
+        scopes = ['https://graph.microsoft.com/RoleManagement.ReadWrite.Directory']
+        res = self._interactief(GRAPH_BEHEERTOOL, tenant, scopes, prompt='select_account' if ander else None, app=app)
+        cl = res.get('id_token_claims') or {}
+        with self.lock:
+            self._rol[tenant] = {'app': app, 'scopes': scopes, 'wie': cl.get('preferred_username', ''), 'oid': cl.get('oid', ''), 'token': res['access_token'],
+                                 'tot': time.time() + int(res.get('expires_in') or 600)}
+        return cl.get('preferred_username', '')
+
+    def rol_account(self, tenant: str) -> tuple[str, str]:
+        """(account, token) van de aanmelding voor beheerdersrollen, of ('', '') als daar nog niet voor is ingelogd."""
+        s = self._rol.get(tenant)
+        if not s:
+            return '', ''
+        if s['tot'] - time.time() < 300:
+            acc = (s['app'].get_accounts() or [None])[0]
+            res = s['app'].acquire_token_silent_with_error(s['scopes'], account=acc) if acc else None
+            if not (res and 'access_token' in res):
+                self.rol_vergeet(tenant)
+                return '', ''
+            s.update(token=res['access_token'], tot=time.time() + int(res.get('expires_in') or 600))
+        return s['wie'], s['token']
+
+    def rol_oid(self, tenant: str) -> str:
+        return (self._rol.get(tenant) or {}).get('oid', '')
+
+    def rol_vergeet(self, tenant: str) -> None:
+        self._rol.pop(tenant, None)
+
     def vergeet(self, tenant: str) -> None:
         """Na het koppelen: opgeslagen (mislukte) tokenpogingen voor deze klant wissen."""
         with self.lock:
@@ -385,5 +419,6 @@ class Auth:
             self.cache = msal.TokenCache()
             self._klantacc = {}
             self._spo = {}
+            self._rol = {}
             self.account = None
             self.home_tenant = ''

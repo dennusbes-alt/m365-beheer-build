@@ -93,13 +93,14 @@ def _blokken(at, entiteit: str, veld: str, ids, extra: list, velden: list, n: in
     return uit
 
 
-def ophalen(company: int, van: datetime, tot: datetime) -> dict:
+def ophalen(company: int | list[int], van: datetime, tot: datetime) -> dict:
     """Ruwe gegevens van één bedrijf vanaf `van` (begin vorig kwartaal) tot nu. Los te vervangen in de testmodus."""
     from . import h_autotask as A
     at = A._at()
     inst = A._instellingen()
     iso = _iso(van)
-    bedrijf = [{'op': 'eq', 'field': 'companyID', 'value': company}]
+    ids = [int(x) for x in company] if isinstance(company, (list, tuple)) else [company]   # lijst: het bedrijf zelf en zijn onderliggende organisaties
+    bedrijf = [{'op': 'eq', 'field': 'companyID', 'value': ids[0]} if len(ids) == 1 else {'op': 'in', 'field': 'companyID', 'value': ids}]
     klaar = A._klaar(at, 'Tickets') | ({inst['statusKlaar']} if inst.get('statusKlaar') else set())
     tickets: dict = {}
     for f in ([{'op': 'gte', 'field': 'createDate', 'value': iso}], [{'op': 'gte', 'field': 'completedDate', 'value': iso}],
@@ -118,7 +119,7 @@ def ophalen(company: int, van: datetime, tot: datetime) -> dict:
                        ['id', 'firstName', 'lastName'])}
     contacten = {r['id']: f"{r.get('firstName') or ''} {r.get('lastName') or ''}".strip() for r in
                  _blokken(at, 'Contacts', 'id', {t.get('contactID') for t in tickets.values()}, [], ['id', 'firstName', 'lastName'])}
-    naam = (at.req('GET', f'Companies/{company}').get('item') or {}).get('companyName') or ''
+    naam = (at.req('GET', f'Companies/{ids[0]}').get('item') or {}).get('companyName') or ''
     pl = at.picklists('Tickets')
     lab = lambda veld: {str(p['value']): p['label'] for p in pl.get(veld, [])}  # noqa: E731
     return {'name': naam, 'tickets': list(tickets.values()), 'time': tijd, 'projects': {p['id']: p.get('projectName') or '' for p in projecten},
@@ -193,6 +194,7 @@ def cijfers(raw: dict, kw: dict) -> dict:
         m0 = kw['van'].month - 1 + i
         a = _utc(datetime(kw['van'].year + m0 // 12, m0 % 12 + 1, 1))
         b = _utc(datetime(kw['van'].year + (m0 + 1) // 12, (m0 + 1) % 12 + 1, 1))
+        a, b = max(a, van), min(b, tot)   # zelf gekozen periode: alleen het deel van de maand dat erin valt
         maanden.append({'label': kw['months'][i], 'created': sum(1 for t in nieuw if inq(_tijd(t.get('createDate')), a, b)),
                         'completed': sum(1 for t in opgelost if inq(_tijd(t.get('completedDate')), a, b)), 'hours': h(uren_in(a, b))})
     weekdag = [0] * 7

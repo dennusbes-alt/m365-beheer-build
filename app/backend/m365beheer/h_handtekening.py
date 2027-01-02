@@ -550,6 +550,22 @@ def ht_lijst(c: Ctx, b: dict) -> dict:
     return {'teams': uit}
 
 
+@api('ik.uitleg')
+def ik_uitleg(c: Ctx, b: dict) -> dict:
+    """Uitleg over de gekleurde balken per INKY-klant: de Microsoft 365-klant erbij en wanneer de e-mail met handleiding (w:inky) is verstuurd."""
+    from .h_aankondiging import _lees as ak
+    _zet_auth(c)
+    keer: dict = {}
+    for x in ak(bool(b.get('fresh'))).values():
+        if x.get('product') == 'w:inky' and x.get('status') in ('verstuurd', 'gepland', 'bezig') and float(x.get('when') or x.get('at') or 0) > float((keer.get(x.get('tid')) or {}).get('when') or 0):
+            keer[x['tid']] = {'when': x.get('when') or x.get('at'), 'status': x['status'], 'by': x.get('by') or '', 'n': len(x.get('aan') or [])}
+    uit = []
+    for t in IK._klantteams():
+        k = _klant_van(c.staat, t, _lees(t['id']))
+        uit.append({'id': t['id'], 'name': t['name'], 'tid': k['id'] if k else '', 'klant': (k.get('name') or '') if k else '', 'access': bool(k) and k.get('access') is not False, 'sent': keer.get(k['id']) if k else None})
+    return {'teams': sorted(uit, key=lambda x: (bool(x['sent']), x['name'].lower()))}
+
+
 @api('ik.ht.get')
 def ht_get(c: Ctx, b: dict) -> dict:
     _zet_auth(c)

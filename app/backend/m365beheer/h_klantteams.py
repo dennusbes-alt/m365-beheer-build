@@ -207,10 +207,15 @@ def std_teams_stand(c: Ctx, b: dict) -> dict:
 
 def _bibliotheken(c: Ctx, groep: str) -> dict:
     """Site en bibliotheken van een team, met de nummers die OneDrive nodig heeft."""
-    from .h_spmappen import _req
     url = _sites(c).get(groep.lower()) or str(c.g.get(f'/groups/{groep}/sites/root?$select=webUrl').get('webUrl') or '')
     if not url:
         raise ApiFout('Dit team heeft nog geen SharePoint-site. Open in Teams een keer het tabblad Bestanden en probeer het daarna opnieuw.')
+    return bibliotheken_van(c, url)
+
+
+def bibliotheken_van(c: Ctx, url: str) -> dict:
+    """Hetzelfde voor elke SharePoint-site, ook zonder team."""
+    from .h_spmappen import _req
     web = _req(c, url, 'GET', '/_api/web', params={'$select': 'Id,Title,Url'})
     site = _req(c, url, 'GET', '/_api/site', params={'$select': 'Id,Url'})
     j = _req(c, url, 'GET', '/_api/web/lists', params={'$filter': 'BaseTemplate eq 101 and Hidden eq false', '$select': 'Id,Title,ItemCount,RootFolder/ServerRelativeUrl', '$expand': 'RootFolder'})

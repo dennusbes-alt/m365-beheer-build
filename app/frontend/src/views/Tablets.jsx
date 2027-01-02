@@ -1,7 +1,7 @@
 // Microsoft 365 > Apparaten > Android-tablets: kiosk met meerdere apps via Managed Home Screen (tablet.*, v2.170).
 // Ook sets die iemand eerder in Intune maakte, staan hier en zijn te wijzigen.
 import { useEffect, useState } from 'react';
-import { CheckCircle2, CircleAlert, FileText, List, Pencil, Plus, QrCode, RefreshCw, TabletSmartphone, Trash2, Wifi, WifiOff, Wrench, X } from 'lucide-react';
+import { CheckCircle2, CircleAlert, FileText, List, Lock, LockOpen, Pencil, Plus, QrCode, RefreshCw, TabletSmartphone, Trash2, Wifi, WifiOff, Wrench, X } from 'lucide-react';
 import { act, api } from '../api.js';
 import { Msg, askType, ask, openModal, toast } from '../overlays.jsx';
 import { Btn, Leeg, Loading, dt } from '../ui.jsx';
@@ -74,6 +74,7 @@ function Set_({ x, d, laad, aanpassen }) {
     <div className="btns"><Btn v="p" icon={QrCode} onClick={() => openModal((close) => <Code set={x} profielen={d.profielen} close={close} />, { wide: true })}>Tablet inschrijven</Btn><Btn icon={Pencil} onClick={() => aanpassen(x)}>Aanpassen</Btn>
       <Btn icon={List} onClick={() => openModal((close) => <Alles set={x} close={close} />, { wide: true })}>Alle instellingen</Btn>{x.eigen && <Btn icon={Trash2} onClick={weg}>Verwijderen</Btn>}</div>
     {x.problemen.length > 0 && <Msg kind="warn"><ul className="kio-let">{x.problemen.map((p) => <li key={p.text}>{p.text}</li>)}</ul>{fix.length > 0 && <div className="btns" style={{ marginTop: 8 }}><Btn s v="p" icon={Wrench} onClick={herstel}>Herstellen</Btn></div>}</Msg>}
+    <div className="tab-open">{['pin', 'wachtwoord'].includes(s.slot?.soort) ? <Lock size={16} aria-hidden="true" /> : <LockOpen size={16} aria-hidden="true" />}<span><b>Openen:</b> {x.slot}.{x.merken?.some((m) => m.geregeld) ? ` Rechten van het startscherm gaan vanzelf bij ${x.merken.filter((m) => m.geregeld).map((m) => m.naam).join(' en ')}.` : ''}</span></div>
     <div className="tab-stand">{rechten.map(([aan, l]) => <span key={l} className={aan ? 'aan' : ''}>{aan ? <CheckCircle2 size={15} /> : <X size={15} />}{l}</span>)}</div>
     <label className="f">{n(s.apps.length, 'app', 'apps')} op het startscherm</label>
     <div className="tab-apps">{s.apps.map((a) => <span key={a.pkg} title={a.pkg}>{a.name}</span>)}{s.tegels.flatMap((t) => (t.items || [t])).filter((t) => t.k === 'w').map((t) => <span key={t.link + t.name} title={t.link}>{t.name}</span>)}</div>

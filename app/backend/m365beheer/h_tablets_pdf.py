@@ -26,6 +26,28 @@ AFW = ['Zet de tablet aan, kies de taal Nederlands en tik op Start.',
        'Volg de stappen op het scherm en zet de tablet niet uit. Klaar als je het startscherm met de apps ziet.']
 
 
+def _slot(s: dict) -> list[str]:
+    """Uitleg bij een pincode of wachtwoord, in de woorden van de medewerker."""
+    k = s.get('slot') or {}
+    if k.get('soort') not in ('pin', 'wachtwoord'):
+        return []
+    pin = k['soort'] == 'pin'
+    naam = 'pincode' if pin else 'wachtwoord'
+    uit = [f"Aan het begin vraagt de tablet je om een {naam} te kiezen" + (f" van minstens {k['min']} {'cijfers' if pin else 'tekens'}" if k.get('min') else '') + '. Kies er een die je onthoudt.']
+    if k.get('eis') == 'numericComplex':
+        uit.append('Een makkelijke reeks zoals 1234 of 0000 keurt de tablet af.')
+    bio = ' of '.join(n for v, n in (('vinger', 'je vingerafdruk'), ('gezicht', 'je gezicht')) if k.get(v))
+    if bio:
+        uit.append(f"Kan jouw tablet het, dan mag je hem daarna ook met {bio} openen.")
+    if k.get('fouten'):
+        uit.append(f"Let op: na {k['fouten']} keer een verkeerde {naam} wist de tablet zichzelf." if pin else f"Let op: na {k['fouten']} keer een verkeerd wachtwoord wist de tablet zichzelf.")
+    return uit + [f"{'Pincode' if pin else 'Wachtwoord'} vergeten? Bel Justdata, dan zetten we een nieuwe op de tablet."]
+
+
+RECHTEN = ['De eerste keer vraagt Managed Home Screen om een paar rechten, bijvoorbeeld om over andere apps heen te tonen. Kies steeds Toestaan.',
+           'Opent de tablet een lijst met apps, tik dan op Managed Home Screen en zet het schuifje aan. Ga terug met de pijl.']
+
+
 def _wifi(s: dict) -> list[str]:
     return ['Tik op het startscherm op het tandwiel of op de drie puntjes bovenaan.', 'Tik op Wi-Fi.',
             'Vraagt de tablet om je locatie of om apparaten in de buurt? Kies Toestaan tijdens gebruik. Zonder dat ziet de tablet geen netwerken.',
@@ -131,6 +153,13 @@ def maak_pdf(klant: str, s: dict, q: dict) -> bytes:
     p.ln(3)
     stappen(AFW)
     p.ln(3)
+    for titel, regels in (('De tablet openen', _slot(s)), ('Vragen over rechten', RECHTEN if s.get('rechtenZelf') else [])):
+        if regels:
+            if p.get_y() + 14 + 12 * len(regels) > 277:
+                p.add_page()
+            kop(titel)
+            lijst(regels)
+            p.ln(3)
     if s.get('wifi'):
         if p.get_y() + 70 > 277:
             p.add_page()

@@ -39,7 +39,7 @@ ZONE = 'https://webservices.autotask.net/atservicesrest/v1.0/zoneInformation'
 # Realistische tijd per actie (minuten). Alleen wijzigingen; opvragen telt nooit. Onbekende wijzigingen: STANDAARD.
 MINUTEN: dict[str, tuple[str, int]] = {
     'user.create': ('Nieuwe gebruiker aangemaakt', 10), 'users.bulkcreate': ('Gebruikers aangemaakt (bulk)', 15),
-    'user.update': ('Gebruikersgegevens gewijzigd', 3), 'user.block': ('Aanmelden geblokkeerd/toegestaan', 2),
+    'user.rollen.zet': ('Beheerdersrollen gewijzigd', 5), 'user.update': ('Gebruikersgegevens gewijzigd', 3), 'user.block': ('Aanmelden geblokkeerd/toegestaan', 2),
     'user.license': ('Licenties gewijzigd', 3), 'users.bulklicense': ('Licenties gewijzigd (bulk)', 5),
     'user.password': ('Wachtwoord opnieuw ingesteld', 3), 'users.bulkpassword': ('Wachtwoorden opnieuw ingesteld (bulk)', 5),
     'user.revoke': ('Sessies afgemeld', 2), 'user.mfareset': ('MFA opnieuw ingesteld', 5), 'user.alias': ('E-mailalias gewijzigd', 3),
@@ -74,7 +74,7 @@ MINUTEN: dict[str, tuple[str, int]] = {
     'in.app.add': ('App toegevoegd aan Intune', 10), 'in.app.assign': ('Intune-app toegewezen', 5), 'in.app.delete': ('Intune-app verwijderd', 3),
     'in.whfb.set': ('Windows Hello for Business ingesteld', 10), 'in.esp.set': ('Inschrijvingsstatuspagina ingesteld', 5),
     'in.restrict.set': ('Inschrijvingsbeperking gewijzigd', 5), 'in.limit.set': ('Apparaatlimiet gewijzigd', 2), 'in.mdm.set': ('Automatische Windows-inschrijving ingesteld', 5),
-    'tablet.app.erbij': ('App uit Google Play toegevoegd aan Intune', 3), 'tablet.zet': ('Android-tablets ingericht', 15), 'tablet.herstel': ('Android-tablets hersteld', 5), 'tablet.weg': ('Set Android-tablets verwijderd', 3),
+    'tablet.app.erbij': ('App uit Google Play toegevoegd aan Intune', 3), 'tablet.zet': ('Android-tablets ingericht', 15), 'tablet.beeld.zet': ('Achtergrond voor tablets geplaatst', 2), 'tablet.herstel': ('Android-tablets hersteld', 5), 'tablet.weg': ('Set Android-tablets verwijderd', 3),
     'in.android.create': ('Android-inschrijvingsprofiel aangemaakt', 10), 'in.android.token': ('Android-inschrijvingstoken vernieuwd/ingetrokken', 3),
     'in.android.delete': ('Android-inschrijvingsprofiel verwijderd', 3),
     'spm.grant': ('SharePoint-maptoegang gegeven', 3), 'spm.revoke': ('SharePoint-maptoegang weggehaald', 2),

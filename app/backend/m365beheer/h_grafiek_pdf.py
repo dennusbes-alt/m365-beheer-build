@@ -208,9 +208,9 @@ def lijn(p, x, y, w, h, labels: list[str], reeksen: list[tuple], eenheid: str = 
         p.set_line_width(0.2)
 
 
-def staven(p, x, y, w, rijen: list[tuple], eenheid: str = '', kl=BLAUW, label_w: float = 52, regel: float = 7.2, dec: int | None = None) -> float:
-    """Horizontale staven met afgeronde balken; rijen = (label, waarde). Geeft de y onder de staven terug."""
-    mx = max((v for _, v in rijen), default=0) or 1
+def staven(p, x, y, w, rijen: list[tuple], eenheid: str = '', kl=BLAUW, label_w: float = 52, regel: float = 7.2, dec: int | None = None, mx: float = 0) -> float:
+    """Horizontale staven met afgeronde balken; rijen = (label, waarde); mx = volle balk (bijv. 100), anders de hoogste waarde. Geeft de y onder de staven terug."""
+    mx = mx or max((v for _, v in rijen), default=0) or 1
     bw = w - label_w - 20
     for i, (label, v) in enumerate(rijen):
         yy = y + i * regel
@@ -225,7 +225,7 @@ def staven(p, x, y, w, rijen: list[tuple], eenheid: str = '', kl=BLAUW, label_w:
         p.rect(x + label_w, yy + 1.2, bw, regel - 4, style='F', round_corners=True, corner_radius=1.2)
         if v:
             p.set_fill_color(*(kl[i % len(kl)] if isinstance(kl, list) else kl))
-            p.rect(x + label_w, yy + 1.2, max(bw * v / mx, 2.6), regel - 4, style='F', round_corners=True, corner_radius=1.2)
+            p.rect(x + label_w, yy + 1.2, min(bw, max(bw * v / mx, 2.6)), regel - 4, style='F', round_corners=True, corner_radius=1.2)
         p.set_xy(x + label_w + bw, yy)
         p.set_font('Lato', 'B', 8.5)
         d = dec if dec is not None else (1 if isinstance(v, float) and v % 1 else 0)

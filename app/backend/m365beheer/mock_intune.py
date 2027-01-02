@@ -14,8 +14,9 @@ CONF = '/deviceManagement/deviceEnrollmentConfigurations'
 SOORTEN = {'/deviceManagement/configurationPolicies': 'sc', '/deviceManagement/deviceConfigurations': 'dc', '/deviceManagement/groupPolicyConfigurations': 'gp',
            '/deviceManagement/intents': 'intents', '/deviceAppManagement/mobileApps': 'apps', CONF: 'conf', '/deviceManagement/windowsAutopilotDeploymentProfiles': 'ap', '/groups': 'groepen',
            '/deviceManagement/deviceManagementScripts': 'scr', '/deviceManagement/deviceCompliancePolicies': 'cp', '/deviceManagement/deviceShellScripts': 'shell',
-           '/deviceManagement/androidDeviceOwnerEnrollmentProfiles': 'aprof'}
+           '/deviceManagement/androidDeviceOwnerEnrollmentProfiles': 'aprof', '/deviceAppManagement/mobileAppConfigurations': 'oem'}
 STORE = '/deviceManagement/androidManagedStoreAccountEnterpriseSettings'
+OEMVELDEN = '/deviceManagement/androidManagedStoreAppConfigurationSchemas/'
 QR = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=='
 ADE = '/deviceManagement/depOnboardingSettings'
 
@@ -23,6 +24,27 @@ ADE = '/deviceManagement/depOnboardingSettings'
 def keuze(did: str, v: str, kids: list | None = None) -> dict:
     return {'settingInstance': {'@odata.type': G + 'deviceManagementConfigurationChoiceSettingInstance', 'settingDefinitionId': did,
                                 'choiceSettingValue': {'value': did + v, 'children': kids or []}}}
+
+
+def _velden(regels: list) -> dict:
+    """[(niveau, sleutel, naam, soort, keuzes)] -> de platte lijst zoals Microsoft hem geeft."""
+    uit, pad = [], {}
+    for i, (n, k, naam, soort, *keuzes) in enumerate(regels, 1):
+        pad[n] = i
+        uit.append({'index': i, 'parentIndex': pad.get(n - 1), 'schemaItemKey': k, 'displayName': naam, 'dataType': soort, 'selections': [{'name': x, 'value': x if soort == 'multiselect' else str(j)} for j, x in enumerate(keuzes)]})
+    return {'nestedSchemaItems': uit, 'exampleJson': ''}
+
+
+# Verzonnen sleutels, de namen zoals Microsoft ze in de handleiding noemt.
+OEM = {'com.samsung.android.knox.kpu': _velden([
+           (0, 'profileName', 'Profile name', 'string'), (0, 'doPolicies', 'Device-wide policies (Selectively applicable to Fully Managed Device)', 'bundle'), (1, 'doPoliciesIsControlled', 'Enable device policy controls', 'bool'),
+           (1, 'doAppPolicies', 'Application management policies', 'bundle'), (2, 'doAppOn', 'Enable application management controls', 'bool'), (2, 'doPermOn', 'Enable permission controls', 'bool'),
+           (0, 'permControls', 'Permission Controls', 'bundleArray'), (1, 'permControl', 'Permission Configuration', 'bundle'),
+           (2, 'permPolicy', 'Permission Policy', 'multiselect', 'All files access', 'Appear on top', 'Change system settings', 'Notification access', 'Alarms & Reminders', 'ALL'), (2, 'permPkg', 'Package Name', 'string')]),
+       'com.lenovo.oemconfig.rel': _velden([(0, 'apps', 'Application', 'bundle'), (1, 'permAll', 'Enable Permissions for All Applications', 'bool')]),
+       'com.zebra.oemconfig.release': _velden([
+           (0, 'pkgConfig', 'Package Configuration', 'bundleArray'), (1, 'package', 'Package', 'bundle'), (2, 'packagePackageNameName', 'Package Name', 'string'), (2, 'packagePackageSigningCertifcate', 'Signing Certificate', 'string'),
+           (2, 'packagePermissions', 'Permissions', 'bundleArray'), (3, 'packagePermission', 'Permission', 'bundle'), (4, 'permissionName', 'Permission Name', 'string'), (4, 'permissionState', 'Permission State', 'choice', 'Deny', 'Grant')])}
 
 
 class NepIntune:
@@ -46,6 +68,7 @@ class NepIntune:
         self.rapport, self.mensen = [], []
         self._mac_begin()
         self.store, self.goedgekeurd = 'boundAndValidated', []
+        self.talen: dict = {}   # huisstijl per taal
         if not bestaand:
             return
         self.d['groepen'] = {'g1': {'id': 'g1', 'displayName': 'Intune - Laptops'}}
@@ -231,6 +254,17 @@ class NepIntune:
                         self.d['apps']['gp-' + k] = {'id': 'gp-' + k, '@odata.type': G + 'androidManagedStoreApp', 'displayName': k.split('.')[-1].capitalize(), 'packageId': k, 'publisher': 'Maker',
                                                      'appStoreUrl': 'https://play.google.com/store/apps/details?id=' + k, 'isSystemApp': False, 'assignments': []}
             return {'bindStatus': self.store}
+        if OEMVELDEN in p and m == 'GET':
+            v = OEM.get(p.split(OEMVELDEN)[1])
+            if not v:
+                raise ApiFout('Resource not found', 404)
+            return copy.deepcopy(v)
+        if '/branding/localizations' in p:
+            taal = p.split('/branding/localizations')[1].strip('/')
+            if m == 'POST':
+                self.talen[body['id']] = {'id': body['id'], 'cdnList': []}
+                return {}
+            return dict(self.talen[taal]) if taal else {'value': list(self.talen.values())}
         x = re.search(r'/androidDeviceOwnerEnrollmentProfiles/([^/?]+)/createToken$', p)
         if x:
             self._een('aprof', x[1]).update(tokenValue='12345678901234567890', tokenExpirationDateTime='2028-01-01T10:00:00Z', qrCodeImage={'type': 'image/png', 'value': QR})
@@ -242,6 +276,8 @@ class NepIntune:
         self._check('GET', p)
         if (r := self._apple('GET', p)) is not None:
             return r
+        if p.endswith('/branding/localizations'):
+            return copy.deepcopy(list(self.talen.values()))
         if '/managedDevices' in p and "'macOS'" in p:
             return copy.deepcopy(self.macs)
         soort, oid, sub, vraag = self._pad(p)

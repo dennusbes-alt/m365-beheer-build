@@ -22,6 +22,7 @@ nl = G.nl
 UITLEG = {
     'tickets': 'Elke vraag, storing of wens die bij ons binnenkomt, leggen wij vast als een ticket. Zo raakt er niets kwijt en kunnen wij precies laten zien wat er met uw vraag is gebeurd.',
     'projecten': 'Grotere klussen, zoals een migratie of de inrichting van nieuwe apparatuur, voeren wij uit als project met taken en een planning.',
+    'blokuren': 'U heeft vooraf uren bij ons ingekocht. Alle tijd die wij daarvoor aan uw vragen en projecten besteden, gaat van deze uren af.',
     'apparaten': 'Deze computers en servers worden door ons op afstand bewaakt en onderhouden met Datto RMM. Zo zien wij problemen vaak al voordat u er last van heeft.',
     'backup': 'Een back-up is een reservekopie van uw gegevens. Gaat er iets mis (een fout, diefstal of ransomware), dan kunnen wij uw gegevens terugzetten.',
     'beveiliging': 'Beveiliging bestaat uit meerdere lagen: antivirus en EDR op de apparaten, actuele updates, bewaking van accounts, controle op gelekte gegevens en beveiliging van uw e-maildomein.',
@@ -32,6 +33,7 @@ WOORDEN = {
     'tickets': [('Ticket', 'Een vraag, storing of wens die bij ons is binnengekomen en die wij hebben vastgelegd.'),
                 ('Doorlooptijd', 'De tijd tussen uw melding en het moment waarop het ticket helemaal is opgelost.'),
                 ('Mediaan', 'Het middelste getal: de helft is sneller, de andere helft langzamer.')],
+    'blokuren': [('Blokuren', 'Uren die u vooraf inkoopt en daarna gebruikt wanneer u ons nodig heeft.')],
     'apparaten': [('Datto RMM', 'Het systeem waarmee wij uw computers en servers op afstand bewaken en onderhouden.')],
     'backup': [('Back-up', 'Een reservekopie van uw gegevens, zodat wij die kunnen terugzetten als er iets misgaat.')],
     'beveiliging': [('EDR', 'Endpoint Detection and Response: software die verdacht gedrag op een apparaat herkent en stopt.'),
@@ -51,6 +53,11 @@ def _duur(h) -> str:
     return _uren_tekst(h)
 
 
+# Autotask geeft de stand van een project in het Engels
+PROJECTSTATUS = {'new': 'Nieuw', 'in progress': 'Loopt', 'complete': 'Afgerond', 'completed': 'Afgerond', 'inactive': 'Gestopt', 'on hold': 'Wacht', 'waiting customer': 'Wacht op u',
+                 'waiting vendor': 'Wacht op leverancier', 'waiting materials': 'Wacht op levering', 'change order': 'Wijziging', 'planned': 'Gepland', 'scheduled': 'Gepland'}
+
+
 def maak_pdf(d: dict, door: str = '') -> bytes:
     from fpdf import FPDF
     nu = datetime.now()
@@ -58,6 +65,7 @@ def maak_pdf(d: dict, door: str = '') -> bytes:
     per, vorig = d['period'], d['prev']
     titel = d.get('title') or 'Rapportage'
     delen = [k for k in d['order']]
+    eigen = d.get('eigen') or []   # v2.173 (h_tevredenheid_pdf): andere documenten in dezelfde stijl: [(titel, inleiding, fn(hulp))]
 
     class Rapport(FPDF):
         def footer(self):
@@ -92,8 +100,11 @@ def maak_pdf(d: dict, door: str = '') -> bytes:
         p.set_text_color(*kl)
         mc(B, h, t)
 
-    def hoofdstuk(nr: str, t: str, intro: str = '') -> None:
-        p.add_page()
+    def hoofdstuk(nr: str, t: str, intro: str = '', door_: bool = False) -> None:
+        if door_ and p.get_y() < p.h - 120:   # korte documenten: verder op dezelfde pagina als er ruimte is
+            p.ln(8)
+        else:
+            p.add_page()
         p.set_fill_color(*BLAUW)
         p.rect(20, p.get_y(), 4, 11, 'F')
         p.set_x(27)
@@ -272,6 +283,8 @@ def maak_pdf(d: dict, door: str = '') -> bytes:
         if med:
             kop('Wie heeft u geholpen?', 30)
             tabel([('Medewerker', 0.6, 'L'), ('Opgelost', 0.2, 'R'), ('Uren', 0.2, 'R')], [[m['name'], nl(m['tickets']), uur(m['hours'])] for m in med])
+        kader('Hoe sneller een vraag is opgelost, hoe minder last u ervan heeft. Wij streven ernaar de meeste vragen binnen een werkdag op te lossen. '
+              'Staat een vraag langer open, dan wachten wij vaak op een leverancier of op een reactie.')
         if x['resolved']:
             kop(f"Opgelost ({len(x['resolved'])})")
             tabel([('Nummer', 0.18, 'L'), ('Onderwerp', 0.42, 'L'), ('Gemeld', 0.13, 'L'), ('Opgelost', 0.13, 'L'), ('Uren', 0.14, 'R')],
@@ -280,8 +293,6 @@ def maak_pdf(d: dict, door: str = '') -> bytes:
             kop(f"Nog open ({len(x['openList'])})")
             tabel([('Nummer', 0.18, 'L'), ('Onderwerp', 0.46, 'L'), ('Gemeld', 0.14, 'L'), ('Status', 0.22, 'L')],
                   [[t['number'], t['title'], t['created'], t['status']] for t in x['openList'][:40]])
-        kader('Hoe sneller een vraag is opgelost, hoe minder last u ervan heeft. Wij streven ernaar de meeste vragen binnen een werkdag op te lossen. '
-              'Staat een vraag langer open, dan wachten wij vaak op een leverancier of op een reactie.')
 
     def _projecten(x: dict) -> None:
         k = x['kpi']
@@ -292,14 +303,41 @@ def maak_pdf(d: dict, door: str = '') -> bytes:
             return
         kop('Projecten')
         tabel([('Project', 0.36, 'L'), ('Status', 0.16, 'L'), ('Voortgang', 0.12, 'R'), ('Taken', 0.11, 'R'), ('Uren', 0.1, 'R'), ('Einddatum', 0.15, 'L')],
-              [[r['name'], r['status'] or ('Afgerond' if r['done'] else 'Lopend'), f"{r['progress']}%", f"{r['tasksDone']}/{r['tasks']}", uur(r['hours']), r['end'] or '-']
+              [[r['name'], PROJECTSTATUS.get(str(r['status'] or '').strip().lower(), r['status']) or ('Afgerond' if r['done'] else 'Lopend'), f"{r['progress']}%", f"{r['tasksDone']}/{r['tasks']}", uur(r['hours']), r['end'] or '-']
                for r in x['projects']],
               [[None, None, None, None, None, ORANJE if r['late'] else None] for r in x['projects']])
         lopend = [r for r in x['projects'] if not r['done']][:10]
         if lopend:
             kop('Voortgang van de lopende projecten', len(lopend) * 7.2)
-            p.set_y(G.staven(p, 20, p.get_y(), B, [(r['name'], r['progress']) for r in lopend], '%', CYAAN) + 2)
+            p.set_y(G.staven(p, 20, p.get_y(), B, [(r['name'], r['progress']) for r in lopend], '%', CYAAN, mx=100) + 2)
         kader('De voortgang is het deel van de taken dat al is afgerond. Een project over de einddatum loopt uit; wij stemmen een nieuwe planning met u af.')
+
+    def _blokuren(x: dict) -> None:
+        k = x['kpi']
+        u2 = lambda h: nl(h, 0 if h == int(h) else 2 if round(h * 10, 6) % 1 else 1)  # noqa: E731
+        kl = ROOD if k['left'] <= 0 else ORANJE if (k['pct'] or 0) >= 80 else GROEN
+        tegels([('Ingekochte uren', u2(k['bought']), '', GRIJS, BLAUW), ('Gebruikt', u2(k['used']), 'tot en met deze periode', GRIJS, NAVY),
+                ('In deze periode', u2(k['usedPeriod']), '', GRIJS, CYAAN), ('Nog beschikbaar' if k['left'] >= 0 else 'Meer gebruikt', u2(abs(k['left'])), 'uur', GRIJS, kl)])
+        kop('Stand van uw uren', 50)
+        y0 = p.get_y()
+        G.meter(p, 60, y0 + 34, 26, min(100, k['pct'] or 0), 'van de uren gebruikt', (-1, -1) if (k['pct'] or 0) < 80 else (200, -1) if (k['pct'] or 0) < 100 else (200, 200))
+        G.legenda(p, 110, y0 + 12, [('Gebruikt (uur)', round(k['used']), NAVY), ('Beschikbaar (uur)', max(0, round(k['left'])), GROEN)], 70, pct=False)
+        p.set_y(y0 + 48)
+        if len(x['months']) > 1:
+            kop('Gebruikte uren per maand', 62)
+            y0 = p.get_y()
+            G.kolommen(p, 33, y0 + 4, B - 13, 46, [m['label'] for m in x['months']], [('Uren', [m['hours'] for m in x['months']], BLAUW)])
+            p.set_y(y0 + 62)
+        kop('Uw contract' if len(x['contracts']) == 1 else 'Uw contracten')
+        tabel([('Contract', 0.36, 'L'), ('Looptijd', 0.28, 'L'), ('Ingekocht', 0.12, 'R'), ('Gebruikt', 0.12, 'R'), ('Over', 0.12, 'R')],
+              [[r['name'], f"{r['fromText']} t/m {r['toText']}", u2(r['bought']), u2(r['used']), u2(r['left'])] for r in x['contracts']],
+              [[None, None, None, None, ROOD if r['left'] <= 0 else None] for r in x['contracts']])
+        kader('Zijn de uren bijna op, dan laten wij dat op tijd weten. U kiest dan zelf of u uren wilt bijkopen.')
+        if x['work']:
+            kop('Waar zijn de uren aan besteed?', 18)
+            tabel([('Nummer', 0.18, 'L'), ('Onderwerp', 0.54, 'L'), ('Laatste dag', 0.15, 'L'), ('Uren', 0.13, 'R')], [[w['ref'], w['title'], w['last'], u2(w['hours'])] for w in x['work']])
+            if x.get('workMore'):
+                tekst(f"En nog {nl(x['workMore'])} andere onderwerpen met minder uren.", 8.5, GRIJS)
 
     def _apparaten(x: dict) -> None:
         k = x['kpi']
@@ -437,7 +475,9 @@ def maak_pdf(d: dict, door: str = '') -> bytes:
     p.set_xy(20, 166)
     for a, b in (('Voor', klant), ('Periode', f"{per['range']}{' (tot en met vandaag)' if per.get('current') else ''}"),
                  ('Datum', _nl_datum(nu)), ('Opgesteld door', f'{door}, Justdata' if door else 'Justdata'),
-                 ('Inhoud', ', '.join(d['labels'][k] for k in delen))):
+                 ('Inhoud', '  ·  '.join(h[0] for h in eigen) if eigen else ', '.join(d['labels'][k] for k in delen))):
+        if eigen and a == 'Periode':
+            continue
         p.set_font('Lato', '', 10)
         p.set_text_color(*GRIJS)
         p.cell(36, 7.5, a)
@@ -445,10 +485,17 @@ def maak_pdf(d: dict, door: str = '') -> bytes:
         p.set_text_color(*LEI)
         mc(B - 36, 7.5, b)
     p.ln(8)
-    tekst(f"In dit rapport leest u wat Justdata in {per['label']} voor uw organisatie heeft gedaan en hoe uw IT-omgeving ervoor staat. "
+    tekst(d.get('voorwoord') or f"In dit rapport leest u wat Justdata in {per['label']} voor uw organisatie heeft gedaan en hoe uw IT-omgeving ervoor staat. "
           'Wij gebruiken zo min mogelijk vaktermen; achterin staat een korte woordenlijst. Heeft u vragen over dit rapport? Neem gerust contact met ons op.',
           10, GRIJS, h=5.6)
 
+    if eigen:
+        from types import SimpleNamespace
+        hulp = SimpleNamespace(p=p, B=B, kop=kop, kader=kader, tekst=tekst, tegels=tegels, tabel=tabel, niets=niets, vinkjes=vinkjes, ruimte=ruimte)
+        for i, (titel_, intro_, fn) in enumerate(eigen, 1):
+            hoofdstuk(f'{i}.', titel_, intro_, i > 1)
+            fn(hulp)
+        return bytes(p.output())
     # ------------------------------------------------------------ in het kort
     hoofdstuk('1.', 'In het kort', f"De belangrijkste punten over {per['label']}.")
     for k in delen:
@@ -472,6 +519,8 @@ def maak_pdf(d: dict, door: str = '') -> bytes:
             _tickets(x)
         elif k == 'projecten':
             _projecten(x)
+        elif k == 'blokuren':
+            _blokuren(x)
         elif k == 'apparaten':
             _apparaten(x)
         elif k == 'backup':

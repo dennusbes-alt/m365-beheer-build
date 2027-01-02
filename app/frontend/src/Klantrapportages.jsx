@@ -2,12 +2,13 @@
 // Elk onderdeel los te bekijken en als PDF te exporteren, onderdelen samen te voegen tot bundels, en per klant automatisch
 // per periode te mailen aan een contactpersoon (backend h_klantrapportage.py, planner elke 15 minuten).
 import { useEffect, useRef, useState } from 'react';
-import { CalendarClock, CheckCircle2, Copy, FileText, Layers, Mail, Pause, Pencil, Play, Plus, RefreshCw, Search, Send, Trash2 } from 'lucide-react';
+import { CalendarClock, Copy, FileText, Layers, Mail, Pause, Pencil, Play, Plus, RefreshCw, Search, Send, Trash2 } from 'lucide-react';
 import { act, api } from './api.js';
 import { ask, openModal, toast } from './overlays.jsx';
 import { Btn, Check, Chip, Loading, MeerMenu } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
+import { Onderdelen, PeriodeKiezer, rapportSturen, standaardEigen } from './RapportSturen.jsx';
 
 const lees = (k, s) => { try { return localStorage.getItem(k) || s; } catch { return s; } };
 const zet = (k, v) => { try { localStorage.setItem(k, String(v)); } catch { /* geen opslag */ } };
@@ -20,6 +21,7 @@ function Cijfers({ k, x }) {
   const z = (l, n, s) => t.push([l, n, s]);
   if (k === 'tickets') { z('Binnengekomen', nl(x.kpi.created), `vorige periode ${nl(x.prev.created)}`); z('Opgelost', nl(x.kpi.completed), `${nl(x.kpi.open)} nog open`); z('Uren', uur(x.kpi.hours)); z('Binnen een dag', x.kpi.within1 == null ? '-' : `${x.kpi.within1}%`); }
   if (k === 'projecten') { z('Lopend', nl(x.kpi.active)); z('Afgerond', nl(x.kpi.completed)); z('Uren', uur(x.kpi.hours)); z('Over einddatum', nl(x.kpi.late)); }
+  if (k === 'blokuren') { z('Ingekocht', uur(x.kpi.bought)); z('Gebruikt', uur(x.kpi.used), `${uur(x.kpi.usedPeriod)} in deze periode`); z(x.kpi.left >= 0 ? 'Nog over' : 'Te veel gebruikt', uur(Math.abs(x.kpi.left))); }
   if (k === 'apparaten') { z('Apparaten', nl(x.kpi.total)); z('Werkplekken', nl(x.kpi.workstations)); z('Servers', nl(x.kpi.servers)); z('Langer dan 30 dagen offline', nl(x.kpi.stale)); }
   if (k === 'backup') { z('Systemen', nl(x.kpi.total)); z('In orde', nl(x.kpi.ok)); z('Aandacht', nl(x.kpi.warn)); z('Niet gelukt', nl(x.kpi.err)); }
   if (k === 'beveiliging') {
@@ -60,30 +62,6 @@ function KlantKiezer({ opties, bedrijf, onKies }) {
     </>);
 }
 
-function PeriodeKiezer({ opties, soort, setSoort, periode, setPeriode }) {
-  return (
-    <>
-      <select value={soort} onChange={(e) => { setSoort(e.target.value); setPeriode((opties.periods[e.target.value][1] || opties.periods[e.target.value][0]).key); }} style={{ minWidth: 0 }}>
-        {Object.entries(opties.kinds).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-      </select>
-      <select value={periode} onChange={(e) => setPeriode(e.target.value)} style={{ minWidth: 0 }}>
-        {(opties.periods[soort] || []).map((q) => <option key={q.key} value={q.key}>{q.label}{q.current ? ' (lopend)' : ''}</option>)}
-      </select>
-    </>);
-}
-
-function Onderdelen({ opties, delen, setDelen }) {
-  const zet1 = (k) => setDelen(delen.includes(k) ? delen.filter((x) => x !== k) : opties.parts.map((o) => o.key).filter((x) => x === k || delen.includes(x)));
-  return (
-    <div className="rp-delen">
-      {opties.parts.map((o) => (
-        <button type="button" key={o.key} className={'rp-deel' + (delen.includes(o.key) ? ' aan' : '')} onClick={() => zet1(o.key)} aria-pressed={delen.includes(o.key)}>
-          <span className="rp-vink">{delen.includes(o.key) && <CheckCircle2 size={15} />}</span>
-          <span><b>{o.label}</b><small>{o.desc}</small></span>
-        </button>))}
-    </div>);
-}
-
 export default function Klantrapportages({ tabs }) {
   const [opties, setOpties] = useState(null);
   const [w, setW] = useState(() => lees('rp.w', 'maken'));
@@ -97,7 +75,7 @@ export default function Klantrapportages({ tabs }) {
       <div className="mg-hero">
         <div className="mg-top">
           <div><h2>Klantrapportages</h2>
-            <div className="mg-sub">Rapporten voor de klant per maand, kwartaal, halfjaar of jaar. Elk onderdeel los als PDF, samengevoegd als bundel, of automatisch per e-mail.</div></div>
+            <div className="mg-sub">Rapporten voor de klant per maand, kwartaal, halfjaar, jaar of een zelf gekozen periode. Elk onderdeel los als PDF, samengevoegd als bundel, of automatisch per e-mail.</div></div>
         </div>
         {tabs}
         <div className="rp-wissel">
@@ -118,7 +96,7 @@ export default function Klantrapportages({ tabs }) {
 function Maken({ opties, setOpties, naarPlan }) {
   const [bedrijf, setBedrijf] = useState(() => { try { return JSON.parse(lees('rp.klant', 'null')); } catch { return null; } });
   const [soort, setSoort] = useState(() => lees('rp.soort', 'K'));
-  const [periode, setPeriode] = useState(() => (opties.periods[lees('rp.soort', 'K')][1] || opties.periods.K[1]).key);
+  const [periode, setPeriode] = useState(() => { const s = lees('rp.soort', 'K'); return s === 'V' ? standaardEigen() : (opties.periods[s]?.[1] || opties.periods.K[1]).key; });
   const [delen, setDelen] = useState(() => { try { return JSON.parse(lees('rp.delen', 'null')) || opties.parts.map((o) => o.key); } catch { return opties.parts.map((o) => o.key); } });
   const [d, setD] = useState(null);
   const [laden, setLaden] = useState(false);
@@ -127,7 +105,7 @@ function Maken({ opties, setOpties, naarPlan }) {
   useEffect(() => { zet('rp.delen', JSON.stringify(delen)); }, [delen]);
   const kies = (b) => { setBedrijf(b); zet('rp.klant', JSON.stringify(b)); setD(null); };
   const laad = async (fresh = false) => {
-    if (!bedrijf || !delen.length) return;
+    if (!bedrijf || !delen.length || !periode) return;
     setLaden(true);
     try { setD(await api('mg.rp.data', { companyId: bedrijf.id, company: bedrijf.name, period: periode, parts: delen, fresh }, { quiet: true })); } catch (e) { toast(e.message, 'e'); }
     setLaden(false);
@@ -155,11 +133,12 @@ function Maken({ opties, setOpties, naarPlan }) {
         </div>
         <Onderdelen opties={opties} delen={delen} setDelen={(x) => { setDelen(x); setBundel(''); setD(null); }} />
         <div className="btns" style={{ marginTop: 12 }}>
-          <Btn v="p" icon={FileText} disabled={!bedrijf || !delen.length || laden} onClick={() => laad(false)}>{laden ? 'Ophalen...' : 'Rapport bekijken'}</Btn>
-          <Btn icon={FileText} disabled={!bedrijf || !delen.length} onClick={() => pdf(delen, titel)}>Direct als PDF</Btn>
+          <Btn v="p" icon={FileText} disabled={!bedrijf || !delen.length || !periode || laden} onClick={() => laad(false)}>{laden ? 'Ophalen...' : 'Rapport bekijken'}</Btn>
+          <Btn icon={FileText} disabled={!bedrijf || !delen.length || !periode} onClick={() => pdf(delen, titel)}>Direct als PDF</Btn>
+          <Btn icon={Send} disabled={!bedrijf || !delen.length || !periode} onClick={() => rapportSturen({ companyId: bedrijf.id, company: bedrijf.name, period: periode, parts: delen, title: titel })}>Versturen</Btn>
           <MeerMenu s={false} items={[
             { icon: Layers, label: 'Als bundel opslaan', disabled: !delen.length || !!bundel, onClick: alsBundel },
-            { icon: CalendarClock, label: 'Automatisch versturen', disabled: !bedrijf || !delen.length, onClick: () => naarPlan({ companyId: bedrijf.id, company: bedrijf.name, kind: soort, bundleId: bundel, parts: bundel ? [] : delen, day: 3, active: true, sender: 'servicedesk' }) },
+            { icon: CalendarClock, label: 'Automatisch versturen', disabled: !bedrijf || !delen.length, onClick: () => naarPlan({ companyId: bedrijf.id, company: bedrijf.name, kind: soort === 'V' ? 'K' : soort, bundleId: bundel, parts: bundel ? [] : delen, day: 3, active: true, sender: 'servicedesk' }) },
           ]} />
         </div>
       </div>

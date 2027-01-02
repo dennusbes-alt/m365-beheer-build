@@ -221,6 +221,13 @@ class Pagina:
             time.sleep(0.3)
         raise ApiFout('INKY gaf geen antwoord. Kijk in INKY of de handtekening goed staat.')
 
+    def beeld(self, aan: bool) -> None:
+        """Venster laten zien of verbergen (INKY-instellingen: na het inloggen werkt de app op de achtergrond door)."""
+        try:
+            self.w.show() if aan else self.w.hide()
+        except Exception as e:  # noqa: BLE001 - dan blijft het venster zoals het is
+            log.info('INKY-venster: %s', type(e).__name__)
+
     def stop(self) -> None:
         if not self.dicht:
             try:

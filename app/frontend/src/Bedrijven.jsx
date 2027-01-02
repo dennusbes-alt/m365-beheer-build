@@ -3,7 +3,7 @@
 // bewerken (en oude contracten opruimen, de Datto-site aanmaken) kan alleen de directie. Openen: openBedrijf(id) of event 'jd-bedrijf'.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ContactBewerken } from './Contact.jsx';
-import { Network, Copy, AppWindow, Clock, UserCheck, Activity, Moon, Sparkles, MapPin, Phone, Globe, ChevronRight, SearchX } from 'lucide-react';
+import { Network, ShieldCheck, Copy, AppWindow, Clock, UserCheck, Activity, Moon, Sparkles, MapPin, Phone, Globe, ChevronRight, SearchX } from 'lucide-react';
 import { Archive, LayoutDashboard, Building2, RotateCcw, Tags, Download, CheckCircle2, ExternalLink, FileText, Lock, Minus, Pencil, Plus, RefreshCw, Save, Search, Server, Ticket, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { act, api, nieuwVenster, lees } from './api.js';
 import { WaarschuwingKaart } from './TicketExtra.jsx';
@@ -26,8 +26,9 @@ import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
 import { dashboardVoor } from './KlantDashboard.jsx';
 import { Pax8Kaart } from './Pax8Bedrijf.jsx';
 import { ContractOpMaat, FullService } from './Contracten.jsx';
+import { BlokurenNieuw } from './Blokuren.jsx';
 import { contractKopie } from './ContractKopie.jsx';
-import { naarDatto, naarM365, naarNetwerk, useM365 } from './koppelingen.js';
+import { naarDatto, naarDattoBeleid, naarM365, naarNetwerk, useM365 } from './koppelingen.js';
 import { Pax8Klant } from './Pax8.jsx';
 import { kaseyaOpContract } from './Kaseya.jsx';
 import { ContractDocsKaart } from './ContractDocs.jsx';
@@ -398,7 +399,7 @@ function DattoKaart({ d, laad }) {
     <Card title="Datto RMM" icon={Server}>
       {s === null ? <div className="hint" style={{ margin: 0 }}>Datto RMM is nog niet gekoppeld (Instellingen &gt; Datto RMM).</div>
         : s?.error ? <Msg kind="warn">{s.error}</Msg>
-          : s?.uid ? <><div><b>{s.name}</b>{s.devices != null ? ` · ${s.devices} apparaten` : ''}</div><div className="btns" style={{ marginTop: 8 }}><Btn s v="p" icon={Download} onClick={() => openAgent(s.uid, s.name)} title="Agent downloaden, link delen of installatieopdracht kopiëren (Windows, macOS, Linux)">Agent installeren</Btn>{s.url && <Btn s icon={ExternalLink} onClick={() => openUrl(s.url)}>Openen in Datto RMM</Btn>}</div></>
+          : s?.uid ? <><div><b>{s.name}</b>{s.devices != null ? ` · ${s.devices} apparaten` : ''}</div><div className="btns" style={{ marginTop: 8 }}><Btn s v="p" icon={Download} onClick={() => openAgent(s.uid, s.name)} title="Agent downloaden, link delen of installatieopdracht kopiëren (Windows, macOS, Linux)">Agent installeren</Btn><Btn s icon={ShieldCheck} onClick={() => naarDattoBeleid({ uid: s.uid, name: s.name })} title="Beleid, dekking, instellingen en variabelen van deze klant in Datto">Beleid en dekking</Btn>{s.url && <Btn s icon={ExternalLink} onClick={() => openUrl(s.url)}>Openen in Datto RMM</Btn>}</div></>
             : <><div className="hint" style={{ marginTop: 0 }}>Dit bedrijf heeft nog geen site in Datto RMM.</div>
               {d.canEdit ? <Btn s icon={Plus} onClick={maak}>Aanmaken in Datto RMM</Btn> : <div className="hint" style={{ margin: 0 }}>De directie kan de site aanmaken.</div>}</>}
     </Card>);
@@ -477,10 +478,12 @@ function Contracten({ d, laad }) {
       {nieuw === 'keuze' && <div className="contract-keuze">
         <button type="button" onClick={() => setNieuw('full')}><b>Volgens het aanbod</b><span>Full Service met pakket, of Time &amp; Materials (uurtje factuurtje), met de prijzen van nu</span></button>
         <button type="button" onClick={() => setNieuw('maat')}><b>Op maat (Recurring Service)</b><span>Eigen diensten en eigen prijzen per regel: voor historische klanten met oude tarieven of maatwerk</span></button>
+        <button type="button" onClick={() => setNieuw('blok')}><b>Blokuren</b><span>Vooraf ingekochte uren: nieuw contract voor dit jaar, of uren bijkopen</span></button>
         <button type="button" className="annuleer" onClick={() => setNieuw(null)}>Annuleren</button>
       </div>}
       {nieuw === 'maat' && <div style={{ marginBottom: 12 }}><ContractOpMaat o={{ companyId: d.company.id, company: d.company.companyName }} close={(ok) => { setNieuw(null); if (ok) laad(); }} /></div>}
-      {nieuw && !['keuze', 'maat'].includes(nieuw) && <div style={{ marginBottom: 12 }}>
+      {nieuw === 'blok' && <div style={{ marginBottom: 12 }}><BlokurenNieuw companyId={d.company.id} company={d.company.companyName} close={(ok) => { setNieuw(null); if (ok) laad(); }} /></div>}
+      {nieuw && !['keuze', 'maat', 'blok'].includes(nieuw) && <div style={{ marginBottom: 12 }}>
         <FullService key={nieuw} huidig={d.contracts.find((k) => k.active && k.default)?.name || ''} o={{ companyId: d.company.id, company: d.company.companyName }} pakket={nieuw === 'full'} close={(ok) => { setNieuw(null); if (ok) laad(); }} />
       </div>}
       <div className="btns" style={{ margin: '0 0 8px', alignItems: 'center', flexWrap: 'nowrap' }}>
@@ -498,7 +501,7 @@ function Contracten({ d, laad }) {
             <td>{nlDatum(k.start)}</td><td>{nlDatum(k.end) || 'doorlopend'}</td><td>{k.number}</td><td>{k.default && <Chip k="g" title="Nieuwe tickets en tijd komen op dit contract">standaard</Chip>}</td>
             {d.canEdit && <td onClick={(e) => e.stopPropagation()}><Btn s icon={Copy} onClick={async () => { if (await contractKopie(k.id)) laad(); }} title="Nieuw contract met alles van dit contract: diensten, pakketten, aantallen, prijzen, uitsluitingen en tarieven">{k.old ? 'Verlengen' : 'Kopie'}</Btn></td>}</tr>))}</tbody></table>
       {!zicht.length && (q || soort ? <Leeg klein icon={SearchX} titel="Geen contracten die passen bij je zoekopdracht"><Btn s onClick={() => { setQ(''); setSoort(''); }}>Alle contracten tonen</Btn></Leeg>
-        : <Leeg klein icon={FileText} titel={alle ? 'Nog geen contracten' : 'Geen actieve contracten'} uitleg={d.canEdit ? 'Maak er een met Nieuw contract (Full Service of Time & Materials).' : 'Contracten maakt de directie aan.'}>
+        : <Leeg klein icon={FileText} titel={alle ? 'Nog geen contracten' : 'Geen actieve contracten'} uitleg={d.canEdit ? 'Maak er een met Nieuw contract (Full Service, Time & Materials, op maat of blokuren).' : 'Contracten maakt de directie aan.'}>
             {!alle && <Btn s onClick={() => setAlle(true)}>Ook oude contracten tonen</Btn>}</Leeg>)}
     </Card>);
 }

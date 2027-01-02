@@ -1682,3 +1682,82 @@ select.wb-keuze.on:not([multiple]) { background-color: var(--acl); border-color:
 .tbm-velden { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px 30px; align-items: start } .tbm-velden label.f { margin-top: 0 } .tbm-velden small { display: block; color: var(--mu); font-size: 13px; line-height: 1.45; margin-top: 3px } .tbm-velden input:not([type=checkbox]), .tbm-velden select { width: 100% }
 .tbm-velden input[type=time] { height: 38px; padding: 0 12px; border: 1px solid var(--bd); border-radius: 6px; font: inherit; box-sizing: border-box; background: #fff } .tbm-velden.vink small { margin-left: 27px } .tbm-velden + .tbm-velden { margin-top: 18px } .tbm-wie { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--bd) } .tbm-wijz { margin: 8px 0; padding-left: 18px; line-height: 1.55; max-height: 50vh; overflow: auto }
 .tbm-app .lnk { border: 0; background: none; padding: 0; font: inherit; color: #1b7ea9; text-decoration: underline; cursor: pointer }
+
+/* v2.173: achtergrond, vergrendeling en merk van tablets */
+.tbm-beelden { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 20px 30px } .tbm-beeld { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 16px; align-items: start } .tbm-beeld > div > b { color: var(--navy) }
+.tbm-vb { aspect-ratio: 16 / 10; border: 5px solid #323841; border-radius: 9px; overflow: hidden; background: #e8edf1; display: grid; place-items: center; text-align: center; color: var(--mu); font-size: 12.5px } .tbm-vb img { width: 100%; height: 100%; object-fit: cover; min-height: 0 }
+.tbm-drop { display: flex; gap: 10px; align-items: center; border: 1.5px dashed #9fc0d4; border-radius: 8px; padding: 12px; margin: 8px 0; cursor: pointer; color: #1b7ea9 } .tbm-drop span { overflow-wrap: anywhere; min-width: 0 } .tbm-drop:hover, .tbm-drop:focus-within, .tbm-drop.op { background: #f1f8fc; border-color: #1b7ea9 } .tbm-drop input { position: absolute; opacity: 0; width: 1px; height: 1px }
+.tbm-lnk { border: 0; background: none; padding: 4px 0; font: inherit; color: #1b7ea9; text-decoration: underline; cursor: pointer } .tab-open { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 0 } .tab-open svg { flex: none; margin-top: 2px; color: var(--ac) }
+@media (max-width: 700px) { .tbm-beelden { grid-template-columns: minmax(0, 1fr) } .tbm-beeld { grid-template-columns: minmax(0, 1fr) } }
+
+/* v2.173: klanttevredenheid, rapport versturen en blokuren */
+.rp-eigen { display: inline-flex; align-items: center; gap: 8px }
+.rp-eigen input, .mg-kies .rp-eigen input:not([type=checkbox]) { min-width: 0; width: 150px }
+.rp-deel:disabled { opacity: .5; cursor: not-allowed; background: #f6f8fa }
+.rp-deel:disabled:hover { border-color: var(--bd, #dce4eb) }
+.rp-sturen-periode { display: flex; gap: 10px; flex-wrap: wrap; align-items: center }
+.rp-sturen-periode select { width: auto }
+.rp-meer { margin-top: 10px }
+.rp-meer summary { cursor: pointer; color: var(--hd); font-weight: 600; font-size: 13.5px }
+.rp-wissel.licht button { border-color: var(--bd, #dce4eb); background: #fff; color: #003f6b }
+.rp-wissel.licht button.aan { background: #e8f4fa; border-color: #1b7ea9; color: #003f6b }
+.ktv .rood, .ktv em.rood { color: var(--rd, #b3261e); font-style: normal }
+.ktv .groen { color: #1b7a4b }
+.ktv .mu { color: var(--mu, #6b7785) }
+.ktv td small, .kt-item small { display: block; color: var(--mu, #6b7785); font-size: 12px; margin-top: 2px }
+.kt-tabel td { vertical-align: top }
+.kt-stippen { display: inline-flex; gap: 5px; padding-top: 5px }
+.kt-stippen i { width: 12px; height: 12px; border-radius: 50%; background: #cfd8e0 }
+.kt-stippen .s-ok { background: #1b8a55 }
+.kt-stippen .s-deels { background: linear-gradient(90deg, #d98200 50%, #f5dfba 50%) }
+.kt-stippen .s-niet { background: #fff; border: 2.5px solid #c0392b }
+.kt-rij { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 12px }
+.kt-rij label { font-weight: 600 }
+.kt-rij select { width: auto; min-width: 200px }
+.kt-rij input { flex: 1; min-width: 220px }
+.kt-periodes { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-bottom: 10px }
+.kt-periode { border: 1px solid var(--bd, #dce4eb); border-radius: 6px; padding: 12px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start }
+.kt-periode b { color: #003f6b }
+.kt-periode b::first-letter { text-transform: uppercase }
+.kt-periode small { color: var(--mu, #6b7785) }
+.kt-delen { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin: 8px 0 12px }
+.kt-delen > div { border: 1px solid var(--bd, #dce4eb); border-radius: 6px; padding: 9px 12px; background: #f8fafb }
+.kt-delen > div.aan { background: #f0f8fc; border-color: #9cc7dc }
+.kt-delen small { color: var(--mu, #6b7785); font-size: 12px; margin-left: 24px }
+.kt-item { border: 1px solid var(--bd, #dce4eb); border-radius: 6px; padding: 12px 14px; margin-bottom: 10px }
+.kt-item-kop { display: flex; gap: 10px; align-items: center; flex-wrap: wrap }
+.kt-item-kop > b { color: #003f6b; font-size: 15px }
+.kt-item-kop > span:not(.chip) { color: var(--mu, #6b7785) }
+.kt-item dl { margin: 10px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px 20px }
+.kt-item dt { font-weight: 600; font-size: 12.5px; color: #003f6b }
+.kt-item dd { margin: 2px 0 0; white-space: pre-line }
+.kt-vragen > div { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid var(--bd, #e5ebf0) }
+.kt-vragen small { display: block; color: var(--mu, #6b7785) }
+.ktv h4 { margin: 18px 0 4px; color: #003f6b }
+.ktv h4 small { font-weight: 400; color: var(--mu, #6b7785); margin-left: 6px }
+.ktv-knoppen { display: flex; gap: 5px; flex-wrap: wrap }
+.ktv-knoppen button { width: 36px; height: 36px; border: 1px solid #b9c7d3; border-radius: 4px; background: #fff; font: inherit; cursor: pointer; color: #003f6b }
+.ktv-knoppen button:hover { border-color: #1b7ea9 }
+.ktv-knoppen button.aan { background: #1b7ea9; border-color: #1b7ea9; color: #fff; font-weight: 700 }
+.kt-punten { list-style: none; margin: 10px 0; padding: 0 }
+.kt-punten li { display: flex; gap: 10px; align-items: baseline; padding: 5px 0; border-top: 1px solid #edf1f4 }
+.kt-punten li > span:not(.chip) { flex: 1 }
+.kt-meting { background: #f6f9fb; border-radius: 6px; padding: 10px 12px }
+.kt-meting table { width: 100%; margin-bottom: 4px }
+.kt-punt { border: 1px solid var(--bd, #dce4eb); border-radius: 6px; padding: 10px 14px 14px; margin: 12px 0 }
+.kt-punt-kop { display: flex; align-items: center; gap: 10px }
+.kt-punt-kop select { width: auto; margin-left: auto }
+.kt-blok { border: 1px solid var(--bd, #dce4eb); border-radius: 6px; padding: 12px 14px; margin-bottom: 8px }
+.kt-blok-kop { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; color: var(--mu, #6b7785) }
+.kt-blok-kop b { color: #003f6b }
+.kt-balk { height: 12px; border-radius: 6px; background: #e3eaf0; overflow: hidden; margin: 10px 0 8px }
+.kt-balk i { display: block; height: 100%; background: #1b7ea9; border-radius: 6px }
+.kt-balk i.oranje { background: #d98200 }
+.kt-balk i.rood { background: #c0392b }
+.kt-blok-cijfers { display: flex; gap: 20px; flex-wrap: wrap; color: var(--mu, #6b7785) }
+.kt-blok-cijfers b { color: #003f6b; font-size: 16px }
+.kt-mee { display: flex; gap: 12px; align-items: center; flex-wrap: wrap }
+.kt-mee input:not([type=checkbox]) { width: 90px }
+.kt-som { display: flex; gap: 14px; align-items: baseline; flex-wrap: wrap; background: #f0f8fc; border-radius: 6px; padding: 10px 14px; margin-top: 10px }
+.kt-som b { font-size: 20px; color: #003f6b }
+.kt-som small { color: var(--mu, #6b7785) }

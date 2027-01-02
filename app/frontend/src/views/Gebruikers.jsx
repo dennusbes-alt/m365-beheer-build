@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { startTab } from '../store.jsx';
 import { inAutotask } from '../KoppelVensters.jsx';
-import { ArchiveRestore, History, ListFilter, UserCheck, UserX, Globe2, AtSign, Ban, Cloud, ExternalLink, FileText, Fingerprint, IdCard, KeyRound, LockKeyhole, LogIn, LogOut, Mailbox, Plus, RefreshCw, Save, Trash2, Unlock, UserPlus, Users, X, SearchX } from 'lucide-react';
+import { ShieldCheck, ArchiveRestore, History, ListFilter, UserCheck, UserX, Globe2, AtSign, Ban, Cloud, ExternalLink, FileText, Fingerprint, IdCard, KeyRound, LockKeyhole, LogIn, LogOut, Mailbox, Plus, RefreshCw, Save, Trash2, Unlock, UserPlus, Users, X, SearchX } from 'lucide-react';
 import { act, api } from '../api.js';
 import Mislukt from '../Mislukt.jsx';
 import { Msg, ask, askType, openModal, toast } from '../overlays.jsx';
 import { toonKlus } from '../Klus.jsx';
 import MedewerkersRapport from './MedewerkersRapport.jsx';
+import Rollen from './Rollen.jsx';
 import { Aanmeldingen, Leidinggevende, PostvakExtra, gastUitnodigen, toegangspas, verwijderdeGebruikers } from './M365Extra.jsx';
 import { clearCache, doorgeven, getShared, getSkus, getUsers, useApp, useVers } from '../store.jsx';
 import { Kpi, KopTegels } from '../Rijk.jsx';
@@ -117,10 +118,10 @@ function Detail({ id, onChanged }) {
   };
   // Een gast heeft hier geen postvak en geen OneDrive: die tabbladen geven alleen fouten
   const tabs = [['gegevens', 'Gegevens', IdCard], ['alias', 'Aliassen', AtSign], ['groepen', 'Groepen', Users],
-    ['lic', 'Licenties', KeyRound], ['onedrive', 'OneDrive', Cloud], ['shared', 'Gedeelde postvakken', Mailbox], ['rechten', 'Postvakrechten', LockKeyhole], ['postvak', 'Regels en telefoons', ListFilter], ['mfa', 'Beveiliging (MFA)', Fingerprint], ['aanmeld', 'Aanmeldingen', History]]
+    ['lic', 'Licenties', KeyRound], ['onedrive', 'OneDrive', Cloud], ['shared', 'Gedeelde postvakken', Mailbox], ['rechten', 'Postvakrechten', LockKeyhole], ['postvak', 'Regels en telefoons', ListFilter], ['mfa', 'Beveiliging (MFA)', Fingerprint], ['rollen', 'Beheerdersrollen', ShieldCheck], ['aanmeld', 'Aanmeldingen', History]]
     .filter(([k]) => !u.guest || !['alias', 'onedrive', 'shared', 'rechten', 'postvak'].includes(k));
   const nu = tabs.some(([k]) => k === tab) ? tab : 'gegevens';
-  const T = { gegevens: Gegevens, alias: Aliassen, groepen: Groepen, lic: Lic, onedrive: OneDrive, shared: Gedeeld, rechten: PostvakRechten, mfa: Mfa, postvak: PostvakExtra, aanmeld: Aanmeldingen }[nu];
+  const T = { gegevens: Gegevens, alias: Aliassen, groepen: Groepen, lic: Lic, onedrive: OneDrive, shared: Gedeeld, rechten: PostvakRechten, mfa: Mfa, rollen: Rollen, postvak: PostvakExtra, aanmeld: Aanmeldingen }[nu];
   return (
     <>
       <div className="card">

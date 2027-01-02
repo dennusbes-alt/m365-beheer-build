@@ -31,6 +31,12 @@ export const naarDatto = (naam) => {
   window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'servicedesk', sd: 'apparaten' } }));
 };
 
+export const naarDattoBeleid = (site) => {   // Datto RMM > Beleid per klant met deze klant ({uid, name}) geopend
+  doorgeven.rmmBeleid = site;
+  window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'servicedesk', sd: 'apparaten' } }));
+  setTimeout(() => window.dispatchEvent(new CustomEvent('jd-rmm-beleid')), 0);
+};
+
 export const naarNetwerk = (companyId) => {   // Bewaking > Netwerk (UniFi) met deze klant geopend
   doorgeven.unifiKlant = companyId;
   window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'unifi' } }));

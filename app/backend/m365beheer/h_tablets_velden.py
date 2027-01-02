@@ -18,19 +18,19 @@ from .clients import ApiFout
 
 GROEPEN = (
     ('scherm', 'Uiterlijk en gedrag', (
-        ('kioskModeWallpaperUrl', 'Achtergrond', 'adres', None, 'Adres van een afbeelding die zonder inloggen te openen is, liefst 1920 bij 1080.'),
+        ('kioskModeWallpaperUrl', 'Achtergrond', 'adres', None, ''),
         ('kioskModeFolderIcon', 'Vorm van mappen', 'keuze', (('notConfigured', 'Standaard'), ('darkSquare', 'Donker vierkant'), ('darkCircle', 'Donker rond'), ('lightSquare', 'Licht vierkant'), ('lightCircle', 'Licht rond')), ''),
         ('kioskModeShowAppNotificationBadge', 'Aantal ongelezen meldingen op de apps', 'aan', None, ''),
         ('kioskModeVirtualHomeButtonEnabled', 'Startknop op het scherm', 'aan', None, 'Handig als de knoppen onderin uit staan: zo komt de medewerker terug bij het startscherm.'),
         ('kioskModeVirtualHomeButtonType', 'Soort startknop', 'keuze', (('notConfigured', 'Standaard'), ('swipeUp', 'Omhoog vegen'), ('floating', 'Zwevende knop')), ''),
         ('kioskCustomizationSystemNavigation', 'Knoppen onderin', 'keuze', (('notConfigured', 'Geen'), ('homeButtonOnly', 'Alleen de startknop'), ('navigationEnabled', 'Startknop en recente apps')), 'Nodig als je meldingen toont.'),
         ('stayOnModes', 'Scherm blijft aan als de tablet aan de lader ligt', 'lader', None, ''),
-        ('passwordMinutesOfInactivityBeforeScreenTimeout', 'Scherm gaat uit na (minuten)', 'getal', (1, 60), 'Leeg = de stand van de tablet zelf.'),
-        ('passwordBlockKeyguard', 'Vergrendelscherm overslaan', 'aan', None, 'Dan komt de tablet meteen op het startscherm.'),
         ('kioskModeScreenSaverConfigurationEnabled', 'Schermbeveiliging', 'aan', None, ''),
-        ('kioskModeScreenSaverImageUrl', 'Afbeelding van de schermbeveiliging', 'adres', None, 'Adres van een afbeelding die zonder inloggen te openen is.'),
+        ('kioskModeScreenSaverImageUrl', 'Afbeelding van de schermbeveiliging', 'adres', None, ''),
         ('kioskModeScreenSaverStartDelayInSeconds', 'Schermbeveiliging start na (seconden)', 'getal', (1, 86400), ''),
         ('kioskModeScreenSaverDisplayTimeInSeconds', 'Schermbeveiliging duurt (seconden)', 'getal', (0, 86400), '0 = tot iemand het scherm aanraakt.'))),
+    ('slot', 'Vergrendeling', (   # de rest van de vergrendeling: h_tablets_slot
+        ('passwordMinutesOfInactivityBeforeScreenTimeout', 'Scherm gaat uit na (minuten)', 'getal', (1, 60), 'Leeg = de stand van de tablet zelf. Gaat het scherm uit, dan is de tablet vergrendeld.'),)),
     ('veilig', 'Wat de tablet toelaat', (
         ('screenCaptureBlocked', 'Schermafdrukken maken', 'mag', None, ''),
         ('microphoneForceMute', 'Microfoon gebruiken', 'mag', None, 'Nodig om te bellen en voor spraak.'),

@@ -84,6 +84,43 @@ def _wanneer(s: dict) -> str:
     return uit + (f' vanaf {m[1]}' if m and uit else '')
 
 
+WAT = {'severity': 'ernst', 'category': 'soort', 'title': 'naam', 'kb number': 'KB-nummer', 'release date': 'datum van uitgave', 'type': 'type', 'description': 'omschrijving'}
+
+
+def _filter(f: dict | None) -> str:
+    """Goedkeur- of weigerregel van Datto als korte tekst."""
+    d = [f"{WAT.get(str((k.get('property') or {}).get('term') or '').lower(), (k.get('property') or {}).get('term') or '')} {k.get('restriction') or ''} {k.get('value') or ''}".strip() for k in (f or {}).get('criteria') or []]
+    return '; '.join(x for x in d if x)[:300]
+
+
+def _regels(p: dict) -> list[str]:
+    """Wat dit patchbeleid doet, in gewone taal."""
+    ap, rb = p.get('approval') or {}, p.get('rebootBehavior') or {}
+    uit = []
+    if ap.get('auditOnly'):
+        uit.append('Controleert alleen welke updates ontbreken en installeert niets')
+    elif ap.get('windowsUpdate'):
+        uit.append('Windows Update haalt de updates zelf op')
+    elif ap.get('allPatches'):
+        uit.append('Installeert alle updates')
+    else:
+        goed, niet = _filter(ap.get('approvalFilter')), _filter(ap.get('denialFilter'))
+        uit += ([f'Installeert vanzelf: {goed}'] if goed else []) + ([f'Slaat over: {niet}'] if niet else [])
+        if not goed:
+            uit.append('Installeert alleen updates die in Datto zijn goedgekeurd')
+    if ap.get('approvedPatchesCount') is not None:
+        uit.append(f"{ap['approvedPatchesCount']} updates goedgekeurd, {ap.get('notApprovedPatchesCount') or 0} niet")
+    if rb.get('forceReboot'):
+        uit.append('Start de computer na het installeren opnieuw' + (f"; de gebruiker mag {rb['numberOfDismissals']} keer uitstellen" if rb.get('numberOfDismissals') else ''))
+    elif rb.get('shutdown'):
+        uit.append('Zet de computer na het installeren uit')
+    else:
+        uit.append('Start de computer niet gedwongen opnieuw')
+    if (p.get('power') or {}).get('wakeAllTargetedDevices'):
+        uit.append('Maakt slapende computers wakker')
+    return uit
+
+
 def _kort(p: dict) -> dict:
     ap, s, rb = p.get('approval') or {}, p.get('schedule') or {}, p.get('rebootBehavior') or {}
     soort = f"{s.get('scheduleType')}/{ap.get('auditOnly')}/{p.get('enabled')}"
@@ -91,7 +128,7 @@ def _kort(p: dict) -> dict:
         _GELOGD.add(soort)
         log.info('Datto-patchbeleid: schema %s, goedkeuring %s', s, {k: ap.get(k) for k in ('allPatches', 'windowsUpdate', 'auditOnly')})
     return {'uid': str(p.get('policyUid') or ''), 'name': p.get('policyName') or 'Patchbeleid', 'on': p.get('enabled') is not False, 'audit': bool(ap.get('auditOnly')) or 'audit' in str(s.get('scheduleType') or '').lower(),
-            'past': _voorbij(s), 'when': _wanneer(s), 'reboot': bool(rb.get('forceReboot')), 'site': ((p.get('ownerSite') or {}).get('name') or '')}
+            'past': _voorbij(s), 'when': _wanneer(s), 'reboot': bool(rb.get('forceReboot')), 'site': ((p.get('ownerSite') or {}).get('name') or ''), 'rules': _regels(p)}
 
 
 def _ophalen(uid: str) -> list[dict]:

@@ -168,7 +168,9 @@ def _blokuren_ophalen(at, ids: list[int]) -> list[dict]:
             f = [{'op': 'eq', 'field': 'contractID', 'value': x['id']}]
             if begin:
                 f.append({'op': 'gte', 'field': 'dateWorked', 'value': f'{begin}T00:00:00Z'})
-            for t in at.query('TimeEntries', f, ['id', 'hoursWorked', 'hoursToBill', 'dateWorked'], 10000, 10000):
+            for t in at.query('TimeEntries', f, ['id', 'hoursWorked', 'hoursToBill', 'dateWorked', 'isNonBillable'], 10000, 10000):
+                if t.get('isNonBillable'):   # gaat in Autotask niet van de blokuren af
+                    continue
                 if eind and str(t.get('dateWorked') or '')[:10] > eind:
                     continue
                 gebruikt += float(t.get('hoursToBill') if t.get('hoursToBill') is not None else (t.get('hoursWorked') or 0))

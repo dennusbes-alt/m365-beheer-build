@@ -25,7 +25,7 @@ import uuid
 from datetime import datetime, timezone
 from xml.sax.saxutils import quoteattr
 
-from . import h_kioskaan as A, h_klantdatto as D, h_klantstandaard as K, h_printbeheer as P, klussen
+from . import h_kioskaan as A, h_kiosksso as S, h_klantdatto as D, h_klantstandaard as K, h_printbeheer as P, klussen
 from .clients import ApiFout, parallel
 from .context import Ctx, VERS, api
 from .h_intune import BETA, _groepnamen, _probeer
@@ -50,6 +50,8 @@ UIT = 'JDKIOSK:'
 PF, PF86, WIN = '%ProgramFiles%', '%ProgramFiles(x86)%', '%windir%'
 ALLE_MENU, EIGEN_MENU = '%ALLUSERSPROFILE%\\Microsoft\\Windows\\Start Menu\\Programs\\', '%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\'
 EIGEN = ALLE_MENU + 'Justdata Kiosk\\'
+EIGEN_WEB = EIGEN + 'Web\\'   # eigen map sinds v2.173: een andere plek laat Windows de taakbalk opnieuw opbouwen, met het logo
+BOUW = 2   # hoger = bestaande kiosken krijgen de knop Bijwerken, ook als de XML gelijk blijft
 
 
 def _office(exe: str) -> list:
@@ -144,11 +146,12 @@ def _uit_catalogus(k: str) -> dict:
 
 def _website(k: str, naam: str, url: str) -> dict:
     """Een website als programma: een snelkoppeling naar Edge die alleen die site opent, zonder adresbalk."""
-    return {'key': k, 'name': naam, 'paths': list(CATALOGUS['edge'][2]), 'aumid': '', 'link': EIGEN + naam + '.lnk', 'args': '', 'url': url}
+    return {'key': k, 'name': naam, 'paths': list(CATALOGUS['edge'][2]), 'aumid': '', 'link': EIGEN_WEB + naam + '.lnk', 'args': '', 'url': url}
 
 
 def _linkargs(a: dict) -> str:
-    return '--app=' + a['url'] if a.get('url') else ''
+    # altijd het eerste profiel van Edge: dat is het profiel dat vanzelf aanmeldt, en daar hoort de naam op de taakbalk bij (h_kiosksso.appid)
+    return '--profile-directory=Default --app=' + a['url'] if a.get('url') else ''
 
 
 def app_van(x: dict) -> dict:
@@ -309,7 +312,7 @@ function Tekst($b) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String
 $apps = @((Tekst '{APPS}') | ConvertFrom-Json | ForEach-Object { $_ })
 $sids = @('{SIDS}' -split ',')
 $xml = Tekst '{XML}'
-$u = [ordered]@{ v = $versie; n = $ronde; c = 'geen'; z = 0; e = ''; mis = @(); lnk = @(); id = @(); adm = @(); ses = @(); wie = @(); k = ''; af = ''; ai = 0; ab = @(); ae = ''; bg = ''; bz = 0; be = ''; od = ''; oa = ''; oe = ''; bl = @() }
+$u = [ordered]@{ v = $versie; n = $ronde; c = 'geen'; z = 0; e = ''; mis = @(); lnk = @(); id = @(); adm = @(); ses = @(); wie = @(); k = ''; af = ''; ai = 0; ab = @(); ae = ''; bg = ''; bz = 0; be = ''; od = ''; oa = ''; oe = ''; bl = @(); sa = @(); sb = @(); sc = ''; se = ''; ic = @() }
 if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ne 'S-1-5-18') {
     Write-Output 'Dit script moet als SYSTEM draaien. Start het via Datto RMM (snelle taak of component), niet vanuit een gewoon venster.'
     exit 1
@@ -348,6 +351,8 @@ function OneDrive($paden) {
     $exe
 }
 {DELEN}
+{LOGO}
+$bouw = {BOUW}
 # 1. programma's en snelkoppelingen
 $shell = New-Object -ComObject WScript.Shell
 $menu = Vol '%ALLUSERSPROFILE%\Microsoft\Windows\Start Menu\Programs'
@@ -373,12 +378,14 @@ for ($i = 0; $i -lt $apps.Count; $i++) {
         $mappen[$i] = (Split-Path $exe).ToLower() + '\'
         if (-not $a.l -or $a.l -like '%APPDATA%*') { continue }
         $doel = Vol $a.l
-        if ((Test-Path -LiteralPath $doel) -and (-not $a.u -or $shell.CreateShortcut($doel).Arguments -eq $a.u)) { continue }
+        $logo = $null
+        if ($a.w) { try { $logo = HaalLogo $a.w } catch { }; if (-not $logo) { $u.ic += $i } }
+        if ((Test-Path -LiteralPath $doel) -and (-not $a.u -or ($shell.CreateShortcut($doel).Arguments -eq $a.u -and (-not $logo -or $shell.CreateShortcut($doel).IconLocation -like "$logo*")))) { continue }
         New-Item -ItemType Directory -Force -Path (Split-Path $doel) | Out-Null
         $zelfde = $null
         if (-not $a.u) { $zelfde = $bestaand | Where-Object { try { $l = $shell.CreateShortcut($_.FullName); $l.TargetPath -eq $exe -and $l.Arguments -notlike '*--app=*' } catch { $false } } | Select-Object -First 1 }
         if ($zelfde) { Copy-Item -LiteralPath $zelfde.FullName -Destination $doel -Force }
-        else { $s = $shell.CreateShortcut($doel); $s.TargetPath = $exe; if ($a.u) { $s.Arguments = $a.u }; $s.WorkingDirectory = (Split-Path $exe); $s.Save() }
+        else { $s = $shell.CreateShortcut($doel); $s.TargetPath = $exe; if ($a.u) { $s.Arguments = $a.u }; if ($logo) { $s.IconLocation = "$logo,0" }; $s.WorkingDirectory = (Split-Path $exe); $s.Save(); if ($a.m) { try { ZetAppId $doel $a.m } catch { } } }
         if (-not (Test-Path -LiteralPath $doel)) { $u.lnk += $i }
     } catch { $u.lnk += $i; if (-not $u.e) { $u.e = $_.Exception.Message } }
 }
@@ -449,6 +456,7 @@ Set-CimInstance -CimInstance $k
 {DELEN}
 if ((Get-ItemProperty -Path $merk -ErrorAction SilentlyContinue).aan) { AanUit }
 BeeldUit
+BeleidUit
 TaakUit
 Remove-Item -LiteralPath (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Justdata Kiosk') -Recurse -Force -ErrorAction SilentlyContinue
 Write-Output 'De kiosk is weg. Start de computer opnieuw op.'
@@ -461,9 +469,9 @@ def _b64(t: str) -> str:
 
 def maak_script(spec: dict, ronde: str, leesbaar: bool = False) -> str:
     xml, versie = maak_xml(spec)
-    apps = json.dumps([{'n': a['name'], 'p': a['paths'], 'a': a['aumid'], 'l': a['link'], 'u': _linkargs(a), 'o': a['key'] == 'onedrive'} for a in spec['apps']], ensure_ascii=True)
-    t = SCRIPT.replace('{DELEN}', A.DELEN).replace('{STAP}', A.STAP)
-    for k, v in {'AAN': A.rijen(spec), 'NAMEN': _b64(json.dumps([u['upn'] for u in spec['users']], ensure_ascii=True)), 'TAAKB64': A.taak_b64(), 'BEELD': (spec.get('beeld') or {}).get('af') or '', 'MERK': MERK, 'SPEC': _b64(json.dumps({**{x: w for x, w in spec.items() if x != 'auto'}, 'ronde': ronde}, ensure_ascii=True)), 'LEESBAAR': '$true' if leesbaar else '$false', 'VERSIE': versie, 'RONDE': ronde,
+    apps = json.dumps([{'n': a['name'], 'p': a['paths'], 'a': a['aumid'], 'l': a['link'], 'u': _linkargs(a), 'o': a['key'] == 'onedrive', 'w': a.get('url') or '', 'm': S.appid(a['url']) if a.get('url') else ''} for a in spec['apps']], ensure_ascii=True)
+    t = SCRIPT.replace('{DELEN}', A.DELEN).replace('{STAP}', A.STAP).replace('{LOGO}', S.LOGO)
+    for k, v in {'AAN': A.rijen(spec), 'SSO': S.wat(spec), 'MAPPEN': S.mappen_b64(spec), 'BOUW': str(BOUW), 'NAMEN': _b64(json.dumps([u['upn'] for u in spec['users']], ensure_ascii=True)), 'TAAKB64': A.taak_b64(), 'BEELD': (spec.get('beeld') or {}).get('af') or '', 'MERK': MERK, 'SPEC': _b64(json.dumps({**{x: w for x, w in spec.items() if x != 'auto'}, 'ronde': ronde}, ensure_ascii=True)), 'LEESBAAR': '$true' if leesbaar else '$false', 'VERSIE': versie, 'RONDE': ronde,
                  'APPS': _b64(apps), 'SIDS': ','.join(_sid(u['id']) for u in spec['users']), 'XML': _b64(xml), 'UIT': UIT}.items():
         t = t.replace('{' + k + '}', v)
     return t
@@ -480,7 +488,8 @@ def lees_spec(inhoud: str) -> dict | None:
         s2 = keur(s)
         bg = s.get('beeld') if isinstance(s.get('beeld'), dict) else {}
         bg = {'af': bg['af'], 'name': str(bg.get('name') or '')[:80]} if re.fullmatch(r'[0-9a-f]{12}', str(bg.get('af') or '')) else {}
-        return {**s2, 'auto': A.lees(inhoud, s2), 'beeld': bg, 'versie': v[1] if v else '', 'ronde': str(s.get('ronde') or ''), 'groupId': str(s.get('groupId') or '')}
+        bouw = re.search(r'(?m)^\$bouw = (\d+)', inhoud)
+        return {**s2, 'auto': A.lees(inhoud, s2), 'beeld': bg, 'mappen': S.keur_mappen(s.get('mappen')), 'bouw': int(bouw[1]) if bouw else 1, 'versie': v[1] if v else '', 'ronde': str(s.get('ronde') or ''), 'groupId': str(s.get('groupId') or '')}
     except (ValueError, KeyError, TypeError, ApiFout) as e:
         log.info('Kioskscript niet te lezen: %s', e)
         return None
@@ -591,6 +600,10 @@ def computer_stand(spec: dict, dev: dict, run: dict | None, prof: dict | None) -
         A.stappen(spec, a, r, zet)
     if nu and spec.get('beeld'):
         A.beeld_stap(spec['beeld']['af'], r, zet)
+    if nu:
+        S.stappen(spec, r, zet, a['user'] if a else '')
+        if ic := _namen(r.get('ic'), spec['apps'], 'name'):   # alleen uiterlijk: geen reden om 'werkt' tegen te houden
+            zet('ok', f"{_lijst(ic)} {'houdt' if len(ic) == 1 else 'houden'} het logo van Edge: de website geeft geen bruikbaar logo")
     if str((prof or {}).get('status') or '').lower() == 'conflict':
         zet('fout', 'Intune meldt een conflict', 'Er regelt nog een ander profiel de kiosk of de standaardbrowser op deze computer.')
     s = {x['s'] for x in stap}
@@ -668,7 +681,7 @@ def _kiosken(c: Ctx, f: dict) -> list[dict]:
 
 def _verouderd(spec: dict) -> bool:
     """Zou de app deze kiosk nu anders maken dan hij is uitgerold (na een verbetering in de app)?"""
-    return spec['versie'] != maak_xml(spec)[1]
+    return spec['versie'] != maak_xml(spec)[1] or spec.get('bouw', 1) < BOUW
 
 
 def _een_stand(c: Ctx, k: dict, dev: dict, entra: dict) -> dict:
@@ -934,7 +947,7 @@ def _uitvoeren(c: Ctx, spec: dict, comp: list, oud: dict) -> dict:
     ks = _kiosken(c, f)
     zelf = next((k for k in ks if k['spec']['name'].lower() == spec['name'].lower()), None)
     if zelf:   # vanzelf aanmelden blijft zoals het is, voor computers en accounts die blijven
-        spec = {**spec, 'pid': zelf['spec']['pid'], 'beeld': zelf['spec']['beeld'], 'auto': {d: a for d, a in zelf['spec']['auto'].items() if d in comp and a['user'] in {u['id'] for u in spec['users']}}}
+        spec = {**spec, 'pid': zelf['spec']['pid'], 'beeld': zelf['spec']['beeld'], 'mappen': zelf['spec']['mappen'], 'auto': {d: a for d, a in zelf['spec']['auto'].items() if d in comp and a['user'] in {u['id'] for u in spec['users']}}}
     entra = _entra(c)
     per = {d['id']: d for d in f['dev']}
     leden, weg = {}, []
@@ -1092,6 +1105,82 @@ def kiosk_achtergrond(c: Ctx, b: dict) -> dict:
     c.t.weg('kiosk.stand')
     c.L(f"Kiosk '{spec['name']}': " + (f"achtergrond '{beeld['name']}' klaargezet voor {n} {'computer' if n == 1 else 'computers'}. Start ze opnieuw op." if beeld else 'eigen achtergrond weggehaald. Start de computers opnieuw op.'))
     return {'parts': len(nieuw)}
+
+
+# ---------------------------------------------------------------- SharePoint-mappen in Verkenner
+@api('kiosk.sites')
+def kiosk_sites(c: Ctx, b: dict) -> dict:
+    """De SharePoint-sites van deze klant, om een map uit te kiezen."""
+    from .h_sharepoint import sp_sites
+    return {'sites': sorted(({'url': s['url'], 'title': s['title']} for s in sp_sites(c, {})['sites']), key=lambda s: s['title'].lower())}
+
+
+def _zonder_toegang(c: Ctx, groep: str, users: list[dict]) -> list[str]:
+    """Welke kioskaccounts zijn geen lid van de groep achter deze site? Alleen te zeggen bij een besloten site met een groep; anders leeg."""
+    try:
+        g = c.g.get(f'/groups/{groep}?$select=id,visibility')
+        if str(g.get('visibility') or '').lower() == 'public':
+            return []
+        leden = {x['id'].lower() for x in c.g.all(f'/groups/{groep}/transitiveMembers?$select=id&$top=999')} | {x['id'].lower() for x in c.g.all(f'/groups/{groep}/owners?$select=id&$top=999')}
+    except ApiFout as e:
+        log.info('Kiosk: leden van de site niet te lezen: %s', str(e)[:160])
+        return []
+    return [u['upn'] for u in users if u['id'] not in leden]
+
+
+@api('kiosk.bibliotheken')
+def kiosk_bibliotheken(c: Ctx, b: dict) -> dict:
+    """{id, url}: de bibliotheken van een site, en welke kioskaccounts er (waarschijnlijk) niet bij mogen."""
+    from . import h_klantteams as T
+    from .h_sharepoint import sp_sites
+    spec = _zoek(c, b.get('id'))
+    site = next((s for s in sp_sites(c, {})['sites'] if s['url'] == b.get('url')), None)
+    if not site:
+        raise ApiFout('Deze site is niet gevonden bij deze klant. Vernieuw het scherm.')
+    j = T.bibliotheken_van(c, site['url'])
+    return {'libs': [{'listId': x['listId'], 'name': x['name'], 'title': x['title'], 'count': x['count'], 'folder': S.map_van('', '', x['folder'])['f']} for x in j['libs']], 'many': T.VEEL,
+            'noAccess': _zonder_toegang(c, site['groupId'], spec['users']) if site.get('groupId') else []}
+
+
+@api('kiosk.mappen')
+def kiosk_mappen(c: Ctx, b: dict) -> dict:
+    """{id, add: [{url, listId}], keep: [adres van een bibliotheek die er al in staat]}: precies deze SharePoint-bibliotheken staan vanzelf in Verkenner."""
+    from . import h_klantteams as T
+    from .h_sharepoint import sp_sites
+    spec = _zoek(c, b.get('id'))
+    houd = {str(x) for x in b.get('keep') or []}
+    mappen = [m for m in spec['mappen'] if m['f'] in houd]
+    per: dict = {}
+    for x in b.get('add') or []:
+        per.setdefault(str(x.get('url') or ''), []).append(str(x.get('listId') or '').lower())
+    if mappen or per:
+        S.eis_mappen(spec)
+    bekend = {s['url'] for s in sp_sites(c, {})['sites']} if per else set()
+    for url, lijsten in per.items():
+        if url not in bekend:
+            raise ApiFout('Deze site is niet gevonden bij deze klant. Vernieuw het scherm.')
+        j = T.bibliotheken_van(c, url)
+        er = {x['listId']: x for x in j['libs']}
+        for l in lijsten:
+            if l not in er:
+                raise ApiFout('Een gekozen map bestaat niet meer. Kies hem opnieuw.')
+            m = S.map_van(er[l]['name'], T.lib_id(c.t.id, j['siteId'], j['webId'], l, j['url']), er[l]['folder'])
+            if m['f'] not in {y['f'] for y in mappen}:
+                mappen.append(m)
+    if len(mappen) > S.MAX_MAPPEN:
+        raise ApiFout(f'Kies hooguit {S.MAX_MAPPEN} mappen.')
+    mappen = S.keur_mappen(mappen)
+    if mappen == spec['mappen']:
+        raise ApiFout('Er is niets gewijzigd.')
+    nieuw = {**spec, 'mappen': mappen}
+    if _verouderd(spec):   # dan gaat het profiel meteen mee, anders past het script er niet bij
+        prof = next((p for p in _probeer(c, lambda: c.g.all(DC + '?$select=id,displayName')) if p.get('displayName') == VOOR + spec['name']), None)
+        _probeer(c, lambda: _profiel(c, nieuw, spec['groupId'], prof))
+    _probeer(c, lambda: _script(c, nieuw, spec['groupId'], str(b['id'])))
+    _sync(c, [d['id'] for d in _leden_intune(c, spec)])
+    c.t.weg('kiosk.stand')
+    c.L(f"Kiosk '{spec['name']}': " + (f"{_lijst([m['n'] for m in mappen])} {'komt' if len(mappen) == 1 else 'komen'} vanzelf in Verkenner." if mappen else 'er worden geen SharePoint-mappen meer gekoppeld.') + ' Start de computers opnieuw op.')
+    return {'count': len(mappen)}
 
 
 @api('kiosk.herstart')
