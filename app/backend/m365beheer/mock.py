@@ -1516,6 +1516,29 @@ _KI._uitvoeren = lambda c, *a: (time.sleep(0.4), _KI_DOE(_kiosk_ctx(c), *a))[1]
 for _k, _fn in {'stand': _KI.kiosk_stand, 'keuzes': _KI.kiosk_keuzes, 'overnemen': _KI.kiosk_overnemen, 'lijst': _KI.kiosk_lijst, 'voorbeeld': _KI.kiosk_voorbeeld, 'zet': _KI.kiosk_zet, 'controle': _KI.kiosk_controle,
                 'herstart': _KI.kiosk_herstart, 'weg': _KI.kiosk_weg, 'aanmelden': _KI.kiosk_aanmelden, 'achtergrond': _KI.kiosk_achtergrond, 'proef': _KI.kiosk_proef}.items():
     API['kiosk.' + _k] = _kiosk(_fn)
+# Bureaubladachtergrond (v2.172): er staat al een achtergrond via een gewoon Intune-profiel; computers melden zich stap voor stap.
+from . import h_achtergrond as _AC  # noqa: E402
+
+
+def _ach(fn):
+    def doe(c, b):
+        time.sleep(0.3)
+        x, G = _kiosk_ctx(c), '#microsoft.graph.'
+        if 'oudbeeld' not in x.g.d['dc'] and not getattr(x.g, 'achtergrond', False):
+            x.g.achtergrond = True
+            x.g.d['dc']['oudbeeld'] = {'id': 'oudbeeld', '@odata.type': G + 'windows10CustomConfiguration', 'displayName': 'Achtergrond bedrijf (oud)', 'assignments': [{'target': {'@odata.type': G + 'allDevicesAssignmentTarget'}}],
+                                       'omaSettings': [{'displayName': 'Achtergrond', 'omaUri': './Vendor/MSFT/Personalization/DesktopImageUrl', 'value': 'https://www.voorbeeld.nl/achtergrond.jpg'}]}
+        if fn is _AC.ach_stand:
+            for s in x.g.d['scr'].values():
+                if _AC.NAAM.fullmatch(str(s.get('displayName'))):
+                    s['deviceRunStates'] = [{'runState': 'fail' if n == 2 else 'success', 'resultMessage': 'De afbeelding kwam beschadigd aan.' if n == 2 else _AC.KLAAR if n < 2 else 'Deel 1 ontvangen, de rest volgt.',
+                                             'managedDevice': {'id': d['id'], 'deviceName': d['deviceName']}} for n, d in enumerate(x.g.dev[:4])]
+        return fn(x, b)
+    return doe
+
+
+for _k, _fn in {'stand': _AC.ach_stand, 'beeld': _AC.ach_beeld, 'zet': _AC.ach_zet, 'weg': _AC.ach_weg, 'sync': _AC.ach_sync, 'oud.uit': _AC.ach_oud_uit}.items():
+    API['ach.' + _k] = _ach(_fn)
 # Android-tablets (v2.170): een set van de klant zelf waarbij wifi niet werkt, met twee tablets.
 from . import h_tablets as _TB  # noqa: E402
 _TB_DOE = _TB._uitvoeren
@@ -4821,7 +4844,8 @@ def _evt_doe(v, o, sec):
     return r
 
 
-_HVK._v = lambda c, b: ({}, {})
+_CON_S = {'opdrachten': []}   # blijft bestaan, zodat taakbeheer met de vorige meting kan rekenen
+_HVK._v = lambda c, b: (_CON_S, {})
 _HVK._doe = _evt_doe
 _HVK._verslag = lambda v, t: None
 
@@ -4830,8 +4854,78 @@ _HVK._verslag = lambda v, t: None
 _RUIMTE = {'t0': 0.0, 'stop': False}
 
 
+_NEP = ('schijven', 'ruimte', 'ruimtestand', 'ruimtestop', 'netten', 'netscan', 'sessies', 'taken', 'taakeind', 'taakprio', 'sessiedoe', 'opstart', 'opstartzet', 'alsstart', 'alslees', 'alsstop', 'pfx', 'certs')
+_TAAK = {'t0': time.time() - 20, 'weg': set(), 'prio': {}, 'als': {}, 'ses': [{'z': 2, 'aan': True, 'u': 'VOORBEELD\\a.jansen', 'sid': 'S-1-5-21-1000-2000-3000-1104', 'st': 'Console'}, {'z': 3, 'aan': False, 'u': 'VOORBEELD\\p.devries', 'sid': 'S-1-5-21-1000-2000-3000-1107', 'st': ''}],
+         'op': [{'id': 'a', 'u': '', 'n': 'SecurityHealth', 'c': r'C:\Windows\System32\SecurityHealthSystray.exe', 'aan': True}, {'id': 'b', 'u': 'VOORBEELD\\a.jansen', 'n': 'OneDrive', 'c': r'"C:\Program Files\Microsoft OneDrive\OneDrive.exe" /background', 'aan': True},
+                {'id': 'c', 'u': 'VOORBEELD\\a.jansen', 'n': 'Oude scannerhulp', 'c': r'C:\Program Files (x86)\Scanner\hulp.exe -tray', 'aan': True}, {'id': 'd', 'u': '', 'n': 'Muziekspeler', 'c': r'C:\Program Files\Muziek\speler.exe --min', 'aan': False}],
+         'cert': [{'t': 'AA11', 'n': 'A. Jansen', 'u': 'Voorbeeld Issuing CA', 'van': '2025-02-01', 'tot': '2027-06-30', 'v': ''}, {'t': 'BB22', 'n': 'Oud portaal', 'u': 'Voorbeeld Portaal CA', 'van': '2023-01-01', 'tot': '2025-01-01', 'v': ''}]}
+
+
+def _taak_doe(v, o):
+    import math
+    import random
+    a, T, mb, ms = o['a'], _TAAK, 2 ** 20, int(time.time() * 1000)
+    if a == 'sessies':
+        return {'l': T['ses']}
+    if a == 'taken':
+        jan, sy = 'VOORBEELD\\a.jansen', 'NT AUTHORITY\\SYSTEM'
+        rij = [(4, 0, 'System', '', '', sy, 0, 3, 0.4, ''), (812, 700, 'lsass.exe', 'Local Security Authority Process', 'Microsoft Corporation', sy, 0, 28, 0.1, r'C:\Windows\System32\lsass.exe'), (1420, 700, 'svchost.exe', 'Hostproces voor Windows-services', 'Microsoft Corporation', sy, 0, 210, 1.1, r'C:\Windows\System32\svchost.exe'),
+               (1444, 700, 'svchost.exe', 'Hostproces voor Windows-services', 'Microsoft Corporation', sy, 0, 64, 0.3, r'C:\Windows\System32\svchost.exe'), (5120, 4800, 'explorer.exe', 'Windows Verkenner', 'Microsoft Corporation', jan, 2, 168, 0.8, r'C:\Windows\explorer.exe'),
+               (6200, 5120, 'OUTLOOK.EXE', 'Microsoft Outlook', 'Microsoft Corporation', jan, 2, 612, 31, r'C:\Program Files\Microsoft Office\root\Office16\OUTLOOK.EXE'), (7001, 5120, 'chrome.exe', 'Google Chrome', 'Google LLC', jan, 2, 420, 4.2, r'C:\Program Files\Google\Chrome\Application\chrome.exe'),
+               (7002, 7001, 'chrome.exe', 'Google Chrome', 'Google LLC', jan, 2, 880, 6.5, r'C:\Program Files\Google\Chrome\Application\chrome.exe'), (7003, 7001, 'chrome.exe', 'Google Chrome', 'Google LLC', jan, 2, 1290, 2.1, r'C:\Program Files\Google\Chrome\Application\chrome.exe'),
+               (8100, 5120, 'hulp.exe', 'Oude scannerhulp', 'Scanner BV', jan, 2, 35, 12, r'C:\Program Files (x86)\Scanner\hulp.exe')]
+        sec, los = time.time() - T['t0'], [r for r in rij if r[0] not in T['weg']]
+        cpu = min(99, round(sum(r[8] for r in los) + 6 * math.sin(sec / 4) + 6))
+        return {'l': [{'i': i, 'o': ou, 'n': n, 'd': d, 'b': b, 'u': u, 'z': z, 'm': m * mb, 'c': int(sec * 1000 * 8 * c / 100), 't': 12, 'h': 400, 'io': int(sec * 30000 * c), 's': 1700000000000 + i, 'p': p, 'k': f'"{p}" --type=voorbeeld' if p else '', 'pr': T['prio'].get(i, 8)} for i, ou, n, d, b, u, z, m, c, p in los],
+                'nu': ms, 'zelf': 1, 'pc': {'mt': 16384 * mb, 'mv': (5100 + random.randint(0, 200)) * mb, 'ct': 19000 * mb, 'cv': 7000 * mb, 'aan': 1900000, 'kern': 8, 'cpu': cpu, 'schijf': [{'n': '0 C:', 'a': random.randint(2, 40), 'l': 2400000, 's': 900000, 'w': 0}],
+                                       'net': [{'n': 'Ethernet', 'o': random.randint(20000, 900000), 'v': 42000, 'b': 10 ** 9}], 'naam': 'Intel Core i5'}}
+    if a == 'taakeind':
+        if o['p'] in (4, 812, 1420, 1444):
+            raise ApiFout('Dit onderdeel hoort bij Windows en is beschermd. Stoppen zou de computer laten vastlopen.')
+        T['weg'] |= {o['p']} | ({7002, 7003} if o['p'] == 7001 and o.get('boom') else set())
+        return {'n': 1, 'naam': 'programma', 'f': []}
+    if a == 'taakprio':
+        T['prio'][o['p']] = {'High': 13, 'AboveNormal': 10, 'Normal': 8, 'BelowNormal': 6, 'Idle': 4}[o['naam']]
+        return {'pr': T['prio'][o['p']]}
+    if a == 'sessiedoe':
+        s = next(x for x in T['ses'] if x['z'] == o['p'])
+        if o['naam'] == 'afmelden':
+            T['ses'].remove(s)
+        s['aan'] = s['aan'] and o['naam'] != 'verbreek'
+        return {'u': s['u']}
+    if a == 'opstart':
+        return {'l': T['op']}
+    if a == 'opstartzet':
+        x = next(x for x in T['op'] if x['id'] == o['p'])
+        x['aan'] = o['aan']
+        return {'x': x}
+    if a == 'alsstart':
+        i = f"{len(T['als']) + 1:032x}"
+        T['als'][i] = (time.time(), o)
+        return {'id': i}
+    if a == 'alsstop':
+        T['als'].pop(o['p'], None)
+        return {}
+    if a == 'alslees':
+        if o['p'] not in T['als']:
+            raise ApiFout('Deze opdracht loopt niet meer.')
+        time.sleep(0.5)
+        t0, w = T['als'][o['p']]
+        t = w['x'].strip().lower()
+        uit = 'voorbeeld\\a.jansen\n' if t == 'whoami' else ''.join(f'regel {i}\n' for i in range(1, min(15, int((time.time() - t0) * 2)) + 1)) if 'sleep' in t or 'ping' in t else '' if t.startswith('cd') else f"(voorbeeld) uitvoer van: {w['x']}\n"
+        klaar = ('sleep' not in t and 'ping' not in t) or time.time() - t0 > 8
+        return {'x': uit[o['van']:], 'van': len(uit), 'klaar': klaar, 'code': 0, 'cwd': w['x'].strip()[3:].strip() if t.startswith('cd ') else w['cwd'] or r'C:\Users\a.jansen'}
+    if a == 'pfx':
+        time.sleep(1.5)
+        T['cert'].append({'t': 'CC33', 'n': 'Nieuw certificaat', 'u': 'Voorbeeld CA', 'van': '2026-12-01', 'tot': '2028-12-01', 'v': ''})
+        return {'l': ['CC33'], 'wortel': []}
+    return {'l': T['cert']}
+
+
 def _hulp_doe(v, o, sec):
     gb, nu = 2 ** 30, int(time.time())
+    if o['a'] in _NEP[6:]:
+        return _taak_doe(v, o)
     if o['a'] == 'schijven':
         return {'l': [{'p': 'C:', 'n': 'Windows', 'g': 237 * gb, 'v': 9 * gb, 'f': 'NTFS'}, {'p': 'D:', 'n': 'Data', 'g': 931 * gb, 'v': 512 * gb, 'f': 'NTFS'}]}
     if o['a'] in ('ruimtestand', 'ruimtestop'):
@@ -4857,7 +4951,7 @@ def _hulp_doe(v, o, sec):
 
 
 _echt_doe = _HVK._doe
-_HVK._doe = lambda v, o, sec: _hulp_doe(v, o, sec) if o.get('a') in ('schijven', 'ruimte', 'ruimtestand', 'ruimtestop', 'netten', 'netscan') else _echt_doe(v, o, sec)
+_HVK._doe = lambda v, o, sec: _hulp_doe(v, o, sec) if o.get('a') in _NEP else _echt_doe(v, o, sec)
 API['con.ruimte.stand'] = lambda c, b: _hulp_doe({}, {'a': 'ruimtestop' if b.get('stop') else 'ruimtestand'}, 30)
 
 

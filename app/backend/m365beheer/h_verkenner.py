@@ -60,7 +60,7 @@ def _start(s: dict) -> dict:
              'gestuurd': 0.0, 'gebruikt': time.time(), 'wakker': time.time(), 'act': {}, 'x': {}, 'tun': {}, 'zend': threading.RLock(), 'cv': threading.Condition(), 'sem': threading.Semaphore(2), 's': s}
         v['http'].mount('https://', requests.adapters.HTTPAdapter(pool_connections=2, pool_maxsize=48))
         H._aanmelden(v, hashlib.sha256(td.encode()).hexdigest())
-        code = ("$global:jdV = [PowerShell]::Create(); [void]$global:jdV.AddScript(@'\n" + _script() + "\n'@)\n"
+        code = ("$global:jdV = [PowerShell]::Create(); [void]$global:jdV.AddScript((@'\n" + _script().replace("\n'@", "\n'JD@") + "\n'@).Replace(\"'JD@\", \"'@\"))\n"
                 + ''.join(f"[void]$global:jdV.AddArgument('{w}')\n" for w in (v['relay'], sid, td, v['kan'].boot.hex(), H._b64(v['kan'].pub)))
                 + '[void]$global:jdV.BeginInvoke()')
         try:

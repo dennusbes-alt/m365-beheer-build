@@ -135,6 +135,94 @@ $acties = {
         }
         @{ n = $n; k = $soort; w = $x; lang = $lang }
     }
+    # ---- v2.172: aangemelde gebruikers, taken en opstartprogramma's
+    $utf = New-Object Text.UTF8Encoding $false
+    function Sid([string]$s) { if ($s -notmatch '^S-1-(5-21|12-1)(-\d{1,10}){4}$') { throw 'Kies een aangemelde gebruiker.' }; $s }
+    function Wts {
+        if (-not ('JdWts' -as [type])) { Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.ComponentModel; using System.Runtime.InteropServices;
+public static class JdWts {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Si { public int Id; public IntPtr Station; public int Stand; }
+    [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool WTSEnumerateSessionsW(IntPtr h, int r, int v, out IntPtr p, out int n);
+    [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool WTSQuerySessionInformationW(IntPtr h, int id, int soort, out IntPtr p, out int n);
+    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr p);
+    [DllImport("wtsapi32.dll", SetLastError = true)] static extern bool WTSDisconnectSession(IntPtr h, int id, bool wacht);
+    [DllImport("wtsapi32.dll", SetLastError = true)] static extern bool WTSLogoffSession(IntPtr h, int id, bool wacht);
+    [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool WTSSendMessageW(IntPtr h, int id, string t, int tl, string m, int ml, int stijl, int sec, out int uit, bool wacht);
+    static string Lees(int id, int soort) { IntPtr p; int n; if (!WTSQuerySessionInformationW(IntPtr.Zero, id, soort, out p, out n)) return ""; try { return Marshal.PtrToStringUni(p) ?? ""; } finally { WTSFreeMemory(p); } }
+    public static string[] Lijst() {
+        IntPtr p; int n; List<string> l = new List<string>(); if (!WTSEnumerateSessionsW(IntPtr.Zero, 0, 1, out p, out n)) throw new Win32Exception();
+        try { int g = Marshal.SizeOf(typeof(Si)); for (int i = 0; i < n; i++) { Si s = (Si)Marshal.PtrToStructure(new IntPtr(p.ToInt64() + i * g), typeof(Si)); string u = Lees(s.Id, 5); if (u != "") l.Add(s.Id + "\t" + s.Stand + "\t" + Lees(s.Id, 7) + "\t" + u + "\t" + Marshal.PtrToStringUni(s.Station)); } } finally { WTSFreeMemory(p); }
+        return l.ToArray();
+    }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Pi { public int Sessie; public int Id; public IntPtr Naam; public IntPtr Sid; }
+    [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool WTSEnumerateProcessesW(IntPtr h, int r, int v, out IntPtr p, out int n);
+    public static Dictionary<int, string> Wie() {   // van elk programma het account, in een keer
+        IntPtr p; int n; Dictionary<int, string> l = new Dictionary<int, string>(); if (!WTSEnumerateProcessesW(IntPtr.Zero, 0, 1, out p, out n)) return l;
+        try { int g = Marshal.SizeOf(typeof(Pi)); for (int i = 0; i < n; i++) { Pi x = (Pi)Marshal.PtrToStructure(new IntPtr(p.ToInt64() + i * g), typeof(Pi)); if (x.Sid != IntPtr.Zero) l[x.Id] = new System.Security.Principal.SecurityIdentifier(x.Sid).Value; } } finally { WTSFreeMemory(p); }
+        return l;
+    }
+    static void Ok(bool b) { if (!b) throw new Win32Exception(); }
+    public static void Verbreek(int id) { Ok(WTSDisconnectSession(IntPtr.Zero, id, false)); }
+    public static void Afmelden(int id) { Ok(WTSLogoffSession(IntPtr.Zero, id, false)); }
+    public static void Bericht(int id, string t, string m) { int r; Ok(WTSSendMessageW(IntPtr.Zero, id, t, t.Length * 2, m, m.Length * 2, 0x10040, 0, out r, false)); }
+}
+'@ }
+    }
+    function Sessies {
+        Wts; $ex = @{}; foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe'")) { if (-not $ex.ContainsKey([int]$p.SessionId)) { try { $ex[[int]$p.SessionId] = "$((Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid).Sid)" } catch { } } }
+        foreach ($x in [JdWts]::Lijst()) {
+            $d = $x.Split("`t"); $z = [int]$d[0]; $sid = "$($ex[$z])"; if (-not $sid) { try { $sid = (New-Object Security.Principal.NTAccount "$($d[2])\$($d[3])").Translate([Security.Principal.SecurityIdentifier]).Value } catch { } }
+            @{ z = $z; aan = ($d[1] -eq '0'); u = "$($d[2])\$($d[3])"; sid = $sid; st = $d[4] }
+        }
+    }
+    function Taakvast($x) {
+        $n = "$($x.Name)".ToLower()
+        if ([int]$x.ProcessId -le 4 -or $n -in 'csrss.exe', 'wininit.exe', 'winlogon.exe', 'services.exe', 'lsass.exe', 'lsaiso.exe', 'smss.exe', 'registry', 'memory compression', 'secure system', 'fontdrvhost.exe', 'dwm.exe') { throw "$($x.Name) hoort bij Windows; zonder dit programma valt de computer uit." }
+        if ([int]$x.ProcessId -eq $PID -or $n -in 'cagservice.exe', 'aemagent.exe') { throw "$($x.Name) is de verbinding met deze computer (Datto RMM). Stoppen kan hier niet." }
+    }
+    function Opstart {
+        $l = New-Object System.Collections.ArrayList; $cv = 'Software\Microsoft\Windows\CurrentVersion'; $naam = @{}
+        foreach ($s in @(Sessies)) { if ($s.sid) { $naam[$s.sid] = $s.u } }
+        $plek = @(@('', "$cv\Run", 'Run'), @('', 'Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run', 'Run32')) + @($naam.Keys | ForEach-Object { , @($_, "$cv\Run", 'Run') })
+        $mappen = @(, @('', "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp"))
+        foreach ($s in @($naam.Keys)) { $k = [Microsoft.Win32.Registry]::Users.OpenSubKey("$s\$cv\Explorer\Shell Folders"); if ($k) { $q = "$($k.GetValue('Startup'))"; if ($q) { $mappen += , @($s, $q) }; $k.Close() } }
+        $stand = { param($sid, $g, $n) $b = [Microsoft.Win32.RegistryKey]::OpenBaseKey($(if ($sid) { 'Users' } else { 'LocalMachine' }), 'Registry64'); $k = $b.OpenSubKey($(if ($sid) { "$sid\" } else { '' }) + "$cv\Explorer\StartupApproved\$g"); if (-not $k) { return $true }; $w = $k.GetValue($n); $k.Close(); -not ($w -is [byte[]] -and $w.Length -and ($w[0] -band 1)) }
+        $erbij = { param($sid, $g, $n, $c, $waar) [void]$l.Add(@{ id = "$sid|$g|$n"; sid = $sid; u = "$($naam[$sid])"; g = $g; n = $n; c = $c; w = $waar; aan = [bool](& $stand $sid $g $n) }) }
+        foreach ($x in $plek) {
+            $b = [Microsoft.Win32.RegistryKey]::OpenBaseKey($(if ($x[0]) { 'Users' } else { 'LocalMachine' }), 'Registry64'); $k = $b.OpenSubKey($(if ($x[0]) { "$($x[0])\" } else { '' }) + $x[1])
+            if ($k) { foreach ($n in $k.GetValueNames()) { if ($n) { & $erbij $x[0] $x[2] $n "$($k.GetValue($n))" 'register' } }; $k.Close() }
+        }
+        foreach ($x in $mappen) { $d = New-Object IO.DirectoryInfo $x[1]; if ($d.Exists) { foreach ($f in $d.GetFiles()) { if ($f.Name -ne 'desktop.ini') { & $erbij $x[0] 'StartupFolder' $f.Name $f.FullName 'map Opstarten' } } } }
+        $l
+    }
+    # opdrachten als de gebruiker: een eenmalige taak van Windows in zijn eigen sessie. De map is alleen door ons te wijzigen; de gebruiker mag in twee bestanden schrijven.
+    function Alspad([string]$id) { if ($id -notmatch '^[0-9a-f]{32}$') { throw 'Onbekende opdracht.' }; $m = "$env:windir\Temp\jdals-$id"; if (-not [IO.Directory]::Exists($m)) { throw 'Deze opdracht loopt niet meer.' }; $m }
+    function Alsecht([string]$p) { if ([int][IO.File]::GetAttributes($p) -band 0x400) { throw 'Onverwacht bestand.' }; $p }
+    function Alsproces([string]$m) { $q = [IO.Path]::GetFileName($m); Get-CimInstance Win32_Process -Filter "Name='powershell.exe' AND CommandLine LIKE '%$q%'" | Where-Object { [int]$_.ProcessId -ne $PID } }
+    function Alsweg([string]$m) { foreach ($i in 1..10) { try { if ([IO.Directory]::Exists($m)) { Weg $m }; return } catch { [Threading.Thread]::Sleep(200) } } }
+    function Alsmap([string]$id, [string]$sid) {
+        $sid = Sid $sid; if (-not @(Sessies | Where-Object { $_.sid -eq $sid }).Count) { throw 'Deze gebruiker is niet (meer) aangemeld op deze computer.' }
+        try { foreach ($x in (New-Object IO.DirectoryInfo "$env:windir\Temp").GetDirectories('jdals-*')) { if (([DateTime]::UtcNow - $x.CreationTimeUtc).TotalDays -gt 1) { Alsweg $x.FullName } } } catch { }
+        $ik = [Security.Principal.WindowsIdentity]::GetCurrent().User; $wie = New-Object Security.Principal.SecurityIdentifier $sid; $adm = New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'; $sys = New-Object Security.Principal.SecurityIdentifier 'S-1-5-18'
+        $s = New-Object Security.AccessControl.DirectorySecurity; $s.SetAccessRuleProtection($true, $false)
+        foreach ($x in $ik, $adm, $sys) { $s.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule $x, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')) }
+        $s.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule $wie, 'ReadAndExecute', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+        $m = "$env:windir\Temp\jdals-$id"; [void][IO.Directory]::CreateDirectory($m, $s)
+        foreach ($x in 'uit.txt', 'klaar.txt', 'loopt.txt') { [IO.File]::WriteAllBytes("$m\$x", [byte[]]@()); $a = [IO.File]::GetAccessControl("$m\$x"); $a.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule $wie, 'WriteData, AppendData, Read, Synchronize', 'Allow')); [IO.File]::SetAccessControl("$m\$x", $a) }
+        $m
+    }
+    function Alsloop([string]$m, [string]$sid, [string]$script) {
+        [IO.File]::WriteAllText("$m\start.ps1", "[IO.File]::WriteAllText('$m\loopt.txt', 'x')`r`n" + $script, (New-Object Text.UTF8Encoding $true)); $naam = 'Justdata ' + [IO.Path]::GetFileName($m)
+        $ds = New-Object -ComObject Schedule.Service; $ds.Connect(); $t = $ds.NewTask(0); $st = $t.Settings   # rechtstreeks: de PowerShell-module laden duurt op sommige computers een halve minuut
+        $st.DisallowStartIfOnBatteries = $false; $st.StopIfGoingOnBatteries = $false; $st.ExecutionTimeLimit = 'PT2H'; $st.Priority = 5; $t.Principal.UserId = $sid; $t.Principal.LogonType = 3; $t.Principal.RunLevel = 0
+        $a = $t.Actions.Create(0); $a.Path = "$env:windir\System32\WindowsPowerShell\v1.0\powershell.exe"; $a.Arguments = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$m\start.ps1`""
+        $map = $ds.GetFolder('\'); $k = $map.RegisterTaskDefinition($naam, $t, 6, $sid, $null, 3)
+        $b = $false; try { [void]$k.Run($null); foreach ($i in 1..500) { [Threading.Thread]::Sleep(50); if ((New-Object IO.FileInfo "$m\loopt.txt").Length -gt 0) { $b = $true; break } } }   # pas opruimen als de opdracht zelf meldt dat hij loopt; eerder weg = Windows start hem niet meer
+        finally { try { $map.DeleteTask($naam, 0) } catch { } }   # de gestarte opdracht loopt door; er blijft geen taak achter
+        if (-not $b) { throw 'Windows startte de opdracht niet bij deze gebruiker. Is de gebruiker nog aangemeld, of houdt de beveiliging van deze computer het tegen?' }
+    }
+    function Alstekst([string]$p) { $f = New-Object IO.FileStream (Alsecht $p), 'Open', 'Read', 'ReadWrite'; try { (New-Object IO.StreamReader $f, $utf).ReadToEnd() } finally { $f.Dispose() } }
     $r = @{}
     try {
         switch ([string]$o.a) {
@@ -472,6 +560,168 @@ public class JdSchijf1 {
                     foreach ($x in $deel) { if ($x.t.IsCompleted -and -not $x.t.IsFaulted -and $x.c.Connected) { $h[$x.x[0]].p += $x.x[1] }; try { $x.c.Close() } catch { } }
                 }
                 $r.l = @($h.Values); $r.n = $l.Count
+            }
+            # ---- v2.172: taakbeheer, opdrachten als de aangemelde gebruiker en een certificaat (PFX) bij een gebruiker
+            'sessies' { $r.l = @(Sessies) }
+            'taken' {
+                $g = [AppDomain]::CurrentDomain.GetData('jdTaak'); if (-not $g) { $g = [hashtable]::Synchronized(@{ wie = [hashtable]::Synchronized(@{}); oms = [hashtable]::Synchronized(@{}) }); [AppDomain]::CurrentDomain.SetData('jdTaak', $g) }
+                Wts; $wie = [JdWts]::Wie(); $l = New-Object System.Collections.ArrayList
+                foreach ($p in @(Get-CimInstance Win32_Process)) {
+                    $s = 0L; if ($p.CreationDate) { $s = [long]($p.CreationDate.ToUniversalTime() - [DateTime]'1970-01-01').TotalMilliseconds }
+                    $w = ''; if ($wie.ContainsKey([int]$p.ProcessId)) { $w = $wie[[int]$p.ProcessId] }
+                    if ($w) { if (-not $g.wie.ContainsKey($w)) { $n = $w; try { $n = (New-Object Security.Principal.SecurityIdentifier $w).Translate([Security.Principal.NTAccount]).Value } catch { }; $g.wie[$w] = $n }; $w = $g.wie[$w] }
+                    $pad = "$($p.ExecutablePath)"
+                    if ($pad -and -not $g.oms.ContainsKey($pad)) { $d = @('', ''); try { $v = [Diagnostics.FileVersionInfo]::GetVersionInfo($pad); $d = @("$($v.FileDescription)".Trim(), "$($v.CompanyName)".Trim()) } catch { }; $g.oms[$pad] = $d }
+                    $d = if ($pad) { $g.oms[$pad] } else { @('', '') }; $cl = "$($p.CommandLine)"; if ($cl.Length -gt 1500) { $cl = $cl.Substring(0, 1500) + ' ...' }
+                    [void]$l.Add(@{ i = [int]$p.ProcessId; o = [int]$p.ParentProcessId; n = "$($p.Name)"; d = $d[0]; b = $d[1]; u = $w; z = [int]$p.SessionId; m = [long]$p.WorkingSetSize; c = [long](($p.KernelModeTime + $p.UserModeTime) / 10000); t = [int]$p.ThreadCount
+                            h = [int]$p.HandleCount; io = [long]($p.ReadTransferCount + $p.WriteTransferCount); s = $s; p = $pad; k = $cl; pr = [int]$p.Priority })
+                }
+                $r.l = @($l); $r.nu = [long]([DateTime]::UtcNow - [DateTime]'1970-01-01').TotalMilliseconds; $r.zelf = $PID
+                $os = Get-CimInstance Win32_OperatingSystem; $x = @{ mt = [long]$os.TotalVisibleMemorySize * 1024; mv = [long]$os.FreePhysicalMemory * 1024; ct = [long]$os.TotalVirtualMemorySize * 1024; cv = [long]$os.FreeVirtualMemory * 1024; aan = [long]((Get-Date) - $os.LastBootUpTime).TotalSeconds; kern = [Environment]::ProcessorCount; cpu = -1 }
+                try { $x.cpu = [int](Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'").PercentProcessorTime } catch { }
+                try { $x.schijf = @(Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk | Where-Object { $_.Name -ne '_Total' } | ForEach-Object { @{ n = "$($_.Name)"; a = [Math]::Max(0, 100 - [int]$_.PercentIdleTime); l = [long]$_.DiskReadBytesPersec; s = [long]$_.DiskWriteBytesPersec; w = [int]$_.CurrentDiskQueueLength } }) } catch { }
+                try { $x.net = @(Get-CimInstance Win32_PerfFormattedData_Tcpip_NetworkInterface | Where-Object { $_.CurrentBandwidth -gt 0 -and ($_.BytesReceivedPersec + $_.BytesSentPersec) -gt 0 } | ForEach-Object { @{ n = "$($_.Name)"; o = [long]$_.BytesReceivedPersec; v = [long]$_.BytesSentPersec; b = [long]$_.CurrentBandwidth } }) } catch { }
+                if (-not $g.pc) { $c = @(Get-CimInstance Win32_Processor)[0]; $g.pc = "$($c.Name)".Trim() }
+                $x.naam = $g.pc; $r.pc = $x
+            }
+            'taakeind' {   # s = starttijd: is het nummer intussen van een ander programma, dan niets doen
+                $alle = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, CreationDate); $doel = @($alle | Where-Object { [int]$_.ProcessId -eq [int]$o.p })[0]
+                if (-not $doel) { throw 'Dit programma is al gestopt.' }
+                if ([Math]::Abs([long]($doel.CreationDate.ToUniversalTime() - [DateTime]'1970-01-01').TotalMilliseconds - [long]$o.s) -gt 5) { throw 'Dit programma is al gestopt. Vernieuw de lijst.' }
+                $weg = New-Object System.Collections.ArrayList; [void]$weg.Add($doel)
+                if ($o.boom) { for ($i = 0; $i -lt $weg.Count; $i++) { $q = $weg[$i]; foreach ($x in $alle) { if ($x.ParentProcessId -eq $q.ProcessId -and $x.CreationDate -ge $q.CreationDate -and -not $weg.Contains($x)) { [void]$weg.Add($x) } } } }
+                foreach ($x in $weg) { Taakvast $x }
+                $n = 0; $f = @()
+                foreach ($x in $weg) { try { $p = [Diagnostics.Process]::GetProcessById([int]$x.ProcessId); $p.Kill(); [void]$p.WaitForExit(5000); $n++ } catch [ArgumentException] { $n++ } catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; $f += "$($x.Name): $($e.Message)" } }
+                if (-not $n) { throw "Stoppen lukte niet: $($f[0])" }
+                $r.n = $n; $r.f = @($f); $r.naam = "$($doel.Name)"
+            }
+            'taakprio' {
+                $p = [Diagnostics.Process]::GetProcessById([int]$o.p); if ([Math]::Abs([long]($p.StartTime.ToUniversalTime() - [DateTime]'1970-01-01').TotalMilliseconds - [long]$o.s) -gt 5) { throw 'Dit programma is al gestopt. Vernieuw de lijst.' }
+                if ("$($o.naam)" -notin 'Idle', 'BelowNormal', 'Normal', 'AboveNormal', 'High') { throw 'Onbekende prioriteit.' }
+                $p.PriorityClass = "$($o.naam)"; $p.Refresh(); $r.pr = [int]$p.BasePriority
+            }
+            'sessiedoe' {
+                Wts; $z = [int]$o.p; $s = @(Sessies | Where-Object { $_.z -eq $z })[0]; if (-not $s) { throw 'Deze gebruiker is niet meer aangemeld.' }
+                switch ("$($o.naam)") {
+                    'bericht' { [JdWts]::Bericht($z, 'Bericht van de helpdesk', "$($o.q)") }
+                    'verbreek' { [JdWts]::Verbreek($z) }
+                    'afmelden' { [JdWts]::Afmelden($z) }
+                    default { throw 'Onbekende actie.' }
+                }
+                $r.u = $s.u
+            }
+            'opstart' { $r.l = @(Opstart) }
+            'opstartzet' {
+                $x = @(Opstart | Where-Object { $_.id -eq "$($o.p)" })[0]; if (-not $x) { throw 'Dit programma staat niet meer in de lijst.' }
+                $b = [Microsoft.Win32.RegistryKey]::OpenBaseKey($(if ($x.sid) { 'Users' } else { 'LocalMachine' }), 'Registry64'); $pad = $(if ($x.sid) { "$($x.sid)\" } else { '' }) + "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\$($x.g)"
+                $k = $b.CreateSubKey($pad); $w = New-Object byte[] 12
+                if ($o.aan) { $w[0] = 2 } else { $w[0] = 3; [BitConverter]::GetBytes([DateTime]::UtcNow.ToFileTimeUtc()).CopyTo($w, 4) }
+                try { $k.SetValue($x.n, $w, 'Binary') } finally { $k.Close(); $b.Close() }
+                $x.aan = [bool]$o.aan; $r.x = $x
+            }
+            'alsstart' {
+                $id = [Guid]::NewGuid().ToString('N'); $m = Alsmap $id $o.sid
+                try {
+                    [IO.File]::WriteAllText("$m\opdracht.txt", "$($o.x)", $utf); [IO.File]::WriteAllText("$m\map.txt", "$($o.cwd)", $utf)
+                    Alsloop $m $o.sid ('$soort = ''' + $(if ($o.shell -eq 'cmd') { 'cmd' } else { 'ps' }) + "'`r`n" + @'
+$u = New-Object Text.UTF8Encoding $false; $ErrorActionPreference = 'Continue'; $ProgressPreference = 'SilentlyContinue'; $m = $PSScriptRoot
+try { [Console]::OutputEncoding = $u } catch { }; $OutputEncoding = $u
+$fs = New-Object IO.FileStream ("$m\uit.txt"), 'Open', 'Write', 'ReadWrite'; $script:jdw = New-Object IO.StreamWriter $fs, $u; $script:jdw.AutoFlush = $true; $script:jdn = 0
+function JdUit([string]$t) { if ($script:jdn -gt 4000000) { return }; $script:jdn += $t.Length + 2; $script:jdw.WriteLine($t); if ($script:jdn -gt 4000000) { $script:jdw.WriteLine('[De rest van de uitvoer is weggelaten: te veel tekst.]') } }
+$t = [IO.File]::ReadAllText("$m\opdracht.txt"); $d = [IO.File]::ReadAllText("$m\map.txt"); $code = 0
+if (-not $d -or -not (Test-Path -LiteralPath $d)) { $d = $env:USERPROFILE }; try { Set-Location -LiteralPath $d } catch { }
+try {
+    if ($soort -eq 'ps') { $LASTEXITCODE = 0; . ([ScriptBlock]::Create($t)) *>&1 | Out-String -Stream -Width 180 | ForEach-Object { JdUit $_ }; $code = [int]$LASTEXITCODE }
+    else {
+        foreach ($r in ($t -split "`r?`n")) {
+            if (-not $r.Trim()) { continue }
+            $q = $r; if ($r -match '^\s*(cd|chdir|pushd|popd)\b|^\s*(cd|chdir)[\\./]|^\s*[a-z]:\s*$') { $q = "$r&& call echo JD-MAP:%^cd%" }
+            $i = New-Object Diagnostics.ProcessStartInfo "$env:SystemRoot\System32\cmd.exe", "/d /s /c `"$q`""
+            $i.UseShellExecute = $false; $i.CreateNoWindow = $false; $i.RedirectStandardOutput = $true; $i.RedirectStandardError = $true; $i.RedirectStandardInput = $true; $i.StandardOutputEncoding = $u; $i.StandardErrorEncoding = $u; $i.WorkingDirectory = (Get-Location -PSProvider FileSystem).ProviderPath
+            $p = [Diagnostics.Process]::Start($i); $p.StandardInput.Close(); $a = $p.StandardOutput.ReadLineAsync(); $b = $p.StandardError.ReadLineAsync()
+            while ($a -or $b) {
+                $druk = $false
+                if ($a -and $a.IsCompleted) { $druk = $true; if ($null -eq $a.Result) { $a = $null } else { if ($a.Result -match '^JD-MAP:(.+)$') { try { Set-Location -LiteralPath $matches[1].Trim() } catch { } } else { JdUit $a.Result }; $a = $p.StandardOutput.ReadLineAsync() } }
+                if ($b -and $b.IsCompleted) { $druk = $true; if ($null -eq $b.Result) { $b = $null } else { JdUit $b.Result; $b = $p.StandardError.ReadLineAsync() } }
+                if (-not $druk) { if ($p.HasExited) { $na++; if ($na -gt 60) { break } } else { $na = 0 }; Start-Sleep -Milliseconds 25 }
+            }
+            if ($p.HasExited) { $code = $p.ExitCode }
+        }
+    }
+} catch { JdUit "$($_.Exception.Message)"; $code = 1 }
+finally { $script:jdw.Dispose(); $d = ''; try { $d = (Get-Location -PSProvider FileSystem).ProviderPath } catch { }; $k = New-Object IO.FileStream ("$m\klaar.txt"), 'Open', 'Write', 'ReadWrite'; $b = $u.GetBytes("$code`t$d`t."); $k.Write($b, 0, $b.Length); $k.Dispose() }
+'@)
+                } catch { Alsweg $m; throw }
+                $r.id = $id
+            }
+            'alslees' {
+                $m = Alspad $o.p; $tot = [DateTime]::UtcNow.AddMilliseconds(1500); $van = [long]$o.van; $klaar = $false; $x = ''; $k = @()
+                while ($true) {
+                    $k = @((Alstekst "$m\klaar.txt") -split "`t"); $klaar = $k.Count -ge 3
+                    $fs = New-Object IO.FileStream (Alsecht "$m\uit.txt"), 'Open', 'Read', 'ReadWrite'
+                    try { $n = [int][Math]::Min(400000, $fs.Length - $van); if ($n -gt 0) { $b = New-Object byte[] $n; [void]$fs.Seek($van, 'Begin'); $n = $fs.Read($b, 0, $n); $e = [Array]::LastIndexOf($b, [byte]10, $n - 1) + 1; if (-not $e -and ($klaar -or $n -ge 400000)) { $e = $n }; if ($e) { $x = $utf.GetString($b, 0, $e); $van += $e } }; $rest = $fs.Length - $van } finally { $fs.Dispose() }
+                    if ($x -or $klaar -or [DateTime]::UtcNow -gt $tot) { break }; [Threading.Thread]::Sleep(60)
+                }
+                if (-not $klaar -and -not $x -and ([DateTime]::UtcNow - [IO.Directory]::GetCreationTimeUtc($m)).TotalSeconds -gt 20 -and -not @(Alsproces $m).Count -and (Alstekst "$m\klaar.txt").Length -lt 3) {
+                    $klaar = $true; $k = @('-1', '', '.'); $rest = 0; $r.weg = $true   # afgesloten van buiten, of nooit gestart
+                    $r.start = [bool]((New-Object IO.FileInfo "$m\uit.txt").LastWriteTimeUtc -gt [IO.Directory]::GetCreationTimeUtc($m).AddMilliseconds(500))
+                }
+                $r.x = $x; $r.van = $van; $r.klaar = ($klaar -and $rest -le 0); if ($r.klaar) { $r.code = [int]$k[0]; $r.cwd = "$($k[1])"; Alsweg $m }
+            }
+            'alsstop' {
+                $m = Alspad $o.p; $rij = New-Object System.Collections.Queue; $alle = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, CreationDate)
+                foreach ($x in @(Alsproces $m)) { $rij.Enqueue($x) }
+                while ($rij.Count) { $x = $rij.Dequeue(); foreach ($y in $alle) { if ($y.ParentProcessId -eq $x.ProcessId -and $y.CreationDate -ge $x.CreationDate) { $rij.Enqueue($y) } }; try { [Diagnostics.Process]::GetProcessById([int]$x.ProcessId).Kill() } catch { } }
+                Alsweg $m
+            }
+            'pfx' {   # certificaat en wachtwoord gaan via een pijp die alleen deze gebruiker kan openen; ze komen nooit op de schijf
+                $id = [Guid]::NewGuid().ToString('N'); $m = Alsmap $id $o.sid; $pijp = $null
+                try {
+                    Add-Type -AssemblyName System.Core
+                    $ps = New-Object IO.Pipes.PipeSecurity
+                    $ps.AddAccessRule((New-Object IO.Pipes.PipeAccessRule ([Security.Principal.WindowsIdentity]::GetCurrent().User), 'FullControl', 'Allow'))
+                    if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ne "$($o.sid)") { $ps.AddAccessRule((New-Object IO.Pipes.PipeAccessRule (New-Object Security.Principal.SecurityIdentifier "$($o.sid)"), 'ReadWrite', 'Allow')) }
+                    $ps.AddAccessRule((New-Object IO.Pipes.PipeAccessRule (New-Object Security.Principal.SecurityIdentifier 'S-1-5-2'), 'FullControl', 'Deny'))
+                    $pijp = New-Object IO.Pipes.NamedPipeServerStream "jd$id", 'InOut', 1, 'Byte', 'Asynchronous', 0, 0, $ps
+                    $wacht = $pijp.BeginWaitForConnection($null, $null)
+                    Alsloop $m $o.sid ("`$naam = 'jd$id'`r`n" + @'
+$u = New-Object Text.UTF8Encoding $false; $uit = @{ ok = $false; fout = '' }
+Add-Type -AssemblyName System.Core
+$p = New-Object IO.Pipes.NamedPipeClientStream '.', $naam, 'InOut'; $p.Connect(20000)
+$in = New-Object IO.StreamReader $p, $u; $w = New-Object IO.StreamWriter $p, $u
+try {
+    $o = ConvertFrom-Json $in.ReadLine(); $vl = 17; if ($o.exp) { $vl = 21 }; $c = $null; $fout = ''
+    foreach ($x in @($o.l)) { try { $c = New-Object Security.Cryptography.X509Certificates.X509Certificate2Collection; $c.Import([Convert]::FromBase64String($x.d), $x.w, $vl); $fout = ''; break } catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; $fout = $e.Message; $c = $null } }
+    if (-not $c) { throw $fout }
+    $my = New-Object Security.Cryptography.X509Certificates.X509Store 'My', 'CurrentUser'; $my.Open('ReadWrite'); $ca = New-Object Security.Cryptography.X509Certificates.X509Store 'CertificateAuthority', 'CurrentUser'; $ca.Open('ReadWrite')
+    $l = @(); $wortel = @()
+    foreach ($x in $c) { if ($x.HasPrivateKey) { $my.Add($x); $l += $x.Thumbprint } elseif ($x.Subject -eq $x.Issuer) { $wortel += [Convert]::ToBase64String($x.RawData) } else { $ca.Add($x) } }
+    $my.Close(); $ca.Close(); $my.Open('ReadOnly'); $goed = @($my.Certificates | Where-Object { $l -contains $_.Thumbprint -and $_.HasPrivateKey } | ForEach-Object { $_.Thumbprint }); $my.Close()
+    if (-not $l.Count) { throw 'In dit bestand zit geen certificaat met een persoonlijke sleutel.' }
+    if ($goed.Count -lt $l.Count) { throw 'Windows bewaarde het certificaat, maar zonder de persoonlijke sleutel.' }
+    $uit.ok = $true; $uit.l = $goed; $uit.wortel = $wortel
+} catch { $uit.fout = "$($_.Exception.Message)" }
+$w.WriteLine((ConvertTo-Json $uit -Compress -Depth 4)); $w.Flush(); $p.WaitForPipeDrain(); $p.Dispose()
+'@)
+                    if (-not $wacht.AsyncWaitHandle.WaitOne(30000)) { throw 'De computer van de gebruiker reageerde niet. Is de gebruiker nog aangemeld?' }
+                    $pijp.EndWaitForConnection($wacht)
+                    $b = $utf.GetBytes((ConvertTo-Json @{ exp = [bool]$o.exp; l = @($o.l) } -Compress -Depth 4) + "`n"); if (-not $pijp.WriteAsync($b, 0, $b.Length).Wait(20000)) { throw 'De computer van de gebruiker reageerde niet.' }; [Array]::Clear($b, 0, $b.Length)
+                    $lees = (New-Object IO.StreamReader $pijp, $utf).ReadLineAsync(); if (-not $lees.Wait(60000) -or -not $lees.Result) { throw 'De computer van de gebruiker gaf geen antwoord.' }
+                    $a = ConvertFrom-Json $lees.Result; if (-not $a.ok) { throw "$($a.fout)" }
+                    $r.l = @($a.l | ForEach-Object { "$_" }); $r.wortel = @(); $st = New-Object Security.Cryptography.X509Certificates.X509Store 'Root', 'LocalMachine'
+                    foreach ($x in @($a.wortel | Where-Object { $_ })) {
+                        $c = New-Object Security.Cryptography.X509Certificates.X509Certificate2 (, [Convert]::FromBase64String($x))
+                        $st.Open('ReadOnly'); $er = @($st.Certificates.Find('FindByThumbprint', $c.Thumbprint, $false)).Count -gt 0; $st.Close()
+                        if (-not $er -and $o.wortel -and @($o.wortels) -contains $c.Thumbprint) { $st.Open('ReadWrite'); $st.Add($c); $st.Close(); $er = $true }
+                        $r.wortel += @{ n = $c.GetNameInfo('SimpleName', $false); er = $er }
+                    }
+                } finally { if ($pijp) { $pijp.Dispose() }; Alsweg $m }
+            }
+            'certs' {
+                $pr = Get-CimInstance Win32_UserProfile -Filter "SID='$(Sid $o.sid)'"; if (-not $pr) { throw 'Deze gebruiker heeft hier geen profiel.' }
+                $d = New-Object IO.DirectoryInfo (Join-Path $pr.LocalPath 'AppData\Roaming\Microsoft\SystemCertificates\My\Certificates')
+                $r.l = @(if ($d.Exists) { foreach ($f in $d.GetFiles()) { if ($f.Length -gt 200000 -or ([int]$f.Attributes -band 0x400)) { continue }; try { $c = New-Object Security.Cryptography.X509Certificates.X509Certificate2 (, [IO.File]::ReadAllBytes($f.FullName)); @{ t = $c.Thumbprint; n = $c.GetNameInfo('SimpleName', $false); u = $c.GetNameInfo('SimpleName', $true); tot = $c.NotAfter.ToString('yyyy-MM-dd'); van = $c.NotBefore.ToString('yyyy-MM-dd'); v = "$($c.FriendlyName)" } } catch { } } })
             }
             'bestaat' { $r.l = @(@($o.l) | Where-Object { Bestaat (Pad $_) }) }
             default { throw 'Onbekende actie.' }

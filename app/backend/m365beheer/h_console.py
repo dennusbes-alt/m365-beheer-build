@@ -330,7 +330,7 @@ def _verslag(s: dict, reden: str) -> None:
     regels = [f"Console geopend door {s['wie']} op {s['device']}" + (f" ({s['info'].get('host')}, als {s['info'].get('user')})" if s.get('info') else ''),
               f"{datetime.fromtimestamp(s['begin']):%d-%m-%Y} {tijd(s['begin'])} tot {tijd(s['einde'])}. Einde: {reden}.", '',
               'Uitgevoerde opdrachten en bestandsacties:' if s['opdrachten'] else 'Er zijn geen opdrachten uitgevoerd.']
-    regels += [f"- {tijd(t)} {({'cmd': 'CMD', 'best': 'Bestanden'}).get(sh, 'PowerShell')}: {x if sh == 'best' else zonder_geheimen(x)}" for t, sh, x in s['opdrachten']]
+    regels += [f"- {tijd(t)} {({'cmd': 'CMD', 'best': 'Bestanden', 'gcmd': 'CMD', 'gps': 'PowerShell'}).get(sh, 'PowerShell')}: {x if sh == 'best' else zonder_geheimen(x)}" for t, sh, x in s['opdrachten']]
     try:
         at = A._at()
         vis = _intern(at)

@@ -1,7 +1,7 @@
 // Justdata console (v2.81): interactieve PowerShell en CMD (als SYSTEM) op een computer, in een venster van de app. De app praat versleuteld
 // met het Datto-component op de computer (backend h_console). Venster dicht = sessie op de computer stopt.
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
-import { ClipboardCopy, Cog, Database, Eraser, FolderOpen, ListTree, MonitorPlay, OctagonX, Search, ShieldCheck, SquareTerminal, Terminal, X, Network, PieChart } from 'lucide-react';
+import { Activity, ClipboardCopy, Cog, Database, Eraser, FolderOpen, ListTree, MonitorPlay, OctagonX, Search, ShieldCheck, SquareTerminal, Terminal, UserRound, X, Network, PieChart } from 'lucide-react';
 import { act, api } from './api.js';
 import { toast } from './overlays.jsx';
 import { Btn } from './ui.jsx';
@@ -14,6 +14,8 @@ const Register = lazy(() => import('./Register.jsx'));
 const Logboeken = lazy(() => import('./Logboeken.jsx'));
 const Schijfruimte = lazy(() => import('./Schijfruimte.jsx'));
 const Netwerkscan = lazy(() => import('./Netwerkscan.jsx'));
+const Taakbeheer = lazy(() => import('./Taakbeheer.jsx'));
+const AlsGebruiker = lazy(() => import('./AlsGebruiker.jsx'));
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\x07/g;   // eslint-disable-line no-control-regex
 // Uitvoer achter elkaar: losse \r (voortgang) overschrijft de regel, \b wist een teken
 function plak(oud, x) {
@@ -28,12 +30,15 @@ export default function ConsoleVenster({ uid, name, shell: shell0, ticket, onClo
   const [id, setId] = useState(null);
   const [fout, setFout] = useState('');
   const [st, setSt] = useState({ state: 'start', info: {} });
-  const [shell, setShell] = useState(['cmd', 'best', 'rdp', 'svc', 'reg', 'evt', 'ruimte', 'net'].includes(shell0) ? shell0 : 'ps');
+  const [shell, setShell] = useState(['cmd', 'best', 'rdp', 'svc', 'reg', 'evt', 'ruimte', 'net', 'taak', 'als'].includes(shell0) ? shell0 : 'ps');
   const [svc, setSvc] = useState(shell0 === 'svc');   // services en register: net als de verkenner na openen blijven bestaan
   const [reg, setReg] = useState(shell0 === 'reg');
   const [evt, setEvt] = useState(shell0 === 'evt');
   const [ruimte, setRuimte] = useState(shell0 === 'ruimte');
   const [net, setNet] = useState(shell0 === 'net');
+  const [taak, setTaak] = useState(shell0 === 'taak');
+  const [als, setAls] = useState(shell0 === 'als');
+  const [alsKeuze, setAlsKeuze] = useState(null);   // gebruiker en soort, gekozen in Taakbeheer
   const [naar, setNaar] = useState(null);   // map (en bestand) uit Schijfruimte openen in Bestanden
   const [rdp, setRdp] = useState(shell0 === 'rdp');
   const [best, setBest] = useState(shell0 === 'best');   // verkenner geopend: blijft daarna bestaan, ook als je naar PowerShell gaat
@@ -95,6 +100,8 @@ export default function ConsoleVenster({ uid, name, shell: shell0, ticket, onClo
     if (shell === 'evt') setEvt(true);
     if (shell === 'ruimte') setRuimte(true);
     if (shell === 'net') setNet(true);
+    if (shell === 'taak') setTaak(true);
+    if (shell === 'als') setAls(true);
     if (open) inv.current?.focus();
   }, [open, shell]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (volg.current && scherm.current) scherm.current.scrollTop = scherm.current.scrollHeight; }, [t, shell, regel, prompt, bezig]);
@@ -123,7 +130,7 @@ export default function ConsoleVenster({ uid, name, shell: shell0, ticket, onClo
       e.preventDefault(); p[shell] += 1; if (p[shell] >= g.length) { p[shell] = -1; setRegel(p.concept); } else setRegel(g[p[shell]]);
     } else if (e.key === 'Tab') { e.preventDefault(); const i = inv.current.selectionStart; setRegel(regel.slice(0, i) + '    ' + regel.slice(inv.current.selectionEnd)); }
   };
-  const bestanden = ['best', 'rdp', 'svc', 'reg', 'evt', 'ruimte', 'net'].includes(shell);
+  const bestanden = ['best', 'rdp', 'svc', 'reg', 'evt', 'ruimte', 'net', 'taak', 'als'].includes(shell);
   const tekst = t[shell] || '';
   const treffers = zoek && zoek.length > 1 ? tekst.toLowerCase().split(zoek.toLowerCase()).length - 1 : 0;
   const delen = () => { if (!zoek || zoek.length < 2 || !treffers) return tekst; const u = []; const l = tekst.toLowerCase(); const z = zoek.toLowerCase(); let i = 0; let n = l.indexOf(z); while (n >= 0 && u.length < 2000) { u.push(tekst.slice(i, n), <mark key={n}>{tekst.slice(n, n + z.length)}</mark>); i = n + z.length; n = l.indexOf(z, i); } u.push(tekst.slice(i)); return u; };
@@ -142,6 +149,8 @@ export default function ConsoleVenster({ uid, name, shell: shell0, ticket, onClo
       <div className="con-tabs">
         <button type="button" className={shell === 'ps' ? 'on' : ''} onClick={() => setShell('ps')}><Terminal size={14} /> PowerShell{bezig ? <i className="con-loopt" /> : null}</button>
         <button type="button" className={shell === 'cmd' ? 'on' : ''} onClick={() => setShell('cmd')}><SquareTerminal size={14} /> CMD</button>
+        <button type="button" className={shell === 'als' ? 'on licht' : ''} onClick={() => setShell('als')} title="Opdrachten en certificaten als de aangemelde gebruiker"><UserRound size={14} /> Als gebruiker</button>
+        <button type="button" className={shell === 'taak' ? 'on licht' : ''} onClick={() => setShell('taak')}><Activity size={14} /> Taakbeheer</button>
         <button type="button" className={shell === 'best' ? 'on licht' : ''} onClick={() => setShell('best')}><FolderOpen size={14} /> Bestanden</button>
         <button type="button" className={shell === 'rdp' ? 'on licht' : ''} onClick={() => setShell('rdp')}><MonitorPlay size={14} /> Extern bureaublad</button>
         <button type="button" className={shell === 'svc' ? 'on licht' : ''} onClick={() => setShell('svc')}><Cog size={14} /> Services</button>
@@ -164,6 +173,8 @@ export default function ConsoleVenster({ uid, name, shell: shell0, ticket, onClo
       {evt && open && <div className="con-best" style={shell === 'evt' ? undefined : { display: 'none' }}><Suspense fallback={null}><Logboeken id={id} aan={shell === 'evt'} computer={st.info.host || name} /></Suspense></div>}
       {ruimte && open && <div className="con-best" style={shell === 'ruimte' ? undefined : { display: 'none' }}><Suspense fallback={null}><Schijfruimte id={id} aan={shell === 'ruimte'} computer={st.info.host || name} openMap={(p, n) => { setNaar({ p, n }); setShell('best'); }} /></Suspense></div>}
       {net && open && <div className="con-best" style={shell === 'net' ? undefined : { display: 'none' }}><Suspense fallback={null}><Netwerkscan id={id} aan={shell === 'net'} computer={st.info.host || name} /></Suspense></div>}
+      {taak && open && <div className="con-best" style={shell === 'taak' ? undefined : { display: 'none' }}><Suspense fallback={null}><Taakbeheer id={id} aan={shell === 'taak'} computer={st.info.host || name} openMap={(p, n) => { setNaar({ p, n }); setShell('best'); }} alsGebruiker={(sid, soort) => { setAlsKeuze({ sid, soort }); setShell('als'); }} /></Suspense></div>}
+      {als && open && <div className="con-best" style={shell === 'als' ? undefined : { display: 'none' }}><Suspense fallback={null}><AlsGebruiker id={id} aan={shell === 'als'} computer={st.info.host || name} keuze={alsKeuze} /></Suspense></div>}
       <div className="con-scherm" style={bestanden && open ? { display: 'none' } : undefined} ref={scherm} onScroll={(e) => { const el = e.currentTarget; volg.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}
         onMouseUp={() => { if (!window.getSelection().toString()) inv.current?.focus(); }}>
         {!open && st.state !== 'klaar' && <div className="con-wacht"><span className="spin" /><b>Wachten tot {name} zich meldt</b><span>Datto start het component op de computer. Hoe snel dat gaat bepaalt Datto ({mm}). Is de computer offline of bezig met een andere job, dan duurt het langer.</span></div>}
@@ -173,6 +184,6 @@ export default function ConsoleVenster({ uid, name, shell: shell0, ticket, onClo
             onChange={(e) => setRegel(e.target.value)} onKeyDown={toets} />}</span>}</pre>
         {fout && <div className="con-fout">{fout}</div>}
       </div>
-      <div className="con-voet">{bestanden ? shell === 'ruimte' ? 'Meten is alleen lezen. Opruimen doe je via Openen, in Bestanden. Welke schijf je bekeek komt als interne notitie op het ticket.' : shell === 'net' ? 'De scan kijkt alleen in het netwerk van de klant en verandert niets. Het bereik en het aantal apparaten komen als interne notitie op het ticket.' : shell === 'evt' ? 'Logboeken zijn alleen lezen (als SYSTEM, dus ook Beveiliging). Welke logboeken je bekeek komt als interne notitie op het ticket.' : shell === 'svc' || shell === 'reg' ? 'Wat je aan services of in het register wijzigt (met de oude waarde) komt als interne notitie op het ticket. Werkt als SYSTEM.' : 'Wat je uploadt, downloadt, bekijkt of wijzigt, en een extern bureaublad, komt als interne notitie op het ticket. De verkenner werkt als SYSTEM.' : <>Opdrachten komen als interne notitie op het ticket. Herkende wachtwoorden worden weggelaten, maar dat is niet waterdicht: typ liever geen wachtwoorden in een opdracht.</>}</div>
+      <div className="con-voet">{bestanden ? shell === 'taak' ? 'Wat je stopt, wijzigt of afmeldt komt als interne notitie op het ticket. Onderdelen die Windows of deze verbinding nodig hebben, zijn beschermd.' : shell === 'als' ? 'Opdrachten, en welk certificaat je bij wie zet, komen als interne notitie op het ticket. Het wachtwoord van een certificaat nooit.' : shell === 'ruimte' ? 'Meten is alleen lezen. Opruimen doe je via Openen, in Bestanden. Welke schijf je bekeek komt als interne notitie op het ticket.' : shell === 'net' ? 'De scan kijkt alleen in het netwerk van de klant en verandert niets. Het bereik en het aantal apparaten komen als interne notitie op het ticket.' : shell === 'evt' ? 'Logboeken zijn alleen lezen (als SYSTEM, dus ook Beveiliging). Welke logboeken je bekeek komt als interne notitie op het ticket.' : shell === 'svc' || shell === 'reg' ? 'Wat je aan services of in het register wijzigt (met de oude waarde) komt als interne notitie op het ticket. Werkt als SYSTEM.' : 'Wat je uploadt, downloadt, bekijkt of wijzigt, en een extern bureaublad, komt als interne notitie op het ticket. De verkenner werkt als SYSTEM.' : <>Opdrachten komen als interne notitie op het ticket. Herkende wachtwoorden worden weggelaten, maar dat is niet waterdicht: typ liever geen wachtwoorden in een opdracht.</>}</div>
     </div>);
 }
