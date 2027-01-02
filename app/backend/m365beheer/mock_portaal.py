@@ -165,6 +165,28 @@ def zet(RAW: dict) -> Nep:
     P._registreren = lambda adres, door: (P._stap('Browser geopend: log in als beheerder van Justdata.'), time.sleep(1), P._stap('Ingelogd. De registratie wordt gemaakt.'), time.sleep(1),
                                           nep.vraag('instel', door, v={'client': '66666666-7777-8888-9999-000000000000'}), P._stap('Klaar. Klanten kunnen nu inloggen met Microsoft.'))
     P.bijwerken = lambda c, k: (time.sleep(1.5), nep.vraag('gegevens.zet', bedrijf=k['id'], delen={}, klaar=1), [])[2]
+    class NepGraph:   # Microsoft 365 van de testklant: het portaal is er nog niet toegestaan
+        sp, toe = [], []
+
+        def all(self, pad):
+            if pad.startswith('/servicePrincipals') and P_GRAPH in pad:
+                return [{'id': 'graph'}]
+            return [dict(x) for x in (self.sp if pad.startswith('/servicePrincipals') else self.toe)]
+
+        def post(self, pad, body):
+            (self.sp if pad == '/servicePrincipals' else self.toe).append({'id': 'x1', **body})
+            return {'id': 'x1'}
+    from .h_appinrichting import GRAPH_ID as P_GRAPH
+    nepg = NepGraph()
+    echt = P._ms_client
+
+    def ms_client(c, b):
+        oud, D._tenant = D._tenant, lambda *a: type('T', (), {'g': nepg})()
+        try:
+            return echt(c, b)
+        finally:
+            D._tenant = oud
+    P._ms_client = ms_client
     D.voorstel = lambda at: {
         'status': [{'id': str(i), 'label': n, 'groep': D._groep(n, i == 5)} for i, n in ((1, 'New'), (8, 'In Progress'), (7, 'Waiting Customer'), (12, 'Waiting Vendor'), (13, 'Waiting Colleague'), (15, 'Planned'), (20, 'Ready to Invoice'), (5, 'Complete'))],
         'project': [{'id': str(i), 'label': n, 'groep': D._groep(n, i == 5, True)} for i, n in ((1, 'New'), (2, 'In Progress'), (4, 'Waiting Customer'), (0, 'Inactive'), (5, 'Complete'))],

@@ -4,7 +4,9 @@
 .po-mu { color: var(--mu) }
 .po-rood { color: #b3261e }
 .po-uitleg { margin: 0 0 12px; color: var(--mu); max-width: 90ch }
+.portaal th, .portaal td { overflow-wrap: break-word }
 .po-acties { display: flex; gap: 6px; justify-content: flex-end; align-items: center }
+@media (max-width: 1350px) { .po-acties { flex-wrap: wrap } }
 .po-twee { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 4px 20px; align-items: start }
 .po-twee.boven { gap: 4px 32px }
 .po-twee input, .po-twee select, .po-stap-in > input, .po-stap-in > textarea, .modal .po-twee ~ input { width: 100% }

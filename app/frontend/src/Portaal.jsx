@@ -139,7 +139,7 @@ function Mensen({ k, st, laad }) {
   const gekozen = k.gebruikers.filter((g) => kies.includes(g.id));
   const klaar = (r) => { if (r?.fouten?.length) toast(r.fouten.join(' '), 'e'); setKies([]); return laad(); };
   const bewaar = async (gs, x) => { const r = await act('po.gebruiker', { companyId: k.id, items: gs.map((g) => ({ ...g, ...x })) }); if (r) klaar(r); };
-  const uitnodigen = async (gs) => { const r = await openModal((close) => <Uitnodigen gs={gs} st={st} close={close} />, { wide: true }); if (r) klaar(r); };
+  const uitnodigen = async (gs) => { const r = await openModal((close) => <Uitnodigen k={k} gs={gs} st={st} close={close} />, { wide: true }); if (r) klaar(r); };
   const toevoegen = async () => {
     const r = await openModal((close) => <Toevoegen k={k} st={st} close={close} />, { wide: true });
     if (!r) return;
@@ -256,7 +256,8 @@ function Bewerken({ k, g, st, close }) {
     </>);
 }
 
-function Uitnodigen({ gs, st, close }) {
+function Uitnodigen({ k, gs, st, close }) {
+  const [ms, toestaan] = useMs(k, !!(st.server?.microsoft && k.tid));
   const [tekst, setTekst] = useState('');
   const al = gs.filter((g) => g.ms || g.ww);
   const stuur = async (proef) => {
@@ -268,6 +269,8 @@ function Uitnodigen({ gs, st, close }) {
     <>
       <h3>{gs.length === 1 ? `${gs[0].naam} uitnodigen` : `${gs.length} personen uitnodigen`}</h3>
       {!st.klaar && <Msg kind="warn">Het portaal is nog niet helemaal ingericht. Stuur nu alleen een proef naar jezelf.</Msg>}
+      {['nee', 'dicht'].includes(ms?.stand) && <Msg kind="warn">{ms.stand === 'nee' ? 'Inloggen met Microsoft is bij deze klant nog niet toegestaan. Zonder dat komen medewerkers niet verder dan een vraag van Microsoft.' : 'De klant heeft het klantenportaal zelf uitgezet of beperkt in Microsoft 365. Inloggen met Microsoft lukt dan niet.'}{ms.stand === 'nee' && <> <Btn s v="p" icon={CheckCircle2} onClick={toestaan}>Nu toestaan</Btn></>}</Msg>}
+      {ms?.stand === 'ja' && <Msg kind="ok">Inloggen met Microsoft is bij deze klant toegestaan.</Msg>}
       <p className="po-uitleg">Iedereen krijgt een eigen e-mail met een persoonlijke link en een handleiding (pdf) die past bij de rol. De link werkt 14 dagen.</p>
       <div className="po-namen">{gs.map((g) => <Chip key={g.id}>{g.naam} ({g.email})</Chip>)}</div>
       {al.length > 0 && <Msg kind="warn">{al.map((g) => g.naam).join(', ')} kan nu al inloggen. Met een nieuwe uitnodiging vervalt dat en stelt die persoon het inloggen opnieuw in. Doe dit bij een nieuwe telefoon of een vergeten wachtwoord.</Msg>}
@@ -275,6 +278,31 @@ function Uitnodigen({ gs, st, close }) {
       <textarea rows={5} value={tekst} onChange={(e) => setTekst(e.target.value)} placeholder="Leeg: een korte standaardtekst. De uitleg over inloggen en wat iemand kan zien staat er altijd onder." />
       <div className="foot"><Btn onClick={() => close()}>Annuleren</Btn><Btn icon={BookOpen} onClick={() => act('po.handleiding', { id: gs[0].id }, { msg: 'Handleiding maken...' })}>Handleiding bekijken</Btn><Btn icon={Mail} onClick={() => stuur(true)}>Proef naar mij</Btn><Btn v="p" icon={Send} disabled={!st.klaar} onClick={() => stuur(false)}>Versturen</Btn></div>
     </>);
+}
+
+// Inloggen met Microsoft bij deze klant: wij staan het portaal daar één keer toe, zodat medewerkers de vraag van Microsoft niet krijgen
+function useMs(k, aan) {
+  const [ms, setMs] = useState(null);
+  const haal = () => { setMs(null); api('po.ms.klant', { companyId: k.id }, { quiet: true }).then(setMs).catch((e) => setMs({ stand: 'onbekend', fout: e.message })); };
+  useEffect(() => { if (aan) haal(); }, [aan]); // eslint-disable-line react-hooks/exhaustive-deps
+  const toestaan = async () => { const r = await act('po.ms.toestaan', { companyId: k.id }, { msg: 'Toestaan bij de klant...' }); if (r) setMs({ stand: r.stand, fout: '' }); };
+  return [ms, toestaan, haal];
+}
+
+function MsKlant({ k, link }) {
+  const [ms, toestaan, haal] = useMs(k, true);
+  const s = ms?.stand;
+  const klik = async () => { if (await ask(`Het klantenportaal wordt in Microsoft 365 van ${k.naam} toegestaan voor alle medewerkers. Het portaal ziet alleen de naam en het e-mailadres van wie inlogt. Wie in het portaal mag, bepaal je nog steeds bij Gebruikers.`, 'Toestaan')) toestaan(); };
+  return (
+    <Card title="Inloggen met Microsoft" icon={KeyRound} right={s === 'nee' ? <Btn s v="p" icon={CheckCircle2} onClick={klik}>Toestaan bij deze klant</Btn> : s && s !== 'ja' ? <Btn s icon={RefreshCw} onClick={haal}>Opnieuw controleren</Btn> : null}>
+      {!s ? <Loading text="Kijken of het bij deze klant mag..." />
+        : s === 'ja' ? <Msg kind="ok">Toegestaan. Medewerkers die toegang hebben, kunnen direct inloggen met hun eigen Microsoft-account.</Msg>
+          : s === 'bezig' ? <Msg kind="info">Aangezet. Microsoft verwerkt dit nog; controleer het over een paar minuten opnieuw.</Msg>
+            : s === 'dicht' ? <Msg kind="warn">De klant heeft het klantenportaal zelf uitgezet of beperkt in Microsoft 365. Overleg dit eerst met de klant.</Msg>
+              : s === 'nee' ? <p className="po-uitleg">Nog niet toegestaan. Medewerkers krijgen nu een vraag van Microsoft die ze meestal niet zelf mogen goedkeuren. Sta het hier één keer toe, dan zien ze die vraag niet.</p>
+                : <Msg kind="warn">{ms.fout || 'Dit is nu niet te controleren.'}</Msg>}
+      {['nee', 'onbekend'].includes(s) && <p className="po-uitleg">Lukt het niet via de app? <button type="button" className="linkknop" onClick={link}>Kopieer de link</button> en laat een beheerder van de klant die één keer openen.</p>}
+    </Card>);
 }
 
 // ---------------------------------------------------------------- wat de klant ziet
@@ -324,8 +352,7 @@ function Zien({ k, st, laad, volg, naar }) {
         <Check checked={!!v.opties.meldingen} onChange={(x) => opt({ meldingen: x })}>Toon ook automatische meldingen van de bewaking</Check>
         {o?.kids.length > 0 && <><label className="f">Hoort erbij</label>{o.kids.map((x) => <Check key={x.id} checked={v.ids.includes(x.id)} onChange={(y) => setV({ ...v, ids: y ? [...v.ids, x.id] : v.ids.filter((z) => z !== x.id) })}>{x.name}</Check>)}</>}
       </Card>
-      {!k.nieuw && st.server?.microsoft && o?.m365 && <Card title="Inloggen met Microsoft" icon={KeyRound} right={<Btn s icon={ClipboardCopy} onClick={link}>Link kopiëren</Btn>}>
-        <p className="po-uitleg">Meldt Microsoft dat een beheerder eerst akkoord moet geven? Open deze link als beheerder van de klant. Dat hoeft één keer. Het portaal ziet alleen de naam en het e-mailadres van wie inlogt.</p></Card>}
+      {!k.nieuw && st.server?.microsoft && o?.m365 && <MsKlant k={k} link={link} />}
       <div className="po-bewaar">{!k.nieuw && <Check checked={v.actief} onChange={(x) => setV({ ...v, actief: x })}>Portaal staat aan voor deze klant</Check>}<Btn v="p" icon={CheckCircle2} onClick={bewaar}>{k.nieuw ? 'Portaal aanzetten' : 'Opslaan'}</Btn></div>
     </>);
 }

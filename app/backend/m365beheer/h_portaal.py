@@ -654,6 +654,85 @@ def po_toestemming(c: Ctx, b: dict) -> dict:
     return {'link': f"https://login.microsoftonline.com/{k['tid']}/adminconsent?" + urlencode({'client_id': s['client'], 'redirect_uri': s['adres'] + 'terug.php'})}
 
 
+def _ms_client(c: Ctx, b: dict):
+    """(klant, client-ID, tenant van de klant via GDAP). Alleen voor een klant met een vaste koppeling aan Microsoft 365."""
+    from .appid import PARTNER_TENANT
+    k, s = _klant(_lijst(), int(b['companyId'])), vraag('stand')
+    if not s['client'] or not k['tid']:
+        raise ApiFout('Inloggen met Microsoft staat voor deze klant niet aan.')
+    if k['tid'].lower() == PARTNER_TENANT.lower():
+        raise ApiFout('Dit is de omgeving van Justdata zelf. Log in op het portaal als beheerder en zet bij de vraag van Microsoft een vinkje bij Toestemming namens uw organisatie.')
+    cx = D._tenant(c, k['id'], k['naam'], k['tid'])
+    if not cx:
+        raise ApiFout('Justdata heeft nu geen toegang tot Microsoft 365 van deze klant.')
+    return k, s['client'], cx
+
+
+def ms_stand(g, client: str) -> tuple[str, str]:
+    """(stand, id van de app bij de klant). ja = iedereen kan inloggen; nee = nog toestaan; dicht = de klant heeft de app zelf uitgezet of beperkt."""
+    sp = (g.all(f"/servicePrincipals?$filter=appId eq '{client}'&$select=id,accountEnabled,appRoleAssignmentRequired") or [None])[0]
+    if not sp:
+        return 'nee', ''
+    if sp.get('accountEnabled') is False or sp.get('appRoleAssignmentRequired'):
+        return 'dicht', sp['id']
+    heeft = {s for x in g.all(f"/oauth2PermissionGrants?$filter=clientId eq '{sp['id']}'") if x.get('consentType') == 'AllPrincipals' for s in (x.get('scope') or '').split()}
+    return ('ja' if set(MS_SCOPES) <= heeft else 'nee'), sp['id']
+
+
+def ms_toestaan(g, client: str, graph_id: str) -> None:
+    """Zet het portaal bij de klant klaar voor iedereen, met alleen de drie rechten om te zien wie er inlogt (naam en e-mailadres)."""
+    from .h_migapp import na_aanmaak, sp_maak
+    sp = sp_maak(g, client)
+    res = g.all(f"/servicePrincipals?$filter=appId eq '{graph_id}'&$select=id")[0]['id']
+    al = next((x for x in g.all(f"/oauth2PermissionGrants?$filter=clientId eq '{sp}'") if x.get('resourceId') == res and x.get('consentType') == 'AllPrincipals'), None)
+    if al:
+        nu = (al.get('scope') or '').split()
+        if not set(MS_SCOPES) <= set(nu):
+            g.patch(f"/oauth2PermissionGrants/{al['id']}", {'scope': ' '.join([*nu, *(s for s in MS_SCOPES if s not in nu)])})
+    else:
+        na_aanmaak(lambda: g.post('/oauth2PermissionGrants', {'clientId': sp, 'consentType': 'AllPrincipals', 'resourceId': res, 'scope': ' '.join(MS_SCOPES)}))
+
+
+@api('po.ms.klant')
+def po_ms_klant(c: Ctx, b: dict) -> dict:
+    """{companyId}: mogen de medewerkers van deze klant met Microsoft inloggen op het portaal? Alleen lezen. stand: ja | nee | dicht | onbekend"""
+    from .auth import LoginFout
+    _zet_auth(c)
+    try:
+        _, client, cx = _ms_client(c, b)
+        return {'stand': ms_stand(cx.g, client)[0], 'fout': ''}
+    except (ApiFout, LoginFout) as e:
+        return {'stand': 'onbekend', 'fout': str(e)[:300]}
+
+
+@api('po.ms.toestaan')
+def po_ms_toestaan(c: Ctx, b: dict) -> dict:
+    """{companyId}: het portaal één keer toestaan bij de klant, via onze eigen toegang (GDAP). Medewerkers krijgen de vraag van Microsoft dan niet."""
+    from .auth import LoginFout
+    from .h_appinrichting import GRAPH_ID
+    _zet_auth(c)
+    try:
+        k, client, cx = _ms_client(c, b)
+        st, _ = ms_stand(cx.g, client)
+        if st == 'dicht':
+            raise ApiFout('De klant heeft het klantenportaal zelf uitgezet of beperkt in Microsoft 365 (Entra > Bedrijfstoepassingen). Overleg eerst met de klant; er is niets gewijzigd.')
+        if st == 'nee':
+            ms_toestaan(cx.g, client, GRAPH_ID)
+            for i in range(6):   # Microsoft toont een nieuwe toestemming soms pas na een paar seconden
+                st = ms_stand(cx.g, client)[0]
+                if st == 'ja':
+                    break
+                time.sleep(2 + i)
+    except LoginFout as e:
+        raise ApiFout(f'Microsoft 365 van deze klant is niet te openen: {str(e)[:250]}') from e
+    except ApiFout as e:
+        if e.status in (401, 403):
+            raise ApiFout('Microsoft staat dit niet toe met onze toegang bij deze klant. Kopieer de link en laat een beheerder van de klant die één keer openen.', e.status) from e
+        raise
+    c.L(f"Inloggen met Microsoft op het klantenportaal toegestaan bij {k['naam'].rstrip('.')}." if st == 'ja' else f"Inloggen met Microsoft op het klantenportaal aangezet bij {k['naam']}; Microsoft heeft het nog niet bevestigd.")
+    return {'stand': st if st == 'ja' else 'bezig'}
+
+
 # ---------------------------------------------------------------- mededelingen, documenten en logboek
 @api('po.bericht')
 def po_bericht(c: Ctx, b: dict) -> dict:
