@@ -315,7 +315,7 @@ export default function TabletMaken({ d, set, terug, klaar }) {
       </div>
       <div className="hint">Op grote tablets met Android 16 of nieuwer bepaalt de tablet zelf of het scherm meedraait.</div>
       <h4>Afbeeldingen</h4>
-      <div className="tbm-beelden">{Object.keys(BEELDEN).filter((v) => v === 'kioskModeWallpaperUrl' || s.velden.kioskModeScreenSaverConfigurationEnabled !== false).map((v) => <Beeld key={v} v={v} url={s.velden[v] || ''} nieuw={beelden[v]} setNieuw={(x) => setBeelden((l) => { const { [v]: _, ...rest } = l; return x ? { ...rest, [v]: x } : rest; })} setUrl={(x) => setS((l) => ({ ...l, velden: { ...l.velden, [v]: x } }))} />)}</div>
+      <div className="tbm-beelden">{Object.keys(BEELDEN).filter((v) => v === 'kioskModeWallpaperUrl' || s.velden.kioskModeScreenSaverConfigurationEnabled !== false).map((v) => <Beeld key={v} v={v} scherm={s.scherm} url={s.velden[v] || ''} nieuw={beelden[v]} setNieuw={(x) => setBeelden((l) => { const { [v]: _, ...rest } = l; return x ? { ...rest, [v]: x } : rest; })} setUrl={(x) => setS((l) => ({ ...l, velden: { ...l.velden, [v]: x } }))} />)}</div>
       <div className="hint">De app zet de afbeelding op een adres van Microsoft dat bij deze klant hoort; de tablet haalt hem daar op. Iedereen met dat adres kan hem zien, dus gebruik geen vertrouwelijke afbeelding.</div>
       <h4>Gedrag</h4><Velden groep={groep('scherm')} s={s} zet={zet} zonder={BEELDEN} /></section>}
     {deel === 'veilig' && <section className="kio-deel tbm-deel"><h3>{groep('veilig').titel}</h3><div className="hint">Aangevinkt betekent: dit mag op de tablet.</div><Velden groep={groep('veilig')} s={s} zet={zet} /></section>}

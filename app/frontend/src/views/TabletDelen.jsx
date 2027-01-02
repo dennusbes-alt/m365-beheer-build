@@ -52,17 +52,39 @@ export function Vergrendeling({ d, s, was, zet }) {
 export const BEELDEN = { kioskModeWallpaperUrl: 'Achtergrond', kioskModeScreenSaverImageUrl: 'Afbeelding van de schermbeveiliging' };
 const KB = 290;   // Microsoft neemt hooguit 300 kB aan
 
-async function klaarmaken(bestand) {
+// De tablet kent maar een afbeelding, ook als hij draait: liggend zie je het midden in de breedte, staand het midden in de hoogte. Bij 'heel' maakt de app daarom een vierkante
+// afbeelding met het origineel in het stuk dat je in beide standen ziet (9/16 van de zijde, genoeg voor elk scherm tot 16:9). Eromheen lopen de randen van de afbeelding door.
+function vierkant(img, w, h) {
+  const Z = 1920, v = Math.round(Z * 9 / 16), f = v / Math.max(w, h), b = Math.round(w * f), hh = Math.round(h * f), x = Math.round((Z - b) / 2), y = Math.round((Z - hh) / 2);
+  const bron = document.createElement('canvas'); bron.width = b; bron.height = hh; const k = bron.getContext('2d'); k.imageSmoothingQuality = 'high'; k.drawImage(img, 0, 0, b, hh);
+  const cv = document.createElement('canvas'); cv.width = Z; cv.height = Z; const c = cv.getContext('2d');
+  c.fillStyle = '#ffffff'; c.fillRect(0, 0, Z, Z);   // doorzichtig logo: wit erachter
+  const r = Z - x - b, o = Z - y - hh;
+  c.drawImage(bron, 0, 0, b, 1, x, 0, b, y); c.drawImage(bron, 0, hh - 1, b, 1, x, y + hh, b, o); c.drawImage(bron, 0, 0, 1, hh, 0, y, x, hh); c.drawImage(bron, b - 1, 0, 1, hh, x + b, y, r, hh);
+  c.drawImage(bron, 0, 0, 1, 1, 0, 0, x, y); c.drawImage(bron, b - 1, 0, 1, 1, x + b, 0, r, y); c.drawImage(bron, 0, hh - 1, 1, 1, 0, y + hh, x, o); c.drawImage(bron, b - 1, hh - 1, 1, 1, x + b, y + hh, r, o);
+  c.drawImage(bron, x, y);
+  return new Promise((ok, fout) => { cv.toBlob((z) => (z ? ok(z) : fout(new Error('Deze afbeelding kan niet worden omgezet.'))), 'image/png'); });
+}
+
+async function klaarmaken(bestand, stijl = 'vul') {
   if (!/^image\//.test(bestand.type)) throw new Error('Kies een afbeelding (JPG of PNG).');
-  const { w, h } = await laadBeeld(bestand);
+  const { img, w, h } = await laadBeeld(bestand);
+  if (stijl === 'heel') {
+    const z = await vierkant(img, w, h); const uit = [];
+    for (const m of [1920, 1080]) uit.push((await opMaat(z, m, m, KB, 'cover')).url);
+    return { images: uit, vb: uit[0], naam: bestand.name, klein: Math.max(w, h) < 700, bestand, stijl };
+  }
   const pas = (b, hh) => { const f = Math.min(1, b / w, hh / h); return [Math.round(w * f), Math.round(h * f)]; };
   const maten = w >= h ? [[1920, 1080], [1280, 720]] : [[1200, 1920], [1080, 1080]];   // de tweede alleen als Microsoft de eerste te groot vindt
   const uit = [];
   for (const [b, hh] of maten) uit.push((await opMaat(bestand, ...pas(b, hh), KB, 'cover')).url);
-  return { images: uit, vb: uit[0], naam: bestand.name, klein: Math.max(w, h) < 1000 };
+  return { images: uit, vb: uit[0], naam: bestand.name, klein: Math.max(w, h) < 1000, bestand, stijl };
 }
 
-export function Beeld({ v, url, nieuw, setNieuw, setUrl }) {
+const STAND = { landscape: ['liggend'], portrait: ['staand'] };   // anders (draait mee, of niet geregeld): allebei
+
+export function Beeld({ v, url, nieuw, setNieuw, setUrl, scherm }) {
+  const standen = STAND[scherm] || ['liggend', 'staand'];
   const [vb, setVb] = useState(null); const [fout, setFout] = useState(''); const [link, setLink] = useState(false); const [sleep, setSleep] = useState(false);
   const vraag = useRef(0);
   useEffect(() => {
@@ -71,14 +93,17 @@ export function Beeld({ v, url, nieuw, setNieuw, setUrl }) {
     const k = setTimeout(() => api('tablet.beeld', { url }, { quiet: true }).then((r) => nr === vraag.current && setVb(r.image)).catch((e) => nr === vraag.current && setFout(e.message)), 600);
     return () => clearTimeout(k);
   }, [url, nieuw]);
-  const neem = async (f) => { if (!f) return; setFout(''); try { setNieuw(await klaarmaken(f)); setLink(false); } catch (e) { setFout(e.message); } };
+  const neem = async (f, stijl) => { if (!f) return; setFout(''); try { setNieuw(await klaarmaken(f, stijl || nieuw?.stijl)); setLink(false); } catch (e) { setFout(e.message); } };
   const beeld = nieuw?.vb || vb;
   const id = `bld-${v}`;
   return (<div className="tbm-beeld">
-    <div className="tbm-vb" aria-hidden="true">{beeld ? <img src={beeld} alt="" /> : <span>{url ? 'Voorbeeld ophalen...' : 'Geen afbeelding'}</span>}</div>
+    <div className="tbm-vbs" role="img" aria-label={`Voorbeeld van de tablet, ${standen.join(' en ')}`}>{standen.map((k) => <figure key={k} className={k}><div className="tbm-vb">{beeld ? <img src={beeld} alt="" /> : <span>{url ? 'Voorbeeld ophalen...' : 'Geen afbeelding'}</span>}</div><figcaption>{k === 'staand' ? 'Staand' : 'Liggend'}</figcaption></figure>)}</div>
     <div><b>{BEELDEN[v]}</b>
       <label className={`tbm-drop${sleep ? ' op' : ''}`} onDragOver={(e) => { e.preventDefault(); setSleep(true); }} onDragLeave={() => setSleep(false)} onDrop={(e) => { e.preventDefault(); setSleep(false); neem(e.dataTransfer.files[0]); }}>
         <ImageUp size={18} aria-hidden="true" /><span>{nieuw ? nieuw.naam : beeld ? 'Andere afbeelding kiezen' : 'Kies een afbeelding of sleep hem hierheen'}</span><input type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => { neem(e.target.files[0]); e.target.value = ''; }} /></label>
+      {nieuw && <div className="tbm-stijl" role="radiogroup" aria-label="Hoe de afbeelding op het scherm komt">{[['vul', 'Scherm vullen', 'Wat niet past, valt buiten beeld.'], ['heel', 'Hele afbeelding tonen', 'Niets valt weg, ook niet als de tablet draait. De randen lopen door.']].map(([k, t, u]) =>
+        <label key={k}><input type="radio" name={`stijl-${v}`} checked={nieuw.stijl === k} onChange={() => neem(nieuw.bestand, k)} /><span><b>{t}</b><small>{u}</small></span></label>)}</div>}
+      {standen.length > 1 && (beeld ? <div className="hint">Een tablet kent één afbeelding voor liggend en staand. Kijk of het belangrijkste in beide voorbeelden in beeld staat.</div> : null)}
       {nieuw?.klein && <div className="hint">Deze afbeelding is klein en kan op een tablet onscherp zijn.</div>}
       {fout && <Msg kind="warn">{fout}</Msg>}
       <div className="btns"><button type="button" className="tbm-lnk" aria-expanded={link} onClick={() => setLink(!link)}>{link ? 'Webadres verbergen' : 'Liever een webadres gebruiken'}</button>{(url || nieuw) && <Btn s icon={X} onClick={() => { setNieuw(null); setUrl(''); }}>Weghalen</Btn>}</div>

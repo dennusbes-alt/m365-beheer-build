@@ -62,7 +62,9 @@ def kies_taal(lijst: list[dict], gebruikt: set) -> tuple[str, dict | None]:
         x = per.get(t.lower())
         if x is None:
             return t, None
-        eigen = any(x.get(k) not in (None, '', vast.get(k)) for k in (*TEKSTEN, *(a + 'RelativeUrl' for a in ANDERE)))
+        # een spatie als tekst (met eventueel de kleur erbij) is hoe de app de plek zelf maakte, zie `_plek`
+        spatie = bool(x.get('signInPageText')) and not x['signInPageText'].strip()
+        eigen = any(str(x.get(k) or '').strip() and x.get(k) != vast.get(k) and not (spatie and k == 'backgroundColor') for k in (*TEKSTEN, *(a + 'RelativeUrl' for a in ANDERE)))
         if not vrij and not eigen and _kaal(adres(x)) not in gebruikt:
             vrij = (t, x)
     if not vrij:
@@ -76,6 +78,18 @@ def haal(url: str) -> bytes:
     if not soort_van(data) or not eind.startswith('https://'):
         raise ApiFout('Op dit adres staat geen afbeelding, maar bijvoorbeeld een inlogpagina. De tablet kan hem dan ook niet ophalen. Kies het bestand zelf, dan zet de app het op een goede plek.')
     return data
+
+
+def _plek(c: Ctx, basis: str, taal: str) -> None:
+    """Een nieuwe taal maken. Alleen {'id'} weigert Microsoft ('Provide at least one property to configure branding', gezien op 2-1-2027), dus gaat er een onzichtbare tekst mee (een spatie, zoals in het voorbeeld
+    van Microsoft). Is dat niet genoeg, dan ook een kleur: die is alleen te zien bij een browser in deze taal en zonder achtergrond."""
+    try:
+        c.g.post(basis, {'id': taal, 'signInPageText': ' '})
+    except ApiFout as e:
+        if e.status != 400:
+            raise
+        log.info('Plek voor de tabletachtergrond geweigerd, nu met een kleur erbij: %s', str(e)[:200])
+        c.g.post(basis, {'id': taal, 'signInPageText': ' ', 'backgroundColor': '#FFFFFF'})
 
 
 def zet(c: Ctx, beelden: list[bytes], gebruikt: set) -> str:
@@ -92,7 +106,7 @@ def zet(c: Ctx, beelden: list[bytes], gebruikt: set) -> str:
     taal, oud = kies_taal(lijst, gebruikt)
     try:
         if not oud:
-            c.g.post(basis, {'id': taal})
+            _plek(c, basis, taal)
     except ApiFout as e:
         raise ApiFout(ROL, e.status) if e.status in (401, 403) else ApiFout(f'Microsoft nam de afbeelding niet aan: {str(e)[:200]} Je kunt ook een webadres invullen.', e.status) from None
     for i, data in enumerate(beelden):

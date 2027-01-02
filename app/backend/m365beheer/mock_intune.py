@@ -262,7 +262,9 @@ class NepIntune:
         if '/branding/localizations' in p:
             taal = p.split('/branding/localizations')[1].strip('/')
             if m == 'POST':
-                self.talen[body['id']] = {'id': body['id'], 'cdnList': []}
+                if not [k for k in body if k != 'id']:   # zo doet Microsoft het ook
+                    raise ApiFout('Provide at least one property to configure branding.', 400)
+                self.talen[body['id']] = {**body, 'cdnList': []}
                 return {}
             return dict(self.talen[taal]) if taal else {'value': list(self.talen.values())}
         x = re.search(r'/androidDeviceOwnerEnrollmentProfiles/([^/?]+)/createToken$', p)
