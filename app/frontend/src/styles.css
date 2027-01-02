@@ -6016,3 +6016,29 @@ button.prb-tegel:not(:disabled) { cursor: pointer; }
 .ht-voorstel > div { display: flex; flex-direction: column; border: 1px solid var(--bd); border-radius: 6px; overflow: hidden; background: #fff }
 .ht-klein { flex: 1; zoom: .8 } .ht-klein .ht-mail { border: 0; border-radius: 0 } .ht-klein .ht-nep { display: none }
 .ht-voet { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--bd); background: var(--bg); font-size: 13.5px }
+
+/* v2.171: schijfruimte en netwerkscan in het consolevenster */
+.sr-schijf { display: inline-flex; gap: 9px; align-items: center; border: 1px solid #cfdde8; background: #fff; border-radius: 6px; padding: 6px 11px; font: inherit; color: var(--navy); cursor: pointer; text-align: left }
+.sr-schijf:hover:not(:disabled), .sr-schijf.on { border-color: var(--cy) } .sr-schijf.on { background: #e3f4fc } .sr-schijf:disabled { cursor: default; opacity: .7 } .sr-schijf svg { color: #1b7ea9; flex: none }
+.sr-schijf b { display: block; font-size: 13px } .sr-schijf small { display: block; font-size: 11.5px; color: #536676 }
+.sr-schijf i, .sr-deel i { display: block; height: 6px; background: #e1eaf0; border-radius: 3px; overflow: hidden; min-width: 120px; margin: 2px 0 } .sr-schijf u, .sr-deel u { display: block; height: 100%; background: #1b7ea9; text-decoration: none }
+.sr-schijf.vol u { background: #c0392b } .sr-schijf.vol small { color: #a5281b; font-weight: 700 }
+.sr-balk { background: #fff } .sr-tot { font-size: 13px; color: #4b5d6a }
+.sr-opm { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 8px 14px; background: #f3f9fd; border-bottom: 1px solid #e3ebf1; font-size: 13px; color: #33505f }
+.sr-lijst { flex: 1; min-height: 0; overflow: auto; container-type: inline-size }
+.sr .lb-velden input, .ns .lb-velden input { width: 150px }
+.sr-rij { display: grid; grid-template-columns: minmax(220px, 1fr) 190px 84px 120px 90px 142px; gap: 12px; align-items: center; min-height: 38px; padding: 2px 14px; border-bottom: 1px solid #eef3f6; font-size: 13.5px } .sr-rij:hover { background: #f4fafd } .sr-rij > .sr-naam { padding-left: calc(var(--d, 0) * 18px) }
+.sr-naam { display: flex; gap: 7px; align-items: center; min-width: 0; border: 0; background: none; font: inherit; color: var(--navy); padding: 6px 0; text-align: left; cursor: pointer } .sr-naam:disabled, span.sr-naam { cursor: default; color: var(--navy) }
+.sr-naam svg { flex: none; color: #1b7ea9 } .sr-naam > i { width: 15px; flex: none } .sr-naam > span:first-of-type { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .sr-naam small { display: block; color: #5d7486; font-size: 12px; overflow: hidden; text-overflow: ellipsis }
+.sr-rij.rest, .sr-rij.rest .sr-naam { color: #5d7486 }
+.sr-hint { display: block; width: fit-content; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; font-size: 11.5px; border-radius: 4px; padding: 2px 7px; background: #e3f5ea; color: #1f6b41 } .sr-hint.let { background: #fdf0dc; color: #8a4b00 } .sr-hint.nee { background: #fbe6e3; color: #9b2316 }
+.sr-deel { display: flex; gap: 8px; align-items: center } .sr-deel i { flex: 1; min-width: 60px } .sr-deel small { width: 34px; text-align: right; color: #536676 }
+.sr-g { text-align: right; font-weight: 700; color: var(--navy); white-space: nowrap } .sr-k { text-align: right; color: #536676; font-size: 12.5px; white-space: nowrap }
+.sr-knop { display: flex; gap: 4px; justify-content: flex-end }
+.ns-rij { display: grid; grid-template-columns: 150px minmax(160px, 1.3fr) minmax(120px, .8fr) 170px minmax(200px, 1.4fr); gap: 12px; align-items: center; min-height: 38px; padding: 3px 14px; border-bottom: 1px solid #eef3f6; font-size: 13.5px } .ns-rij:not(.kop):hover { background: #f4fafd }
+.ns-rij.kop { position: sticky; top: 0; z-index: 1; background: #f3f7fa; font-size: 12.5px; font-weight: 700; color: #4b5d6a } .ns-rij.kop button { border: 0; background: none; font: inherit; color: inherit; text-align: left; padding: 4px 0; cursor: pointer } .ns-rij.kop button.on { color: var(--navy); text-decoration: underline; text-underline-offset: 3px }
+.ns-rij em { color: #6b7c89; font-style: normal } .ns-naam { min-width: 0; overflow-wrap: anywhere; font-weight: 700; color: var(--navy) } .ns-naam em { font-weight: 400 } .ns-naam small { display: block; font-weight: 400; font-size: 12px; color: #536676 }
+.ns-kop button { border: 0; background: none; font: 13px "Cascadia Mono", Consolas, Menlo, monospace; color: #33505f; cursor: pointer; padding: 3px 0; display: inline-flex; gap: 5px; align-items: center } .ns-kop button svg { opacity: 0 } .ns-kop button:hover svg, .ns-kop button:focus-visible svg { opacity: 1 }
+.ns-p { display: flex; flex-wrap: wrap; gap: 4px } .ns-p i { font-style: normal; font-size: 12px; background: #e6f2f9; color: var(--navy); border-radius: 4px; padding: 2px 7px }
+@container (max-width: 980px) { .sr-rij { grid-template-columns: minmax(170px, 1fr) 130px 72px 78px 138px } .sr-rij > :nth-child(4) { display: none } .ns-rij { grid-template-columns: 128px minmax(120px, 1.2fr) minmax(90px, .7fr) 152px minmax(130px, 1.2fr); gap: 10px } }
+@container (max-width: 680px) { .sr-rij { grid-template-columns: minmax(130px, 1fr) 90px 70px 138px } .sr-rij > :nth-child(5) { display: none } .ns-rij { grid-template-columns: 124px 1fr 1fr } .ns-rij > :nth-child(3), .ns-rij > :nth-child(4) { display: none } }

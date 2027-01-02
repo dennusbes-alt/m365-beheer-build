@@ -4826,6 +4826,41 @@ _HVK._doe = _evt_doe
 _HVK._verslag = lambda v, t: None
 
 
+# ---------- v2.171: schijfruimte en netwerkscan (verzonnen schijf en netwerk; de verwerking in h_hulpmiddelen is echt) ----------
+_RUIMTE = {'t0': 0.0, 'stop': False}
+
+
+def _hulp_doe(v, o, sec):
+    gb, nu = 2 ** 30, int(time.time())
+    if o['a'] == 'schijven':
+        return {'l': [{'p': 'C:', 'n': 'Windows', 'g': 237 * gb, 'v': 9 * gb, 'f': 'NTFS'}, {'p': 'D:', 'n': 'Data', 'g': 931 * gb, 'v': 512 * gb, 'f': 'NTFS'}]}
+    if o['a'] in ('ruimtestand', 'ruimtestop'):
+        _RUIMTE['stop'] = _RUIMTE['stop'] or o['a'] == 'ruimtestop'
+        x = min(1.0, (time.time() - _RUIMTE['t0']) / 5)
+        return {'fase': 'meten', 'n': int(412000 * x), 'm': int(96000 * x), 'g': int(214 * gb * x)}
+    if o['a'] == 'ruimte':
+        _RUIMTE.update(t0=time.time(), stop=False)
+        while time.time() - _RUIMTE['t0'] < 5 and not _RUIMTE['stop']:
+            time.sleep(0.2)
+        boom = [(0, -1, 'C:', 214, 412000, 96000, 31), (1, 0, 'Users', 121, 210000, 41000, 31), (2, 1, 'a.jansen', 84, 90000, 20000, 31), (3, 2, 'AppData', 52, 70000, 15000, 0), (4, 3, 'Local', 49, 60000, 12000, 0),
+                (5, 4, 'Microsoft', 41, 9000, 800, 0), (6, 5, 'Outlook', 38, 6, 1, 0), (7, 4, 'Temp', 7, 31000, 900, 0), (8, 2, 'Downloads', 24, 640, 12, 0), (9, 1, 'p.devries', 36, 88000, 19000, 0), (10, 0, 'Windows', 47, 160000, 42000, 0),
+                (11, 10, 'WinSxS', 13, 90000, 30000, 0), (12, 10, 'SoftwareDistribution', 9, 1200, 300, 0), (13, 12, 'Download', 8, 1100, 290, 0), (14, 0, 'Program Files', 21, 30000, 9000, 0), (15, 0, '$Recycle.Bin', 6, 800, 40, 0)]
+        gr = [(38.2, r'C:\Users\a.jansen\AppData\Local\Microsoft\Outlook\a.jansen@voorbeeld.nl.ost'), (12.7, r'C:\hiberfil.sys'), (11.4, r'C:\Users\a.jansen\Downloads\opname-vergadering.mp4'), (8.0, r'C:\pagefile.sys'), (4.1, r'C:\Users\p.devries\Videos\uitleg.mkv')]
+        return {'l': '\n'.join(f'{i}\t{u}\t{n}\t{g * gb}\t{c}\t{d}\t{w * gb}\t{nu - i * 86400}' for i, u, n, g, c, d, w in boom), 'b': '\n'.join(f'{int(g * gb)}\t{nu - 86400 * 9}\t{p}' for g, p in gr),
+                'n': 412000, 'm': 96000, 'g': 214 * gb, 'totaal': 237 * gb, 'vrij': 9 * gb, 'dicht': 12, 'over': 0, 'half': _RUIMTE['stop'], 'sec': 5}
+    if o['a'] == 'netten':
+        return {'l': [{'ip': '192.168.10.24', 'mask': '255.255.255.0', 'gw': '192.168.10.1', 'n': 'Ethernet', 'd': 'Intel Ethernet'}, {'ip': '10.8.0.6', 'mask': '255.255.255.0', 'gw': '', 'n': 'OpenVPN', 'd': 'TAP'}]}
+    time.sleep(3)
+    return {'l': [{'ip': f'192.168.10.{i}', 'ms': ms, 'ping': ms >= 0, 'mac': mac, 'naam': n, 'p': p, 'zelf': i == 24} for i, ms, mac, n, p in
+                  [(1, 1, '90:6C:AC:10:20:30', 'router.voorbeeld.test', [443]), (5, 1, '00:11:32:AA:01:02', 'NAS01', [80, 443, 445]), (10, 0, '00:15:5D:0A:0B:0C', 'DC01.voorbeeld.test', [445, 3389]), (24, 0, '18:66:DA:11:22:33', 'PC-BALIE', [445]),
+                   (31, 3, '00:80:77:44:55:66', 'BRN008077445566', [80, 443, 9100]), (40, -1, '80:5E:C0:01:02:03', '', [80]), (112, 48, 'DA:31:9F:00:11:22', '', [])]]}
+
+
+_echt_doe = _HVK._doe
+_HVK._doe = lambda v, o, sec: _hulp_doe(v, o, sec) if o.get('a') in ('schijven', 'ruimte', 'ruimtestand', 'ruimtestop', 'netten', 'netscan') else _echt_doe(v, o, sec)
+API['con.ruimte.stand'] = lambda c, b: _hulp_doe({}, {'a': 'ruimtestop' if b.get('stop') else 'ruimtestand'}, 30)
+
+
 # ---------- v2.97: Kaseya SIEM en SaaS Alerts (nagebootst) ----------
 from datetime import datetime as _sdt, timedelta as _std, timezone as _stz  # noqa: E402
 from . import h_siem as _HS  # noqa: E402

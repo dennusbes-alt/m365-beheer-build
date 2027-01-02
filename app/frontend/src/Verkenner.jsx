@@ -54,7 +54,7 @@ function Vraag({ titel, begin, knop, hint, close }) {
     <div className="foot"><button type="button" className="btn" onClick={() => close(null)}>Annuleren</button><button type="button" className="btn p" disabled={!x.trim()} onClick={() => close(x.trim())}>{knop}</button></div></>;
 }
 
-export default function Verkenner({ id, open, aan, computer }) {
+export default function Verkenner({ id, open, aan, naar, computer }) {
   const [start, setStart] = useState(null);
   const [pad, setPad] = useState('');
   const [lijst, setLijst] = useState(null);
@@ -100,6 +100,7 @@ export default function Verkenner({ id, open, aan, computer }) {
   }, [doe]);
   useEffect(() => { weg.current = false; return () => { weg.current = true; clearTimeout(poll.current); rij.current = []; }; }, []);
   useEffect(() => { if (aan && open && !start && !laadt && !fout) begin(); }, [aan, open]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (naar) { setVerborgen(true); ga(/^[a-z]:$/i.test(naar.p) ? `${naar.p}\\` : naar.p, { kies: naar.n }); } }, [naar]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!el.current) return undefined; const o = new ResizeObserver(() => el.current && setHoog(el.current.clientHeight)); o.observe(el.current); return () => o.disconnect(); }, [pad, !!lijst, !!resultaat]); // eslint-disable-line react-hooks/exhaustive-deps
   const stap = (d) => { const g = gesch.current; if (g.i + d < 0 || g.i + d >= g.l.length) return; g.i += d; const p = g.l[g.i]; if (p) ga(p, { gesch: true }); else { nr.current += 1; setPad(''); padRef.current = ''; setLijst(null); setResultaat(null); setFout(''); setSel(new Set()); } };
   const omhoog = () => { if (resultaat) { setResultaat(null); return; } const o = ouder(pad); if (o) ga(o, { kies: basis(pad) }); else naarStart(); };

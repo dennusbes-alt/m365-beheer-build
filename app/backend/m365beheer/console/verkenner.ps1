@@ -339,6 +339,140 @@ $acties = {
                 }
                 $r.l = @($l); $r.meer = ($l.Count -ge $max -or (($q -or $bron.Count) -and $ev.Count -ge $haal)); $r.doorzocht = $gezien
             }
+            # ---- v2.171: schijfruimte (wat neemt ruimte in) en netwerkscan; niets installeren, alleen lezen
+            'schijven' {
+                $r.l = @([IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -in 'Fixed', 'Removable' -and $_.IsReady } | ForEach-Object { @{ p = $_.Name.TrimEnd('\'); n = "$($_.VolumeLabel)"; g = [long]$_.TotalSize; v = [long]$_.TotalFreeSpace; f = "$($_.DriveFormat)" } })
+            }
+            'ruimtestand' { $s = [AppDomain]::CurrentDomain.GetData('jdRuimte'); if ($s) { foreach ($q in 'n', 'm', 'g', 'fase') { $r[$q] = $s[$q] } } else { $r.fase = '' } }
+            'ruimtestop' { $s = [AppDomain]::CurrentDomain.GetData('jdRuimte'); if ($s) { $s.stop = $true } }
+            'ruimte' {
+                $top = (Pad "$($o.p)").TrimEnd('\'); if (-not [IO.Directory]::Exists("$top\")) { throw 'Deze map of schijf bestaat niet (meer).' }
+                $s = [hashtable]::Synchronized(@{ n = 0L; m = 0L; g = 0L; fase = 'meten'; stop = $false }); [AppDomain]::CurrentDomain.SetData('jdRuimte', $s)
+                # OneDrive- en SharePoint-synchronisatiemappen: als laatste en met een tijdslimiet (Windows haalt mappen die nog niet lokaal staan eerst van internet)
+                $wolk = @(); try { foreach ($q in Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager' -ErrorAction Stop) { $u = Get-Item "$($q.PSPath)\UserSyncRoots" -ErrorAction SilentlyContinue; if ($u) { foreach ($w in $u.GetValueNames()) { $wolk += "$($u.GetValue($w))".TrimEnd('\') } } } } catch { }
+                $wolk = [string[]]@($wolk | Where-Object { $_ } | Select-Object -Unique)
+                $snel = $true
+                if (-not ('JdSchijf1' -as [type])) { try { Add-Type -TypeDefinition @"
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text; using System.Threading;
+public class JdSchijf1 {
+  [StructLayout(LayoutKind.Sequential, Pack = 4, CharSet = CharSet.Unicode)] struct FD { public uint a; public long c, l, w; public uint hi, lo, r0, r1; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string n; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string s; }
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr FindFirstFileExW(string p, int lvl, out FD d, int op, IntPtr f, int fl);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool FindNextFileW(IntPtr h, out FD d);
+  [DllImport("kernel32.dll")] static extern bool FindClose(IntPtr h);
+  class M { public string N; public M O; public long G, W, T; public int C, D, I; public bool S; }
+  class B { public string N; public M O; public long G, T; }
+  public long Bestanden, Mappen, Bytes, Dicht, Overgeslagen; public volatile bool Stop; public int WolkSec = 45;
+  M top; List<B> groot = new List<B>(); List<M> alle = new List<M>(); Stack<M> rij = new Stack<M>(), later = new Stack<M>(); int bezig; object lk = new object(); HashSet<string> sync; List<Thread> dr = new List<Thread>(); DateTime wolkTot = DateTime.MaxValue; bool dicht;
+  static string Pad(M m) { var l = new List<string>(); while (m != null) { l.Add(m.N); m = m.O; } l.Reverse(); return string.Join("\\", l.ToArray()); }
+  void Werk() {
+    var mijn = new List<B>(); long drempel = 1048575;
+    while (true) {
+      M m;
+      lock (lk) {
+        while (true) {
+          if (Stop) break;
+          if (rij.Count > 0) break;
+          if (bezig == 0) { if (later.Count == 0) break; if (wolkTot == DateTime.MaxValue) wolkTot = DateTime.UtcNow.AddSeconds(WolkSec); if (DateTime.UtcNow > wolkTot) { Overgeslagen += later.Count; later.Clear(); break; } rij.Push(later.Pop()); break; }
+          if (later.Count > 0 && wolkTot != DateTime.MaxValue) { if (DateTime.UtcNow > wolkTot) { Overgeslagen += later.Count; later.Clear(); continue; } rij.Push(later.Pop()); break; }
+          Monitor.Wait(lk, 100);
+        }
+        if (Stop || rij.Count == 0) { if (!dicht) groot.AddRange(mijn); Monitor.PulseAll(lk); return; }
+        m = rij.Pop(); bezig++; m.I = alle.Count; alle.Add(m);
+      }
+      var sub = new List<M>(); FD d; string p = Pad(m); IntPtr h = FindFirstFileExW(@"\\?\" + p + @"\*", 1, out d, 0, IntPtr.Zero, 2);
+      if (h == new IntPtr(-1)) h = FindFirstFileExW(@"\\?\" + p + @"\*", 0, out d, 0, IntPtr.Zero, 0);
+      if (h == new IntPtr(-1)) Interlocked.Increment(ref Dicht);
+      else try { do {
+          if ((d.a & 16) != 0) { if (d.n == "." || d.n == "..") continue;
+            if ((d.a & 0x400) != 0 && (d.r0 == 0xA0000003 || d.r0 == 0xA000000C)) continue;
+            var x = new M { N = d.n, O = m, S = m.S }; if (!x.S && sync.Count > 0 && sync.Contains(p + "\\" + d.n)) x.S = true; sub.Add(x); }
+          else { long g = ((long)d.hi << 32) + d.lo; m.C++; if (d.w > m.T) m.T = d.w;
+            if ((d.a & 0x401000) != 0) m.W += g;
+            else { m.G += g; if (g > drempel) { mijn.Add(new B { N = d.n, O = m, G = g, T = d.w }); if (mijn.Count > 2000) { mijn.Sort((x, y) => y.G.CompareTo(x.G)); mijn.RemoveRange(500, mijn.Count - 500); drempel = mijn[499].G; } } } }
+        } while (!Stop && FindNextFileW(h, out d)); } finally { FindClose(h); }
+      Interlocked.Add(ref Bestanden, m.C); Interlocked.Increment(ref Mappen); Interlocked.Add(ref Bytes, m.G);
+      lock (lk) { foreach (var x in sub) (x.S ? later : rij).Push(x); bezig--; Monitor.PulseAll(lk); }
+    }
+  }
+  public void Begin(string w, string[] s, int n) { sync = new HashSet<string>(s, StringComparer.OrdinalIgnoreCase); top = new M { N = w }; foreach (var q in s) if ((w + "\\").StartsWith(q + "\\", StringComparison.OrdinalIgnoreCase)) top.S = true; rij.Push(top); for (int i = 0; i < n; i++) { var t = new Thread(Werk); t.IsBackground = true; dr.Add(t); t.Start(); } }
+  public bool Klaar() { foreach (var t in dr) if (t.IsAlive) return false; return true; }
+  static long Sec(long t) { return t <= 0 ? 0 : (t - 116444736000000000L) / 10000000L; }
+  static string Net(string n) { return n.Replace('\t', ' ').Replace('\n', ' ').Replace('\r', ' '); }
+  public string[] Uit(int mm, int mb) {
+    lock (lk) { dicht = true; }
+    for (int i = alle.Count - 1; i > 0; i--) { var m = alle[i]; var o = m.O; o.G += m.G; o.W += m.W; o.C += m.C; o.D += m.D + 1; if (m.T > o.T) o.T = m.T; }
+    var l = new List<M>(alle); l.Sort((x, y) => { int c = y.G.CompareTo(x.G); return c != 0 ? c : x.I.CompareTo(y.I); }); if (l.Count > mm) l.RemoveRange(mm, l.Count - mm);
+    var a = new StringBuilder(); foreach (var m in l) a.Append(m.I).Append('\t').Append(m.O == null ? -1 : m.O.I).Append('\t').Append(Net(m.N)).Append('\t').Append(m.G).Append('\t').Append(m.C).Append('\t').Append(m.D).Append('\t').Append(m.W).Append('\t').Append(Sec(m.T)).Append('\n');
+    groot.Sort((x, y) => y.G.CompareTo(x.G)); var b = new StringBuilder(); for (int i = 0; i < groot.Count && i < mb; i++) b.Append(groot[i].G).Append('\t').Append(Sec(groot[i].T)).Append('\t').Append(Net(Pad(groot[i].O) + "\\" + groot[i].N)).Append('\n');
+    return new string[] { a.ToString(), b.ToString() };
+  }
+}
+"@ } catch { $snel = $false } }
+                if ($o.q -eq 'traag') { $snel = $false }
+                $t0 = [DateTime]::UtcNow; $tot = $t0.AddMinutes(12)
+                if ($snel) {
+                    $j = New-Object JdSchijf1; $j.Begin($top, $wolk, [Math]::Max(2, [Math]::Min(4, [Environment]::ProcessorCount)))
+                    $gestopt = $null; try { while (-not $j.Klaar()) { if ($s.stop -or [DateTime]::UtcNow -gt $tot) { $j.Stop = $true; if (-not $gestopt) { $gestopt = [DateTime]::UtcNow } elseif (([DateTime]::UtcNow - $gestopt).TotalSeconds -gt 3) { break } }; $s.n = $j.Bestanden; $s.m = $j.Mappen; $s.g = $j.Bytes; [Threading.Thread]::Sleep(200) } } finally { $half = $j.Stop; $j.Stop = $true }
+                    $s.fase = 'tellen'; $u = $j.Uit(4000, 300); $r.l = $u[0]; $r.b = $u[1]; $r.n = $j.Bestanden; $r.m = $j.Mappen; $r.g = $j.Bytes; $r.dicht = $j.Dicht; $r.over = $j.Overgeslagen; $r.half = $half
+                } else {   # mag de computer niets samenstellen (streng beleid), dan dezelfde meting in gewone PowerShell: trager
+                    $pn = New-Object 'System.Collections.Generic.List[string]'; $po = New-Object 'System.Collections.Generic.List[int]'; $pg = New-Object 'System.Collections.Generic.List[long]'; $pc = New-Object 'System.Collections.Generic.List[int]'; $pw = New-Object 'System.Collections.Generic.List[long]'; $pd = New-Object 'System.Collections.Generic.List[int]'
+                    $pn.Add($top); $po.Add(-1); $pg.Add(0); $pc.Add(0); $pw.Add(0); $pd.Add(0); $gr = New-Object System.Collections.ArrayList; $dr = 1048576L; $dicht = 0; $over = 0; $half = $false
+                    for ($i = 0; $i -lt $pn.Count; $i++) {
+                        if ($s.stop -or [DateTime]::UtcNow -gt $tot) { $half = $true; break }
+                        $g = 0L; $c = 0; $w = 0L; $d = $pn[$i]; if ($wolk.Count -and $wolk -contains $d) { $over++; continue }
+                        try { foreach ($x in (New-Object IO.DirectoryInfo "$d\").EnumerateFileSystemInfos()) { $a = [int]$x.Attributes
+                                if ($a -band 16) { if (-not ($a -band 0x400)) { $pn.Add("$d\$($x.Name)"); $po.Add($i); $pg.Add(0); $pc.Add(0); $pw.Add(0); $pd.Add(0) } }
+                                else { $c++; $z = $x.Length; if ($a -band 0x401000) { $w += $z } else { $g += $z; if ($z -gt $dr) { [void]$gr.Add([pscustomobject]@{ g = $z; t = [long]($x.LastWriteTimeUtc - [DateTime]'1970-01-01').TotalSeconds; p = "$d\$($x.Name)" }); if ($gr.Count -gt 2000) { $gr = [System.Collections.ArrayList]@($gr | Sort-Object g -Descending | Select-Object -First 300); $dr = $gr[299].g } } } } } } catch { $dicht++ }
+                        $pg[$i] = $g; $pc[$i] = $c; $pw[$i] = $w; $s.n += $c; $s.m = $i + 1; $s.g += $g
+                    }
+                    for ($i = $pn.Count - 1; $i -gt 0; $i--) { $q = $po[$i]; $pg[$q] += $pg[$i]; $pc[$q] += $pc[$i]; $pw[$q] += $pw[$i]; $pd[$q] += $pd[$i] + 1 }
+                    $r.l = (@(0..($pn.Count - 1) | Sort-Object @{ e = { $pg[$_] }; Descending = $true }, @{ e = { $_ } } | Select-Object -First 4000 | ForEach-Object { "$_`t$($po[$_])`t$(if ($_) { [IO.Path]::GetFileName($pn[$_]) } else { $top })`t$($pg[$_])`t$($pc[$_])`t$($pd[$_])`t$($pw[$_])`t0" }) -join "`n")
+                    $r.b = (@($gr | Sort-Object g -Descending | Select-Object -First 300 | ForEach-Object { "$($_.g)`t$($_.t)`t$($_.p)" }) -join "`n"); $r.n = $s.n; $r.m = $s.m; $r.g = $pg[0]; $r.dicht = $dicht; $r.over = $over; $r.half = $half; $r.traag = $true
+                }
+                $r.sec = [Math]::Round(([DateTime]::UtcNow - $t0).TotalSeconds, 1); $s.fase = 'klaar'
+                try { $di = New-Object IO.DriveInfo $top.Substring(0, 2); $r.totaal = [long]$di.TotalSize; $r.vrij = [long]$di.TotalFreeSpace } catch { }
+            }
+            'netten' {
+                $r.l = @([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { "$($_.OperationalStatus)" -eq 'Up' -and "$($_.NetworkInterfaceType)" -notin 'Loopback', 'Tunnel' } | ForEach-Object {
+                        $n = $_; $e = $n.GetIPProperties(); $gw = "$(@($e.GatewayAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' -and "$($_.Address)" -ne '0.0.0.0' })[0].Address)"
+                        foreach ($a in $e.UnicastAddresses) { if ($a.Address.AddressFamily -eq 'InterNetwork' -and "$($a.Address)" -notlike '169.254.*') { @{ ip = "$($a.Address)"; mask = "$($a.IPv4Mask)"; gw = $gw; n = "$($n.Name)"; d = "$($n.Description)"; mac = ($n.GetPhysicalAddress().ToString() -replace '(..)(?!$)', '$1:') } } } })
+            }
+            'netscan' {
+                $l = @($o.l); if ($l.Count -lt 1 -or $l.Count -gt 1024) { throw 'Scan hooguit 1024 adressen per keer.' }
+                $h = @{}; $nu = { param($taken, $ms) $tot = [DateTime]::UtcNow.AddMilliseconds($ms); while ([DateTime]::UtcNow -lt $tot -and @($taken | Where-Object { -not $_.IsCompleted }).Count) { [Threading.Thread]::Sleep(20) } }
+                foreach ($ronde in 1, 2) {
+                    $open = @($l | Where-Object { -not $h.ContainsKey($_) })
+                    for ($i = 0; $i -lt $open.Count; $i += 128) {
+                        $deel = @($open[$i..([Math]::Min($i + 127, $open.Count - 1))]); $p = @($deel | ForEach-Object { $q = New-Object Net.NetworkInformation.Ping; @{ ip = $_; q = $q; t = $q.SendPingAsync($_, 900) } })
+                        & $nu @($p | ForEach-Object { $_.t }) 2500
+                        foreach ($x in $p) { if ($x.t.IsCompleted -and -not $x.t.IsFaulted -and "$($x.t.Result.Status)" -eq 'Success') { $h[$x.ip] = @{ ip = $x.ip; ms = [long]$x.t.Result.RoundtripTime; ping = $true; mac = ''; naam = ''; p = @() } }; try { $x.q.Dispose() } catch { } }
+                    }
+                }
+                # wie ping blokkeert, antwoordt in het eigen netwerk toch op ARP
+                $wil = @{}; foreach ($x in $l) { $wil[$x] = $true }
+                foreach ($x in @(& "$env:windir\System32\arp.exe" -a 2>$null)) { if ($x -match '^\s+(\d+\.\d+\.\d+\.\d+)\s+((?:[0-9a-f]{2}-){5}[0-9a-f]{2})\s' -and $wil[$matches[1]] -and $matches[2] -notmatch '^(ff-ff|01-00-5e|00-00-00-00)') { $ip = $matches[1]; $mac = $matches[2].ToUpper() -replace '-', ':'; if (-not $h.ContainsKey($ip)) { $h[$ip] = @{ ip = $ip; ms = -1L; ping = $false; naam = ''; p = @() } }; $h[$ip].mac = $mac } }
+                foreach ($n in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) { foreach ($a in $n.GetIPProperties().UnicastAddresses) { $ip = "$($a.Address)"; if ($h.ContainsKey($ip) -and $a.Address.AddressFamily -eq 'InterNetwork') { $h[$ip].mac = $n.GetPhysicalAddress().ToString() -replace '(..)(?!$)', '$1:'; $h[$ip].zelf = $true; $h[$ip].naam = $env:COMPUTERNAME } } }
+                $ips = @($h.Keys)
+                # namen: DNS van de klant en daarna de Windows-naam (NetBIOS)
+                $dns = @($ips | ForEach-Object { @{ ip = $_; t = [Net.Dns]::GetHostEntryAsync($_) } }); & $nu @($dns | ForEach-Object { $_.t }) 5000
+                foreach ($x in $dns) { if ($x.t.IsCompleted -and -not $x.t.IsFaulted -and -not $x.t.IsCanceled) { $n = "$($x.t.Result.HostName)"; if ($n -and $n -ne $x.ip) { $h[$x.ip].naam = $n } } }
+                try {
+                    $udp = New-Object Net.Sockets.UdpClient 0; $udp.Client.IOControl(-1744830452, [byte[]](0, 0, 0, 0), $null) | Out-Null
+                    $vraag = [byte[]](@(0x4A, 0x44, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0x20, 0x43, 0x4B) + @(0x41) * 30 + @(0, 0, 0x21, 0, 1))
+                    foreach ($ip in @($ips | Where-Object { -not $h[$_].naam })) { try { [void]$udp.Send($vraag, $vraag.Length, $ip, 137) } catch { } }
+                    $tot = [DateTime]::UtcNow.AddMilliseconds(1800)
+                    while ([DateTime]::UtcNow -lt $tot) { if (-not $udp.Available) { [Threading.Thread]::Sleep(20); continue }
+                        $van = New-Object Net.IPEndPoint ([Net.IPAddress]::Any, 0); $b = $udp.Receive([ref]$van); $ip = "$($van.Address)"
+                        if ($b.Length -gt 57 -and $h.ContainsKey($ip)) { for ($i = 0; $i -lt $b[56] -and 57 + 18 * $i + 17 -lt $b.Length; $i++) { $q = 57 + 18 * $i; if ($b[$q + 15] -eq 0 -and -not ($b[$q + 16] -band 0x80)) { $h[$ip].naam = [Text.Encoding]::ASCII.GetString($b, $q, 15).Trim(); break } } } }
+                } catch { } finally { if ($udp) { $udp.Close() } }
+                # open diensten
+                $w = @(foreach ($ip in $ips) { foreach ($po in 80, 443, 445, 3389, 22, 9100) { , @($ip, $po) } })
+                for ($i = 0; $i -lt $w.Count; $i += 240) {
+                    $deel = @(foreach ($x in $w[$i..([Math]::Min($i + 239, $w.Count - 1))]) { $c = New-Object Net.Sockets.TcpClient; @{ x = $x; c = $c; t = $c.ConnectAsync($x[0], $x[1]) } }); & $nu @($deel | ForEach-Object { $_.t }) 1200
+                    foreach ($x in $deel) { if ($x.t.IsCompleted -and -not $x.t.IsFaulted -and $x.c.Connected) { $h[$x.x[0]].p += $x.x[1] }; try { $x.c.Close() } catch { } }
+                }
+                $r.l = @($h.Values); $r.n = $l.Count
+            }
             'bestaat' { $r.l = @(@($o.l) | Where-Object { Bestaat (Pad $_) }) }
             default { throw 'Onbekende actie.' }
         }

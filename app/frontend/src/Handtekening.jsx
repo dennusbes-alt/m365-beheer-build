@@ -296,7 +296,7 @@ function Klant({ id, terug }) {
     return x;
   };
   // e-mail aan de medewerkers: hij komt er vanzelf onder, en zo zet je je eigen handtekening uit. Er gaat niets weg zonder nakijken en versturen.
-  const informeren = async () => { const m = await import('./Aankondigen.jsx'); m.aankondigen({ product: 'w:handtekening', klant: { tid: d.klant.id, company: d.klant.name } }); };
+  const informeren = async () => { const m = await import('./Aankondigen.jsx'); return m.aankondigen({ product: 'w:handtekening', klant: { tid: d.klant.id, company: d.klant.name } }); };
   const aangezet = async () => { const eerste = d.stand !== 'ingesteld'; if (await zetStand('ingesteld') && eerste && d.klant && d.klant.access !== false) informeren(); };
   const akkoord = async () => { const n = await vraagTekst('Wie van de klant is akkoord met deze handtekening?', { title: 'Klant is akkoord', okText: 'Vastleggen', plek: 'Naam', min: 2 }); if (n) zetStand('akkoord', n); };
   const bedrijfsTel = (site?.telefoon && !site.bezig ? site.telefoon : '') || oud?.nummers.find((x) => x.soort === 'vast' && x.van === 'bedrijf')?.t || '';
@@ -670,6 +670,28 @@ function Gegevens({ dagenErbij, algemeen, id, f, nodig, pers, herlaad, setTel, n
 }
 
 // ---------------------------------------------------------------- 3. overzetten naar INKY
+// de e-mail met handleiding aan de medewerkers (Aankondigen.jsx, onderwerp w:handtekening): altijd zichtbaar, ook als de handtekening nog op proef staat
+function Uitleggen({ d, informeren }) {
+  const [eerder, setEerder] = useState(null);
+  const tid = d.klant?.id;
+  const lees = () => (tid ? api('ak.lijst', { alle: true }, { quiet: true, nobusy: true }).then((r) => setEerder(r.items.find((x) => x.tid === tid && x.product === 'w:handtekening' && ['verstuurd', 'gepland', 'bezig'].includes(x.status)) || null)).catch(() => {}) : undefined);
+  useEffect(() => { lees(); }, [tid, d.stand]); // eslint-disable-line react-hooks/exhaustive-deps
+  const open = async () => { await informeren(); lees(); };
+  const actief = d.stand === 'ingesteld';
+  return (<Card title="Medewerkers laten weten" icon={Mail}>
+    <p style={{ marginTop: 0 }}>Een e-mail met handleiding (PDF) voor de medewerkers van {d.team.name}:</p>
+    <ul style={{ margin: '0 0 12px', paddingLeft: 20, lineHeight: 1.6 }}>
+      <li>wat de nieuwe handtekening doet: hij komt vanzelf onder elke e-mail die je verstuurt;</li>
+      <li>hoe je je eigen handtekening uitzet in de nieuwe Outlook, de klassieke Outlook en op je telefoon;</li>
+      <li>hoe je controleert of je naam, functie en telefoonnummer kloppen.</li></ul>
+    {eerder && <Msg kind="ok">{eerder.status === 'gepland' ? 'Ingepland voor' : 'Verstuurd op'} {new Date((eerder.when || eerder.at) * 1000).toLocaleString('nl-NL', { dateStyle: 'medium', timeStyle: 'short' })} aan {eerder.aantal} medewerker{eerder.aantal === 1 ? '' : 's'}, door {eerder.by}.</Msg>}
+    <div className="btns" style={{ alignItems: 'center' }}>
+      <Btn v={actief && !eerder ? 'p' : undefined} icon={Mail} disabled={!informeren} onClick={open}>{eerder ? 'Nog een keer bekijken of versturen' : 'E-mail en handleiding bekijken'}</Btn>
+      <span className="hint" style={{ margin: 0 }}>{!informeren ? 'Kies eerst de Microsoft 365-klant.' : actief ? 'Je kiest daarna zelf aan wie en wanneer hij weggaat.' : 'Verstuur hem pas als de handtekening voor iedereen aanstaat. Dit venster opent dan ook vanzelf.'}</span>
+    </div>
+  </Card>);
+}
+
 function InInky({ d, setD, id, ingesteld, informeren, voorgelegd, akkoord }) {
   const [klaar, setKlaar] = useState(d.klaar);
   useEffect(() => { setKlaar(d.klaar); }, [d.klaar]);
@@ -699,12 +721,12 @@ function InInky({ d, setD, id, ingesteld, informeren, voorgelegd, akkoord }) {
         {d.logo && <Btn s icon={Download} onClick={() => logo()}>Logo opslaan</Btn>}
         {d.banner && <Btn s icon={Download} onClick={() => logo('banner')}>Banner opslaan</Btn>}
         {!aan && <Btn s icon={Vink} onClick={klaarMelden}>{d.stand === 'ingesteld' ? 'Aangepast in INKY' : 'Hij staat aan in INKY'}</Btn>}
-        {d.stand === 'ingesteld' && <Btn s icon={Mail} disabled={!informeren} onClick={informeren} title={informeren ? 'E-mail met uitleg: hij komt er vanzelf onder, en zo zet je je eigen handtekening uit' : 'Kies eerst de Microsoft 365-klant'}>Medewerkers informeren</Btn>}
         <span className="hint" style={{ margin: 0 }}>{n} van {alle.length} gedaan</span>
       </div>
       {!aan && (!d.akkoord || d.akkoord.gewijzigd) && <p className="hint" style={{ marginBottom: 0 }}>{d.stand === 'voorgelegd' ? 'Het voorbeeld ligt bij de klant.' : 'Eerst aan de klant laten zien? Dat mag, het hoeft niet.'}{' '}
         {d.stand === 'ontwerp' && <><button type="button" className="ht-maak" onClick={voorgelegd}>Voorbeeld is gestuurd</button> of </>}<button type="button" className="ht-maak" onClick={akkoord}>{d.stand === 'ontwerp' ? 'klant is akkoord' : 'Klant is akkoord'}</button></p>}
     </Card>
+    <Uitleggen d={d} informeren={informeren} />
     {!aan && <h3 style={{ margin: '18px 0 0' }}>Wat de app in INKY invult</h3>}
     {!aan && <p className="hint" style={{ margin: '2px 0 0' }}>Liever zelf doen, of wil je iets nakijken? Dit staat per scherm van INKY op volgorde.</p>}
     {d.stappen.map((s, x) => { const af = s.items.every(is); const uit = x === (gekozen ?? eerste); return (
