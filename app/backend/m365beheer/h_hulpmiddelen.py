@@ -4,8 +4,7 @@ Zelfde versleutelde kanaal als de verkenner (h_verkenner, console/verkenner.ps1)
 - Schijfruimte: alle mappen en de grootste bestanden van een schijf of map. Bestanden die alleen online staan (OneDrive) tellen niet mee.
   Opruimen (v2.173, con.ruimte.weg): gekozen mappen en bestanden definitief weg, of alleen leeg (prullenbak, tijdelijke bestanden, oude updates).
   `vast()` bepaalt wat nooit weg mag; het scherm toont daar geen knop en de app weigert het ook zelf.
-- Netwerkscan: welke apparaten zijn er in het netwerk van deze computer (ping, ARP, DNS, NetBIOS, zes bekende poorten). Alleen privenetwerken,
-  hooguit 1024 adressen per keer. Merk uit een korte lijst van bekende MAC-adressen (MERKEN), nooit via internet; onbekend blijft onbekend.
+- Netwerkscan: hier alleen de netwerken van de computer en het nalezen van een bereik (alleen privenetwerken, hooguit 1024 adressen); de scan zelf staat in h_netwerk.
 """
 from __future__ import annotations
 
@@ -18,18 +17,6 @@ from .context import Ctx, api
 
 PRIVE = [ipaddress.ip_network(x) for x in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')]
 MAX_ADRES = 1024
-DIENST = {80: 'Webpagina', 443: 'Webpagina (https)', 445: 'Windows-delen', 3389: 'Extern bureaublad', 22: 'SSH', 9100: 'Printer'}
-# eerste zes tekens van het MAC-adres per merk (openbare IEEE-toewijzingen); alleen wat je bij klanten vaak ziet
-MERKEN = {
-    'VMware (virtueel)': '005056 000C29 000569', 'Hyper-V (virtueel)': '00155D', 'VirtualBox (virtueel)': '080027', 'Raspberry Pi': 'B827EB DCA632 E45F01 D83ADD 28CDC1',
-    'Synology': '001132 9009D0', 'QNAP': '245EBE 00089B', 'Fortinet': '00090F 906CAC 085B0E 704CA5 E81CBA', 'WatchGuard': '00907F', 'Netgate (pfSense)': '0008A2 90EC77',
-    'Ubiquiti': '00156D 002722 0418D6 18E829 245A4C 24A43C 44D9E7 687251 68D79A 70A741 7483C2 74ACB9 788A20 784558 802AA8 AC8BA9 B4FBE4 D021F9 D8B370 DC9FDB E063DA E43883 F09FC2 F492BF FCECDA',
-    'Yealink': '001565 805EC0 805E0C 249AD8', 'Brother': '008077 001BA9 30055C', 'Canon': '000085 001E8F 180CAC', 'Epson': '000048 0026AB 64EB8C', 'Kyocera': '00C0EE', 'Ricoh': '000074 002673',
-    'Konica Minolta': '00206B', 'Xerox': '0000AA 9C934E', 'Lexmark': '000400 002000', 'Zebra': '00074D', 'Axis': '00408C ACCC8E B8A44F', 'Hikvision': 'C056E3 4419B6 4CBD8F BCAD28', 'Dahua': '3CEF8C 9002A9',
-    'Sonos': '000E58 5CAAFD 949F3E 7828CA B8E937 347E5C 48A6B8 542A1B', 'Philips Hue': '001788 ECB5FA', 'TP-Link': '50C7BF 98DAC4 B04E26', 'Netgear': '00146C A040A0 9C3DCF 28C68E',
-    'Cisco Meraki': '00180A 881544 E0553D 0C8DDB AC17C8', 'Aruba': '000B86 24DEC6 94B40F', 'HP': '3CD92B 9C8E99 0017A4', 'Dell': '001422 B8CA3A F8BC12 1866DA D4BED9',
-}
-_MERK = {x: m for m, l in MERKEN.items() for x in l.split()}
 
 
 # ---------------------------------------------------------------- schijfruimte
@@ -146,16 +133,6 @@ def con_ruimte_stand(c: Ctx, b: dict) -> dict:
 
 
 # ---------------------------------------------------------------- netwerkscan
-def fabrikant(mac: str) -> str:
-    """Fabrikant bij een MAC-adres; een willekeurig adres (telefoons, privacy) heeft er geen."""
-    m = re.sub(r'[^0-9A-F]', '', (mac or '').upper())
-    if len(m) != 12:
-        return ''
-    if int(m[1], 16) & 2:
-        return 'willekeurig adres'
-    return _MERK.get(m[:6], '')
-
-
 def adressen(t: str) -> list[str]:
     """'192.168.1.0/24', '192.168.1.10-50', '192.168.1.1-192.168.2.20' of losse adressen met een komma -> lijst."""
     uit: list[ipaddress.IPv4Address] = []
@@ -203,20 +180,3 @@ def con_netten(c: Ctx, b: dict) -> dict:
         l.append({**x, 'net': str(i.network), 'scan': str(net), 'deel': net != i.network})
     l.sort(key=lambda x: (not x.get('gw'), bool(re.search(r'vpn|tap|hyper-v|virtual|vmware|docker|wsl', f"{x.get('n')} {x.get('d')}", re.I))))
     return {'l': l}
-
-
-@api('con.netscan')
-def con_netscan(c: Ctx, b: dict) -> dict:
-    """{id, bereik}: apparaten in het netwerk van de klant, gezien vanaf deze computer."""
-    bereik = str(b.get('bereik') or '').strip()[:400]
-    l = adressen(bereik)
-    s, v = V._v(c, b)
-    r = V._doe(v, {'a': 'netscan', 'l': l}, 240)
-    uit = []
-    for x in r.get('l') or []:
-        mac, po = str(x.get('mac') or ''), sorted(int(p) for p in (x.get('p') or []))
-        uit.append({'ip': x['ip'], 'ms': x.get('ms', -1), 'ping': bool(x.get('ping')), 'mac': mac, 'vendor': fabrikant(mac), 'name': str(x.get('naam') or ''), 'self': bool(x.get('zelf')),
-                    'ports': [{'p': p, 'n': DIENST.get(p, str(p))} for p in po]})
-    uit.sort(key=lambda x: int(ipaddress.IPv4Address(x['ip'])))
-    V._verslag(v, f"netwerkscan {bereik}: {len(uit)} apparaten gevonden")
-    return {'l': uit, 'n': len(l)}

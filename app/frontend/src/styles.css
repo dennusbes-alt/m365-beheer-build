@@ -1394,7 +1394,17 @@ tr.fa-kies > td { background: #eaf6fc }
 
 /* apparaten */
 .rmm-twee { align-items: start }
-.ap-zij { position: sticky; top: 8px }
+.rmm-twee .mk-groepen { max-height: none; overflow: visible }
+/* v2.174: staat een venster (console) links of rechts in beeld, dan gebruikt de apparatenlijst de vrije helft in plaats van eronder door te lopen */
+@media (min-width: 1200px) {
+  body:has(.vframe.rechts) .shell-inhoud:has(.rmm-twee) { padding-right: calc(50vw + 4px) }
+  .applayout:has(> .sidebar.compact) { --zijb: 64px }
+  body:has(.vframe.links) .shell-inhoud:has(.rmm-twee) { padding-left: calc(50vw - var(--zijb, 250px)) }
+  body:has(.vframe:is(.links, .rechts)) .rmm-twee { grid-template-columns: minmax(0, 1fr) }
+  body:has(.vframe:is(.links, .rechts)) .rmm-twee :is(.mk-ip, .mk-ipkop) { display: none }
+}
+/* geen lijst in een lijst; die hield halverwege het scherm op zodra het paneel ernaast langer was */
+.ap-zij { position: sticky; top: 8px; max-height: calc(100vh - 96px); overflow-y: auto; overscroll-behavior: contain }
 .mk-telling { margin: 0 2px 4px }
 .mk-groepen { gap: 8px }
 .mk-groep { border-color: #d7e3ec; border-radius: 6px; box-shadow: none }
@@ -6039,13 +6049,21 @@ button.prb-tegel:not(:disabled) { cursor: pointer; }
 .sr-deel { display: flex; gap: 8px; align-items: center } .sr-deel i { flex: 1; min-width: 60px } .sr-deel small { width: 34px; text-align: right; color: #536676 }
 .sr-g { text-align: right; font-weight: 700; color: var(--navy); white-space: nowrap } .sr-k { text-align: right; color: #536676; font-size: 12.5px; white-space: nowrap }
 .sr-knop { display: flex; gap: 4px; justify-content: flex-end }
-.ns-rij { display: grid; grid-template-columns: 150px minmax(160px, 1.3fr) minmax(120px, .8fr) 170px minmax(200px, 1.4fr); gap: 12px; align-items: center; min-height: 38px; padding: 3px 14px; border-bottom: 1px solid #eef3f6; font-size: 13.5px } .ns-rij:not(.kop):hover { background: #f4fafd }
+.ns-rij { display: grid; grid-template-columns: minmax(190px, 1.5fr) 142px minmax(140px, 1.2fr) 140px minmax(210px, 1.4fr) 34px; gap: 12px; align-items: center; min-height: 46px; padding: 4px 14px; border-bottom: 1px solid #eef3f6; font-size: 13.5px } .ns-rij:not(.kop):hover { background: #f4fafd } .ns-rij.uit { background: #eef8fd; border-bottom-color: transparent }
 .ns-rij.kop { position: sticky; top: 0; z-index: 1; background: #f3f7fa; font-size: 12.5px; font-weight: 700; color: #4b5d6a } .ns-rij.kop button { border: 0; background: none; font: inherit; color: inherit; text-align: left; padding: 4px 0; cursor: pointer } .ns-rij.kop button.on { color: var(--navy); text-decoration: underline; text-underline-offset: 3px }
 .ns-rij em { color: #6b7c89; font-style: normal } .ns-naam { min-width: 0; overflow-wrap: anywhere; font-weight: 700; color: var(--navy) } .ns-naam em { font-weight: 400 } .ns-naam small { display: block; font-weight: 400; font-size: 12px; color: #536676 }
 .ns-kop button { border: 0; background: none; font: 13px "Cascadia Mono", Consolas, Menlo, monospace; color: #33505f; cursor: pointer; padding: 3px 0; display: inline-flex; gap: 5px; align-items: center } .ns-kop button svg { opacity: 0 } .ns-kop button:hover svg, .ns-kop button:focus-visible svg { opacity: 1 }
-.ns-p { display: flex; flex-wrap: wrap; gap: 4px } .ns-p i { font-style: normal; font-size: 12px; background: #e6f2f9; color: var(--navy); border-radius: 4px; padding: 2px 7px }
-@container (max-width: 980px) { .sr-rij { grid-template-columns: 20px minmax(170px, 1fr) 120px 72px 78px 178px } .sr-rij > :nth-child(5) { display: none } .ns-rij { grid-template-columns: 128px minmax(120px, 1.2fr) minmax(90px, .7fr) 152px minmax(130px, 1.2fr); gap: 10px } }
-@container (max-width: 680px) { .sr-rij { grid-template-columns: 20px minmax(120px, 1fr) 70px 70px 176px } .sr-rij > :nth-child(6) { display: none } .ns-rij { grid-template-columns: 124px 1fr 1fr } .ns-rij > :nth-child(3), .ns-rij > :nth-child(4) { display: none } }
+.ns-p { display: flex; flex-wrap: wrap; gap: 5px; align-items: center } .ns-p i { font-style: normal; font-size: 12px; background: #eef2f5; color: #4b5d6a; border-radius: 4px; padding: 3px 7px }
+.ns-p button { display: inline-flex; gap: 5px; align-items: center; border: 1px solid #b7d6e6; background: #fff; color: #11628a; border-radius: 5px; padding: 4px 9px; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer } .ns-p button:hover:not(:disabled) { background: #e3f4fc; border-color: #1b7ea9 } .ns-p button:disabled { cursor: default; opacity: .6 } .ns-p .spin { width: 12px; height: 12px; margin: 0 }
+.ns-wie { display: flex; gap: 10px; align-items: center; min-width: 0 } .ns-ic { flex: none; color: #1b7ea9 } .ns-ic.geen { color: #8596a3 } .ns-merk { min-width: 0; overflow-wrap: anywhere } .ns-merk small { display: block; font-size: 12px; color: #536676; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.ns-meer button { display: grid; place-items: center; width: 32px; height: 32px; border: 0; background: none; border-radius: 5px; color: #33505f; cursor: pointer } .ns-meer button:hover { background: #dcedf6 } .ns-meer svg { transition: transform .15s } .ns-rij.uit .ns-meer svg { transform: rotate(180deg) }
+.ns-p small { font-size: 12.5px; color: #536676 } .ns-lbl { display: block; font-size: 12.5px; color: #33505f; margin-bottom: 5px } .ns-zoek { flex: 1; min-width: 150px; max-width: 280px } .ns-balk { flex-wrap: nowrap } .ns-balk select { width: auto; flex: none } .ns-balk button { flex: none; margin-left: auto }
+.ns-uitleg { align-items: center } .ns-uitleg .linkknop { display: inline-flex; gap: 5px; align-items: center }
+.ns-detail { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(280px, 1.2fr); gap: 14px 32px; padding: 6px 14px 16px 42px; background: #eef8fd; border-bottom: 1px solid #cfdde8; font-size: 13.5px } .ns-detail dl { margin: 0; display: grid; gap: 5px; align-content: start } .ns-detail dl div { display: grid; grid-template-columns: 150px 1fr; gap: 10px } .ns-detail dt { color: #536676 } .ns-detail dd { margin: 0; color: var(--navy); overflow-wrap: anywhere }
+.ns-acties { display: grid; gap: 11px; align-content: start } .ns-acties form { display: flex; gap: 8px; align-items: flex-end } .ns-acties label { flex: 1; min-width: 0; margin: 0; font-size: 12.5px; color: #33505f } .ns-acties label input { display: block; width: 100%; margin-top: 4px } .ns-knoppen { display: flex; flex-wrap: wrap; gap: 8px }
+.ns-weg { display: grid; gap: 4px; padding: 14px } .ns-weg > b { color: var(--navy) } .ns-weg > span { color: #536676; font-size: 13px } .ns-weg div { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 6px 0; border-top: 1px solid #eef3f6; font-size: 13.5px } .ns-weg div span { flex: 1; color: #536676 }
+@container (max-width: 980px) { .sr-rij { grid-template-columns: 20px minmax(170px, 1fr) 120px 72px 78px 178px } .sr-rij > :nth-child(5) { display: none } .ns-rij { grid-template-columns: minmax(150px, 1.4fr) 132px minmax(120px, 1.1fr) minmax(200px, 1.2fr) 34px; gap: 10px } .ns-rij > :nth-child(4) { display: none } }
+@container (max-width: 680px) { .sr-rij { grid-template-columns: 20px minmax(120px, 1fr) 70px 70px 176px } .sr-rij > :nth-child(6) { display: none } .ns-rij { grid-template-columns: minmax(0, 1fr) 126px 34px } .ns-rij > :nth-child(3) { display: none } .ns-rij > :nth-child(5) { grid-row: 2; grid-column: 1 / -1; padding-left: 28px } .ns-rij.kop > :nth-child(5) { display: none } .ns-detail { grid-template-columns: 1fr; padding-left: 14px } }
 /* v2.172: taakbeheer, als gebruiker en certificaat in de console */
 .tb .bh-filters, .ag .bh-filters { flex-wrap: wrap } .ag .bh-filters button { display: inline-flex; gap: 6px; align-items: center }
 .tb-kort { margin-left: auto; color: #62717d; font-size: 13px; white-space: nowrap } .tb-kort b { color: #323841; margin-right: 8px; font-variant-numeric: tabular-nums }

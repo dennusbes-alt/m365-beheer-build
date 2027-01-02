@@ -563,25 +563,26 @@ public class JdSchijf1 {
                 foreach ($x in @(& "$env:windir\System32\arp.exe" -a 2>$null)) { if ($x -match '^\s+(\d+\.\d+\.\d+\.\d+)\s+((?:[0-9a-f]{2}-){5}[0-9a-f]{2})\s' -and $wil[$matches[1]] -and $matches[2] -notmatch '^(ff-ff|01-00-5e|00-00-00-00)') { $ip = $matches[1]; $mac = $matches[2].ToUpper() -replace '-', ':'; if (-not $h.ContainsKey($ip)) { $h[$ip] = @{ ip = $ip; ms = -1L; ping = $false; naam = ''; p = @() } }; $h[$ip].mac = $mac } }
                 foreach ($n in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) { foreach ($a in $n.GetIPProperties().UnicastAddresses) { $ip = "$($a.Address)"; if ($h.ContainsKey($ip) -and $a.Address.AddressFamily -eq 'InterNetwork') { $h[$ip].mac = $n.GetPhysicalAddress().ToString() -replace '(..)(?!$)', '$1:'; $h[$ip].zelf = $true; $h[$ip].naam = $env:COMPUTERNAME } } }
                 $ips = @($h.Keys)
-                # namen: DNS van de klant en daarna de Windows-naam (NetBIOS)
-                $dns = @($ips | ForEach-Object { @{ ip = $_; t = [Net.Dns]::GetHostEntryAsync($_) } }); & $nu @($dns | ForEach-Object { $_.t }) 5000
-                foreach ($x in $dns) { if ($x.t.IsCompleted -and -not $x.t.IsFaulted -and -not $x.t.IsCanceled) { $n = "$($x.t.Result.HostName)"; if ($n -and $n -ne $x.ip) { $h[$x.ip].naam = $n } } }
+                # namen uit de DNS van de klant; daarna wat de apparaten zelf vertellen (netwerk.cs: poorten, webpagina, certificaat, NetBIOS, mDNS, UPnP, SNMP)
+                $dns = @($ips | ForEach-Object { @{ ip = $_; t = [Net.Dns]::GetHostEntryAsync($_) } }); $eigen = @(); $r.gw = @(); $r.dns = @()
+                foreach ($n in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) { if ("$($n.OperationalStatus)" -ne 'Up' -or "$($n.NetworkInterfaceType)" -in 'Loopback', 'Tunnel') { continue }; $e = $n.GetIPProperties()
+                    foreach ($a in $e.UnicastAddresses) { if ($a.Address.AddressFamily -eq 'InterNetwork' -and "$($a.Address)" -notlike '169.254.*') { $eigen += "$($a.Address)" } }; foreach ($a in $e.GatewayAddresses) { $r.gw += "$($a.Address)" }; foreach ($a in $e.DnsAddresses) { $r.dns += "$a" } }
                 try {
-                    $udp = New-Object Net.Sockets.UdpClient 0; $udp.Client.IOControl(-1744830452, [byte[]](0, 0, 0, 0), $null) | Out-Null
-                    $vraag = [byte[]](@(0x4A, 0x44, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0x20, 0x43, 0x4B) + @(0x41) * 30 + @(0, 0, 0x21, 0, 1))
-                    foreach ($ip in @($ips | Where-Object { -not $h[$_].naam })) { try { [void]$udp.Send($vraag, $vraag.Length, $ip, 137) } catch { } }
-                    $tot = [DateTime]::UtcNow.AddMilliseconds(1800)
-                    while ([DateTime]::UtcNow -lt $tot) { if (-not $udp.Available) { [Threading.Thread]::Sleep(20); continue }
-                        $van = New-Object Net.IPEndPoint ([Net.IPAddress]::Any, 0); $b = $udp.Receive([ref]$van); $ip = "$($van.Address)"
-                        if ($b.Length -gt 57 -and $h.ContainsKey($ip)) { for ($i = 0; $i -lt $b[56] -and 57 + 18 * $i + 17 -lt $b.Length; $i++) { $q = 57 + 18 * $i; if ($b[$q + 15] -eq 0 -and -not ($b[$q + 16] -band 0x80)) { $h[$ip].naam = [Text.Encoding]::ASCII.GetString($b, $q, 15).Trim(); break } } } }
-                } catch { } finally { if ($udp) { $udp.Close() } }
-                # open diensten
-                $w = @(foreach ($ip in $ips) { foreach ($po in 80, 443, 445, 3389, 22, 9100) { , @($ip, $po) } })
-                for ($i = 0; $i -lt $w.Count; $i += 240) {
-                    $deel = @(foreach ($x in $w[$i..([Math]::Min($i + 239, $w.Count - 1))]) { $c = New-Object Net.Sockets.TcpClient; @{ x = $x; c = $c; t = $c.ConnectAsync($x[0], $x[1]) } }); & $nu @($deel | ForEach-Object { $_.t }) 1200
-                    foreach ($x in $deel) { if ($x.t.IsCompleted -and -not $x.t.IsFaulted -and $x.c.Connected) { $h[$x.x[0]].p += $x.x[1] }; try { $x.c.Close() } catch { } }
-                }
+                    if (-not ('JdNet' -as [type])) { Add-Type -TypeDefinition ([string]$o.cs) -ErrorAction Stop }
+                    if ($ips.Count) { $k2 = [JdNet]::Kijk([string[]]$ips, [int[]]@($o.p), [string[]]$eigen); foreach ($ip in $ips) { $h[$ip].p = @($k2[$ip].p); $h[$ip].i = $k2[$ip].i } }
+                } catch { $r.let = "$($_.Exception.Message)" }
+                & $nu @($dns | ForEach-Object { $_.t }) 3000
+                foreach ($x in $dns) { if ($x.t.IsCompleted -and -not $x.t.IsFaulted -and -not $x.t.IsCanceled) { $n = "$($x.t.Result.HostName)"; if ($n -and $n -ne $x.ip) { $h[$x.ip].dns = $n } } }
                 $r.l = @($h.Values); $r.n = $l.Count
+            }
+            'netcode' { if (-not ('JdMux' -as [type])) { Add-Type -TypeDefinition ([string]$o.cs) -ErrorAction Stop } }
+            'netping' {
+                $q = New-Object Net.NetworkInformation.Ping; $r.l = @(foreach ($i in 1..4) { try { $a = $q.Send([string]$o.ip, 1500); if ("$($a.Status)" -eq 'Success') { [long]$a.RoundtripTime } else { -1L } } catch { -1L }; [Threading.Thread]::Sleep(250) }); $q.Dispose()
+            }
+            'netwek' {
+                $m = [byte[]]@("$($o.mac)" -split '[:-]' | ForEach-Object { [Convert]::ToByte($_, 16) }); if ($m.Length -ne 6) { throw 'Dit MAC-adres klopt niet.' }; $b = [byte[]](@(255) * 6 + $m * 16); $r.n = 0
+                foreach ($n in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) { if ("$($n.OperationalStatus)" -ne 'Up' -or "$($n.NetworkInterfaceType)" -in 'Loopback', 'Tunnel') { continue }
+                    foreach ($a in $n.GetIPProperties().UnicastAddresses) { if ($a.Address.AddressFamily -ne 'InterNetwork') { continue }; try { $u = New-Object Net.Sockets.UdpClient (New-Object Net.IPEndPoint ($a.Address, 0)); $u.EnableBroadcast = $true; foreach ($i in 1..3) { [void]$u.Send($b, $b.Length, '255.255.255.255', 9) }; $u.Close(); $r.n++ } catch { } } }
             }
             # ---- v2.172: taakbeheer, opdrachten als de aangemelde gebruiker en een certificaat (PFX) bij een gebruiker
             'sessies' { $r.l = @(Sessies) }
@@ -870,14 +871,17 @@ function Step-Xfer([string]$id) {   # een ronde: klare verzoeken verwerken, nieu
     $druk
 }
 
-# ------------------------------------------------------------ extern bureaublad: alleen naar de eigen RDP-poort van deze computer
+# ------------------------------------------------------------ extern bureaublad: alleen naar de eigen RDP-poort van deze computer. Met net (v2.174): JdMux,
+# verbindingen naar apparaten in het eigen netwerk (alleen privadressen; de app laat alleen apparaten uit de laatste scan toe)
 $tun = @{}
 function Stop-Tun([string]$id, [string]$fout) { $t = $tun[$id]; if (-not $t) { return }; $tun.Remove($id); try { $t.c.Close() } catch { }; Add-Uit @{ t = 'tun'; x = $id; dicht = $true; n = $t.uit; fout = $fout } }
-function Start-Tun([string]$id) {
-    if ($id -notmatch '^[0-9a-f]{16}$' -or $tun.ContainsKey($id) -or $tun.Count -ge 4) { return }
-    try { $poort = [int](Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp').PortNumber; if ($env:JD_TESTPOORT) { $poort = [int]$env:JD_TESTPOORT }
+function Start-Tun([string]$id, [bool]$net) {
+    if ($id -notmatch '^[0-9a-f]{16}$' -or $tun.ContainsKey($id) -or $tun.Count -ge 5) { return }
+    try {
+        if ($net) { $c = New-Object JdMux ([bool]$env:JD_TESTPOORT); $s = $c } else {
+        $poort = [int](Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp').PortNumber; if ($env:JD_TESTPOORT) { $poort = [int]$env:JD_TESTPOORT }
         $c = New-Object Net.Sockets.TcpClient; $c.NoDelay = $true; if (-not $c.ConnectAsync('127.0.0.1', $poort).Wait(5000)) { $c.Close(); throw 'De RDP-poort reageert niet.' }
-        $s = $c.GetStream(); $b = New-Object byte[] 131072
+        $s = $c.GetStream() }; $b = New-Object byte[] 131072
         $tun[$id] = @{ c = $c; s = $s; b = $b; lees = $s.ReadAsync($b, 0, $b.Length); uit = 0L; zend = @{}; haal = @{}; vraag = 0L; in = 0L; klaar = @{}; weg = (New-Object System.Collections.ArrayList); einde = $false; mis = 0 }
         Add-Uit @{ t = 'tun'; x = $id; ok = $true }
     } catch { Add-Uit @{ t = 'tun'; x = $id; dicht = $true; n = 0; fout = (Get-Fout $_.Exception) } }
@@ -928,7 +932,7 @@ try {
                             'act' { $p = [PowerShell]::Create(); $p.RunspacePool = $pool; [void]$p.AddScript($acties.ToString()).AddArgument([string]$o.o); $loopt[[string]$o.id] = @{ p = $p; h = $p.BeginInvoke() } }
                             'stop' { $a = $loopt[[string]$o.id]; if ($a) { [void]$a.p.BeginStop($null, $null) } }
                             'xfer' { Start-Xfer $o }
-                            'tun' { if ($o.a -eq 'open') { Start-Tun ([string]$o.x) } else { Stop-Tun ([string]$o.x) '' } }
+                            'tun' { if ($o.a -eq 'open') { Start-Tun ([string]$o.x) ([bool]$o.net) } else { Stop-Tun ([string]$o.x) '' } }
                             'xstop' { Stop-Xfer ([string]$o.x) '' }
                             'bye' { $script:eind = 'dicht' }
                         }

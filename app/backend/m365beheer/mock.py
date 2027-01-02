@@ -4867,17 +4867,18 @@ def _evt_doe(v, o, sec):
     return r
 
 
-_CON_S = {'opdrachten': []}   # blijft bestaan, zodat taakbeheer met de vorige meting kan rekenen
-_HVK._v = lambda c, b: (_CON_S, {})
+_CON_S = {'opdrachten': [], 'uid': 'd-1'}   # blijft bestaan, zodat taakbeheer met de vorige meting kan rekenen
+_CON_V: dict = {'stand': 'open'}
+_HVK._v = lambda c, b: (_CON_S, _CON_V)
 _HVK._doe = _evt_doe
 _HVK._verslag = lambda v, t: None
 
 
-# ---------- v2.171: schijfruimte en netwerkscan (verzonnen schijf en netwerk; de verwerking in h_hulpmiddelen is echt) ----------
+# ---------- v2.171: schijfruimte en netwerkscan (verzonnen schijf en netwerk; de verwerking in h_hulpmiddelen en h_netwerk is echt) ----------
 _RUIMTE = {'t0': 0.0, 'stop': False}
 
 
-_NEP = ('schijven', 'ruimte', 'ruim', 'ruimtestand', 'ruimtestop', 'netten', 'netscan', 'sessies', 'taken', 'taakeind', 'taakprio', 'sessiedoe', 'opstart', 'opstartzet', 'alsstart', 'alslees', 'alsstop', 'pfx', 'certs')
+_NEP = ('schijven', 'ruimte', 'ruim', 'ruimtestand', 'ruimtestop', 'netten', 'netscan', 'netping', 'netwek', 'netcode', 'sessies', 'taken', 'taakeind', 'taakprio', 'sessiedoe', 'opstart', 'opstartzet', 'alsstart', 'alslees', 'alsstop', 'pfx', 'certs')
 _TAAK = {'t0': time.time() - 20, 'weg': set(), 'prio': {}, 'als': {}, 'ses': [{'z': 2, 'aan': True, 'u': 'VOORBEELD\\a.jansen', 'sid': 'S-1-5-21-1000-2000-3000-1104', 'st': 'Console'}, {'z': 3, 'aan': False, 'u': 'VOORBEELD\\p.devries', 'sid': 'S-1-5-21-1000-2000-3000-1107', 'st': ''}],
          'op': [{'id': 'a', 'u': '', 'n': 'SecurityHealth', 'c': r'C:\Windows\System32\SecurityHealthSystray.exe', 'aan': True}, {'id': 'b', 'u': 'VOORBEELD\\a.jansen', 'n': 'OneDrive', 'c': r'"C:\Program Files\Microsoft OneDrive\OneDrive.exe" /background', 'aan': True},
                 {'id': 'c', 'u': 'VOORBEELD\\a.jansen', 'n': 'Oude scannerhulp', 'c': r'C:\Program Files (x86)\Scanner\hulp.exe -tray', 'aan': True}, {'id': 'd', 'u': '', 'n': 'Muziekspeler', 'c': r'C:\Program Files\Muziek\speler.exe --min', 'aan': False}],
@@ -4947,7 +4948,7 @@ def _taak_doe(v, o):
 
 def _hulp_doe(v, o, sec):
     gb, nu = 2 ** 30, int(time.time())
-    if o['a'] in _NEP[7:]:
+    if o['a'] in _NEP[_NEP.index('sessies'):]:
         return _taak_doe(v, o)
     if o['a'] == 'schijven':
         return {'l': [{'p': 'C:', 'n': 'Windows', 'g': 237 * gb, 'v': 9 * gb, 'f': 'NTFS'}, {'p': 'D:', 'n': 'Data', 'g': 931 * gb, 'v': 512 * gb, 'f': 'NTFS'}]}
@@ -4971,14 +4972,24 @@ def _hulp_doe(v, o, sec):
                 'wolk': 'C:\\Users\\a.jansen\\OneDrive - Voorbeeld', 'n': 412000, 'm': 96000, 'g': 214 * gb, 'totaal': 237 * gb, 'vrij': 9 * gb, 'dicht': 12, 'over': 0, 'half': _RUIMTE['stop'], 'sec': 5}
     if o['a'] == 'netten':
         return {'l': [{'ip': '192.168.10.24', 'mask': '255.255.255.0', 'gw': '192.168.10.1', 'n': 'Ethernet', 'd': 'Intel Ethernet'}, {'ip': '10.8.0.6', 'mask': '255.255.255.0', 'gw': '', 'n': 'OpenVPN', 'd': 'TAP'}]}
+    if o['a'] == 'netping':
+        time.sleep(1)
+        return {'l': [-1, -1, -1, -1] if o['ip'].endswith('.40') else [1, 2, 1, 1]}
+    if o['a'] in ('netwek', 'netcode'):
+        return {'n': 1}
     time.sleep(3)
-    return {'l': [{'ip': f'192.168.10.{i}', 'ms': ms, 'ping': ms >= 0, 'mac': mac, 'naam': n, 'p': p, 'zelf': i == 24} for i, ms, mac, n, p in
-                  [(1, 1, '90:6C:AC:10:20:30', 'router.voorbeeld.test', [443]), (5, 1, '00:11:32:AA:01:02', 'NAS01', [80, 443, 445]), (10, 0, '00:15:5D:0A:0B:0C', 'DC01.voorbeeld.test', [445, 3389]), (24, 0, '18:66:DA:11:22:33', 'PC-BALIE', [445]),
-                   (31, 3, '00:80:77:44:55:66', 'BRN008077445566', [80, 443, 9100]), (40, -1, '80:5E:C0:01:02:03', '', [80]), (112, 48, 'DA:31:9F:00:11:22', '', [])]]}
+    w = lambda n: {'win': n, 'windom': 'VOORBEELD', 'winver': '10.0.26100'}  # noqa: E731
+    return {'gw': ['192.168.10.1'], 'dns': ['192.168.10.10'], 'l': [{'ip': f'192.168.10.{i}', 'ms': ms, 'ping': ms >= 0, 'mac': mac, 'naam': 'PC-BALIE' if i == 24 else '', 'dns': dns, 'p': p, 'i': inf, 'zelf': i == 24} for i, ms, mac, dns, p, inf in
+                  [(1, 1, '14:49:BC:10:20:30', '', [22, 53, 80, 443], {'titel': 'Vigor 2865', 'srv': 'DWS', 'cert': 'Vigor Router'}), (2, 1, '78:45:58:10:20:31', '', [22], {'snmp': 'SW-SERVERRUIMTE', 'descr': 'USW-24-PoE, 7.1.26 switch'}), (5, 1, '00:11:32:AA:01:02', '', [22, 80, 443, 445, 5000, 5001], {'win': 'NAS01', 'windom': 'WORKGROUP', 'titel': 'NAS01 - Synology DiskStation', 'cert': 'synology'}),
+                   (10, 0, '00:15:5D:0A:0B:0C', 'DC01.voorbeeld.test', [53, 445, 3389], {**w('DC01'), 'winver': '10.0.20348'}), (24, 0, '18:66:DA:11:22:33', 'PC-BALIE.voorbeeld.test', [445], w('PC-BALIE')), (25, 1, '30:05:05:11:22:34', '', [445, 3389], w('KOR-PC-RECEPTIE')),
+                   (31, 3, '00:80:77:44:55:66', '', [80, 443, 631, 9100], {'mdns': 'BRN008077445566.local', 'titel': 'Brother MFC-L8690CDW series', 'descr': 'Brother NC-8900h, Firmware Ver.W', 'dienst': 'Brother MFC-L8690CDW series', 'dsoort': 'ipp'}), (40, -1, '80:5E:C0:01:02:03', '', [80, 443], {'titel': 'Yealink T54W Phone', 'srv': 'yealink embed httpd'}), (41, 2, '7C:2F:80:01:02:04', '', [80], {'titel': 'Login'}),
+                   (52, 4, '08:ED:ED:01:02:05', '', [80, 554], {'titel': 'WEB SERVICE'}), (60, 6, '48:A6:B8:01:02:06', '', [], {'upnp': '192.168.10.60 - Sonos Beam', 'upmodel': 'Sonos, Inc. Sonos Beam'}), (112, 48, 'DA:31:9F:00:11:22', '', [], {}), (113, 51, '9A:31:9F:00:11:23', '', [62078], {'mdns': 'iPhone-van-receptie.local'}), (140, 2, '00:23:C1:01:02:07', '', [], {})]]}
 
 
 _echt_doe = _HVK._doe
 _HVK._doe = lambda v, o, sec: _hulp_doe(v, o, sec) if o.get('a') in _NEP else _echt_doe(v, o, sec)
+API['con.netweb'] = lambda c, b: (time.sleep(1), {'url': f"https://{b['ip']}/", 'https': b['port'] in (443, 5001, 8443)})[1]   # testmodus: er gaat geen venster open
+API['con.netopen'] = lambda c, b: (time.sleep(1), {'gestart': b['port'] == 3389, 'adres': '127.0.0.1:50222', 'opdracht': f"ssh -p 50222 {b.get('user')}@127.0.0.1"})[1]
 API['con.ruimte.stand'] = lambda c, b: _hulp_doe({}, {'a': 'ruimtestop' if b.get('stop') else 'ruimtestand'}, 30)
 
 
@@ -8403,3 +8414,8 @@ _MRI.zet(_HRMM, _NEP_DEV)
 # ---------------------------------------------------------------- v2.173 klanttevredenheid, rapporten en blokuren
 from . import mock_tevredenheid as _MKT  # noqa: E402
 _MKT.zet(_V, _KIND, _RAW, _HKR, _NEP_AT)
+
+# ---------------------------------------------------------------- v2.174 klantenportaal
+from . import mock_portaal as _MKP  # noqa: E402
+_MKP.zet(_RAW)
+_NepAutotask.h = {'Username': 'app@voorbeeld.test'}   # het portaal eist een andere API-gebruiker dan de app zelf

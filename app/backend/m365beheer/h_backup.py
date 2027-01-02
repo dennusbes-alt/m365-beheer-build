@@ -1536,6 +1536,11 @@ def opwarmen(staat) -> None:
             printerplanner(staat)   # uitgelezen printers naar nieuwe groepsleden en eerder offline computers (elk uur)
         except Exception:  # noqa: BLE001
             pass
+        try:
+            from .h_portaal import planner as portaalplanner
+            portaalplanner(staat)   # klantenportaal: aanvragen ophalen en de gegevens per klant eens per dag klaarzetten (elke 5 minuten kijken)
+        except Exception:  # noqa: BLE001
+            pass
         from .h_wulokaal import planner as updateplanner
         updateplanner(staat)   # patchbeheer instellen op computers die eerder uit stonden (elk uur)
     except Exception:  # noqa: BLE001

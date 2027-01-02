@@ -145,13 +145,13 @@ def _verbinding(v: dict, r: dict, sok: socket.socket) -> None:
     n = 0
     try:
         sok.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        V._stuur(v, {'t': 'tun', 'x': x, 'a': 'open'})
+        V._stuur(v, {'t': 'tun', 'x': x, 'a': 'open', **({'net': 1} if r.get('net') else {})})   # net: meerdere verbindingen naar apparaten (h_netweb)
         tot = time.time() + 20
         with v['cv']:
             while not t['open'] and t['eind'] is None and v['stand'] == 'open' and time.time() < tot:
                 v['cv'].wait(0.5)
         if not t['open']:
-            r['fout'] = t['fout'] or 'De server neemt geen RDP-verbinding aan.'
+            r['fout'] = t['fout'] or ('De doorgang naar het netwerk kwam niet tot stand.' if r.get('net') else 'De server neemt geen RDP-verbinding aan.')
             return
         r['fout'], r['verb'] = '', r['verb'] + 1
         dr = [threading.Thread(target=f, daemon=True) for f in [stuurder] * 4 + [haler] * 4 + [schrijver]]

@@ -1,0 +1,50 @@
+/* Klantenportaal (v2.174): alleen wat de gedeelde bouwstenen niet hebben */
+.portaal td small { display: block; color: var(--mu); font-size: 12px; margin-top: 2px }
+.portaal h4, .modal .po-uitleg + h4 { margin: 18px 0 8px; color: var(--navy) }
+.po-mu { color: var(--mu) }
+.po-rood { color: #b3261e }
+.po-uitleg { margin: 0 0 12px; color: var(--mu); max-width: 90ch }
+.po-acties { display: flex; gap: 6px; justify-content: flex-end; align-items: center }
+.po-twee { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 4px 20px; align-items: start }
+.po-twee.boven { gap: 4px 32px }
+.po-twee input, .po-twee select, .po-stap-in > input, .po-stap-in > textarea, .modal .po-twee ~ input { width: 100% }
+.po-rollen { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px }
+.po-rollen button { text-align: left; border: 1px solid var(--bd2); border-radius: 6px; background: #fff; padding: 10px 12px; font: inherit; color: var(--tx); cursor: pointer }
+.po-rollen button:hover { border-color: var(--hd) }
+.po-rollen button:focus-visible { outline: 0; box-shadow: var(--focus) }
+.po-rollen button.aan { border-color: var(--hd); background: var(--acl); box-shadow: inset 0 0 0 1px var(--hd) }
+.po-rollen b { display: block; color: var(--navy) }
+.po-rollen small { color: var(--mu); font-size: 12px }
+.po-rechten { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 2px 16px; margin-bottom: 6px }
+.po-rechten small { color: var(--mu) }
+.po-onderdelen { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px; margin-bottom: 12px }
+.po-onderdelen > div { border: 1px solid var(--bd); border-radius: 6px; padding: 9px 12px; background: #f8fafb }
+.po-onderdelen > div.aan { background: #f0f8fc; border-color: #9cc7dc }
+.po-onderdelen small { display: block; margin-left: 33px; color: var(--mu); font-size: 12px }
+.po-onderdelen small.po-let, .hint.po-let { color: #8a4b00 }
+.po-bron { margin-bottom: 8px }
+.po-namen { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; max-height: 110px; overflow: auto }
+.po-bewaar { position: sticky; bottom: 0; display: flex; gap: 16px; align-items: center; justify-content: flex-end; padding: 12px 0; background: var(--bg); z-index: 2 }
+.po-log { max-height: 60vh; overflow: auto }
+.po-stappen { display: grid; gap: 10px; margin-bottom: 14px }
+.po-stap { background: #fff; border: 1px solid var(--bd); border-radius: 8px }
+.po-stap.open { border-color: #9cc7dc }
+.po-stap-kop { display: flex; gap: 14px; align-items: center; width: 100%; padding: 14px 18px; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: 8px }
+.po-stap-kop:disabled { opacity: .55; cursor: default }
+.po-stap-kop:focus-visible { outline: 0; box-shadow: var(--focus) }
+.po-stap-kop i { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--acl); color: var(--navy); font-style: normal; font-weight: 700 }
+.po-stap.ok .po-stap-kop i { background: #e5f5ec; color: #1b7a4b }
+.po-stap-kop span:not(.chip) { flex: 1 }
+.po-stap-kop b { display: block; color: var(--navy) }
+.po-stap-kop small { color: var(--mu) }
+.po-stap-in { padding: 4px 18px 18px 62px }
+.po-stap-in .btns { align-items: center; margin-top: 14px }
+.po-stap-in .hint { margin: 2px 0 }
+.po-lijst { margin: 0 0 12px; padding-left: 20px; line-height: 1.7 }
+.po-proef { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px }
+.po-proef .msg { flex-basis: 100% }
+.po-woorden { display: grid; gap: 6px }
+.po-woorden label { display: grid; grid-template-columns: 1fr minmax(170px, 1fr); gap: 10px; align-items: center }
+@media (max-width: 760px) { .po-stap-in { padding-left: 18px } }
+.po-zoek { flex: 0 1 290px; min-width: 200px }
+.po-zoek > * { width: 100% }
