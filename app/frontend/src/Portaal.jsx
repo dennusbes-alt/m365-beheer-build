@@ -1,4 +1,4 @@
-// Klantenportaal (Klanten, v2.174): per klant instellen wie erbij mag en wat die ziet, uitnodigen met handleiding, meekijken, mededelingen en
+// Klantenportaal (Beheer, v2.174): per klant instellen wie erbij mag en wat die ziet, uitnodigen met handleiding, meekijken, mededelingen en
 // documenten. Inrichten alleen voor de app-beheerder en de directie. Backend: h_portaal.py (po.*); de website zelf: server/portaal.
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, CheckCircle2, ClipboardCopy, Eye, FileText, Globe, History, KeyRound, Mail, Megaphone, Pencil, Plus, Power, RefreshCw, Send, Settings, ShieldCheck, Star, Trash2, Upload, UserPlus, Users } from 'lucide-react';

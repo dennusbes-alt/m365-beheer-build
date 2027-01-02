@@ -6,7 +6,7 @@ versleuteld met een gedeeld geheim (AES-256-GCM; GEDEELD 'portaal-geheim'). Dat 
 links uit uitnodigingen komen nooit in het logboek en nooit op het scherm.
 
 Gedeeld: 'portaal-geheim', 'portaal-instellingen' {adres, client, contact, status, project, nieuw, sync}, 'portaal-werk' {aanvraag: claim}.
-Inrichten mag alleen de app-beheerder en de directie; klanten en gebruikers beheren mag iedereen bij Justdata.
+Inrichten mag alleen de app-beheerder en de directie; klanten en gebruikers beheren mag iedereen bij Justdata (Beheer > Klantenportaal).
 """
 from __future__ import annotations
 
