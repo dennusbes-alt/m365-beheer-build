@@ -39,7 +39,7 @@ export function BlokurenNieuw({ companyId, company, close, start = '' }) {
     }).catch((e) => setO({ error: e.message }));
   }, [companyId]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!o) return <Loading text="Blokuren ophalen..." />;
-  if (o.error) return <><Msg kind="warn">{o.error}</Msg><Btn onClick={() => close(false)}>Sluiten</Btn></>;
+  if (o.error) return <><Msg kind="warn">{o.error}</Msg><Btn data-paneel onClick={() => close(false)}>Sluiten</Btn></>;
   if (klaar) return (
     <div className="kt-klaar">
       <Msg kind="ok">{klaar.tekst} Zet het abonnement van {euro(klaar.amount)} (excl. btw) nog in Exact.</Msg>
